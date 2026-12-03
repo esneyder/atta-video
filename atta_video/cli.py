@@ -4,8 +4,8 @@ import sys
 from atta_video import __version__
 
 GROUPS = {
-    "personaje": "Character commands.",
-    "video": "Video commands.",
+    "personaje": "Comandos de personaje.",
+    "video": "Comandos de video.",
 }
 
 
