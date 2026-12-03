@@ -1,0 +1,14 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "atta-video"
+version = "0.1.0"
+requires-python = ">=3.8"
+
+[project.scripts]
+atta-video = "atta_video.cli:main"
+
+[tool.setuptools]
+packages = ["atta_video"]
