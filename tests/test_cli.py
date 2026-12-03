@@ -5,6 +5,7 @@ import subprocess
 import sys
 import unittest
 
+from atta_video import __version__
 from atta_video.cli import main
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -35,7 +36,7 @@ class CliTest(unittest.TestCase):
 
     def test_version_declared_in_pyproject(self):
         with open(os.path.join(ROOT, "pyproject.toml"), encoding="utf-8") as f:
-            self.assertIn('version = "0.1.0"', f.read())
+            self.assertIn(f'version = "{__version__}"', f.read())
 
     def test_unknown_command(self):
         code, out, err = run(["foo"])
@@ -49,7 +50,8 @@ class CliTest(unittest.TestCase):
             cwd=ROOT, capture_output=True, text=True,
         )
         self.assertEqual(proc.returncode, 0)
-        self.assertEqual(proc.stdout, "atta-video 0.1.0\n")
+        self.assertEqual(proc.stdout, f"atta-video {__version__}\n")
+        self.assertEqual(proc.stderr, "")
 
     def test_no_args_prints_help(self):
         code, out, err = run([])
@@ -65,10 +67,11 @@ class CliTest(unittest.TestCase):
             self.assertEqual(err, "")
 
     def test_unknown_after_group(self):
-        code, out, err = run(["personaje", "foo"])
-        self.assertEqual(code, 2)
-        self.assertEqual(out, "")
-        self.assertEqual(err, "Comando desconocido: foo\n")
+        for group in ("personaje", "video"):
+            code, out, err = run([group, "foo"])
+            self.assertEqual(code, 2)
+            self.assertEqual(out, "")
+            self.assertEqual(err, "Comando desconocido: foo\n")
 
     def test_unknown_option(self):
         code, out, err = run(["--bogus"])
