@@ -389,6 +389,41 @@ class PersonajeBocasCliTest(unittest.TestCase):
                 self.assertNotIn("expected one argument", err)
                 self.assertEqual(err.count("error:"), 1)
 
+    def test_group_help_keeps_bocas_words_whole_at_both_widths(self):
+        for columns in ("40", "80"):
+            old = os.environ.get("COLUMNS")
+            os.environ["COLUMNS"] = columns
+            try:
+                code, out, err = run(["personaje", "--help"])
+            finally:
+                if old is None:
+                    del os.environ["COLUMNS"]
+                else:
+                    os.environ["COLUMNS"] = old
+            with self.subTest(columns=columns):
+                self.assertEqual((code, err), (0, ""))
+                flat = " ".join(out.split())
+                self.assertIn("bocas Recorta una hoja SVG de 10 bocas.", flat)
+                self.assertNotIn("perso najes", flat)
+                for phrase in self.ENGLISH:
+                    self.assertNotIn(phrase, out)
+
+    def test_missing_arguments_name_what_is_missing(self):
+        prog = "atta-video personaje bocas"
+        for argv, expected in (
+            (["personaje", "bocas"],
+             f"{prog}: error: faltan la carpeta del personaje y la hoja."
+             f" Escribe: {prog} <personaje> <hoja.svg>\n"),
+            (["personaje", "bocas", "luna"],
+             f"{prog}: error: falta la hoja SVG."
+             f" Escribe: {prog} <personaje> <hoja.svg>\n"),
+        ):
+            with self.subTest(argv=argv):
+                code, out, err = run(argv)
+                self.assertEqual((code, out), (2, ""))
+                self.assertTrue(err.startswith("uso: "))
+                self.assertTrue(err.endswith(expected), err)
+
     def test_missing_color_value_message(self):
         code, out, err = run(["personaje", "bocas", "luna", "hoja.svg", "--color-linea"])
         self.assertIn("falta el valor de --color-linea COLOR", err)
