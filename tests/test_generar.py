@@ -1027,7 +1027,7 @@ class ParserTest(unittest.TestCase):
             (["personaje", "generar", "boca", "-1"], self.PROG,
              f"tipo de hoja no válido: boca; usa bocas o manos. {self.EJEMPLO}"),
             # Control characters in an unknown option are not printed raw.
-            (["personaje", "generar", "--bo\x1bgus", "bocas", "luna"],
+            (["personaje", "generar", "--bo\x1bgus", "pies", "luna"],
              self.PROG,
              f"opción no reconocida: '--bo\\x1bgus'. {self.EJEMPLO}"),
             # Leftover words are reported by the top-level parser.

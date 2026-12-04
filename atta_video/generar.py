@@ -13,6 +13,7 @@ import os
 import shlex
 import socket
 import tempfile
+import time
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import Request
@@ -29,6 +30,9 @@ TIPOS = ("bocas", "manos")
 # a `style_id` used with the same model it was created with (estilo.MODELO).
 URL = "https://external.api.recraft.ai/v1/images/generations"
 MAX_HOJA = bocas.MAX_BYTES
+# Whole-download deadline (seconds) and read size for the SVG.
+PLAZO_DESCARGA = 2 * estilo.TIMEOUT
+TROZO = 64 * 1024
 MAX_MENSAJE = 300
 # 4xx codes a bad or mismatched style_id can cause; only these suggest
 # recreating the style.
@@ -149,11 +153,14 @@ def _mensaje_recraft(cuerpo, clave):
         return oculto
     mensaje = " ".join(mensaje.split())
     mensaje = "".join(c for c in mensaje if c.isprintable())
+    # Cleaning may join a key split by invisible characters: check the whole
+    # cleaned text before cutting it, so no key prefix survives the cut.
+    if clave in mensaje or clave in "".join(mensaje.split()):
+        return oculto
     if len(mensaje) > MAX_MENSAJE:
         mensaje = mensaje[:MAX_MENSAJE] + "…"
     mensaje = _mostrar(mensaje)
-    # Cleaning may join a key split by invisible characters: check the
-    # final text, the one that is printed.
+    # And the final text, the one that is printed.
     if clave in mensaje or clave in "".join(mensaje.split()):
         return oculto
     return mensaje
@@ -266,11 +273,24 @@ def _descargar(url):
         raise fallo from None
     except (URLError, OSError, http.client.HTTPException, ValueError):
         raise fallo from None
+    # TIMEOUT bounds each read; PLAZO_DESCARGA bounds the whole download,
+    # so a server that trickles bytes cannot stretch it out.
+    limite = time.monotonic() + PLAZO_DESCARGA
+    partes = []
+    total = 0
     try:
         with resp:
-            return resp.read(MAX_HOJA + 1)
+            while total <= MAX_HOJA:
+                trozo = resp.read(min(TROZO, MAX_HOJA + 1 - total))
+                if not trozo:
+                    break
+                partes.append(trozo)
+                total += len(trozo)
+                if time.monotonic() > limite:
+                    raise fallo
     except (OSError, http.client.HTTPException, ValueError):
         raise fallo from None
+    return b"".join(partes)
 
 
 def _validar(tipo, datos, clave):
@@ -303,14 +323,24 @@ def _umask():
 
 def _escribir_exclusivo(final, datos):
     """Create `final` with `datos`; never replace an existing file."""
-    with open(final, "xb") as f:
-        try:
+    f = open(final, "xb")
+    try:
+        # The buffered data reaches the disk on flush/close: both stay inside
+        # the cleanup so a failed close never leaves a truncated sheet.
+        with f:
             f.write(datos)
-        except BaseException:
-            f.close()
+            f.flush()
+    except BaseException:
+        try:
             os.remove(final)
-            raise
-    os.chmod(final, 0o666 & ~_umask())
+        except OSError:
+            pass
+        raise
+    # Published and complete: a chmod failure must not turn it into an error.
+    try:
+        os.chmod(final, 0o666 & ~_umask())
+    except OSError:
+        pass
 
 
 def _publicar(personaje, tipo, datos):

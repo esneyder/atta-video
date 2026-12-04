@@ -224,6 +224,9 @@ Errores (código 1):
   créditos; revísalo en tu cuenta de Recraft antes de volver a ejecutar` (5xx).
 - `Recraft no devolvió una hoja SVG válida: <motivo>; la hoja pudo costar
   créditos; revísalo en tu cuenta de Recraft antes de volver a ejecutar`.
+- `No se pudo descargar la hoja de Recraft: la hoja se generó y pudo costar
+  créditos; revísalo en tu cuenta de Recraft antes de volver a ejecutar` (la
+  descarga falla, redirige o tarda más de 2 minutos en total).
 
 ## Formato de personaje
 

@@ -18,7 +18,7 @@ from atta_video.hoja import generar_hoja
 from atta_video.personaje import validar_personaje
 from atta_video.vectorizar import vectorizar
 from atta_video.video_nuevo import EJEMPLO as VIDEO_EJEMPLO
-from atta_video.video_nuevo import video_nuevo
+from atta_video.video_nuevo import _mostrar, video_nuevo
 from atta_video.video_armar import video_armar
 from atta_video.video_bocas import video_bocas
 from atta_video.video_voz import video_voz
@@ -76,9 +76,13 @@ class _SpanishParser(argparse.ArgumentParser):
             if palabra == "--":
                 break
             nombre = palabra.split("=", 1)[0]
+            # argparse takes "-1" as a positional when no option looks like
+            # a negative number: it is not an unknown option then.
+            numero = self._negative_number_matcher.match(palabra) \
+                and not self._has_negative_number_optionals
             if palabra.startswith("-") and len(palabra) > 1 \
-                    and nombre not in conocidas:
-                return nombre
+                    and nombre not in conocidas and not numero:
+                return _mostrar(nombre)
         return None
 
     def error(self, message):
@@ -335,7 +339,11 @@ def _build_parser():
         help="Genera con Recraft una hoja SVG de bocas o de manos.",
         description=(
             "Genera con Recraft una hoja SVG de bocas (10 bocas en 2 filas"
-            " de 5: A E I O U / mbp FV L S r) o de manos, con el estilo"
+            " de 5: "
+            # No-break spaces keep the layout together when the help wraps;
+            # argparse only collapses ASCII whitespace.
+            + "A E I O U / mbp FV L S r".replace(" ", " ")
+            + ") o de manos, con el estilo"
             " guardado en estilo_recraft de personaje.json, y la guarda en"
             " generado/ dentro de la carpeta del personaje sin sobrescribir"
             " hojas anteriores. Cuesta créditos de Recraft y necesita"
