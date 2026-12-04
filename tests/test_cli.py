@@ -482,9 +482,15 @@ class PersonajeEstiloCliTest(unittest.TestCase):
                 flat = " ".join(out.split())
                 for texto in ("uso:", "argumentos:", "opciones:", "personaje",
                               "imagen", "créditos de Recraft", "RECRAFT_API_KEY",
-                              "estilo_recraft", "Muestra esta ayuda y sale."):
+                              "estilo_recraft", "Muestra esta ayuda y sale.",
+                              "[--reemplazar]",
+                              "--reemplazar Crea un estilo nuevo aunque"
+                              " personaje.json ya tenga estilo_recraft"):
                     self.assertIn(texto, flat)
                 self.assert_spanish(out)
+                width = int(columns)
+                for line in out.splitlines():
+                    self.assertLessEqual(len(line), width, line)
 
     def test_missing_folder_names_problem_and_next_step(self):
         code, out, err = run(["personaje", "estilo"])

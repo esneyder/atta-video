@@ -183,19 +183,6 @@ class ExitoTest(EstiloBase):
         self.assertNotIn('"', enviados["file1"][0])
         self.assertNotIn("\n", enviados["file1"][0])
 
-    def test_sobrescribe_estilo_anterior_en_su_sitio(self):
-        data = dict(ORIGINAL)
-        data["estilo_recraft"] = "viejo"
-        data["extra"] = 1
-        with open(self.json, "w", encoding="utf-8") as f:
-            json.dump(data, f)
-        code, _, _ = run(["personaje", "estilo", self.luna] + self.imagenes(1))
-        self.assertEqual(code, 0)
-        with open(self.json, encoding="utf-8") as f:
-            nuevo = json.load(f)
-        self.assertEqual(nuevo["estilo_recraft"], STYLE_ID)
-        self.assertEqual(list(nuevo), list(data))
-
     def test_imagen_de_exactamente_5_mb_se_acepta(self):
         ruta = os.path.join(self.tmp, "grande.png")
         with open(ruta, "wb") as f:
@@ -205,8 +192,119 @@ class ExitoTest(EstiloBase):
 
     def test_crear_estilo_devuelve_el_id(self):
         self.assertEqual(
-            estilo.crear_estilo(self.luna, self.imagenes(1)), STYLE_ID
+            estilo.crear_estilo(self.luna, self.imagenes(1)), (STYLE_ID, None)
         )
+
+
+VIEJO = "viejo-1b2c"
+YA_TIENE = (
+    f"El personaje luna ya tiene estilo de Recraft ({VIEJO})."
+    " Usa --reemplazar para crear uno nuevo\n"
+)
+
+
+class ReemplazarTest(EstiloBase):
+    def con_estilo(self, valor=VIEJO):
+        data = dict(ORIGINAL)
+        data["estilo_recraft"] = valor
+        data["extra"] = 1
+        self.original = (json.dumps(data, indent=2) + "\n").encode("utf-8")
+        with open(self.json, "wb") as f:
+            f.write(self.original)
+        return data
+
+    def test_sin_reemplazar_se_detiene_antes_de_llamar(self):
+        self.con_estilo()
+        code, out, err = run(
+            ["personaje", "estilo", self.luna] + self.imagenes(3)
+        )
+        self.assertEqual((code, out, err), (1, "", YA_TIENE))
+        self.assertEqual(self.fake.requests, [])
+        self.assert_sin_cambios()
+        self.assert_sin_clave(out, err)
+
+    def test_sin_reemplazar_no_lee_las_imagenes(self):
+        self.con_estilo()
+        code, out, err = run(["personaje", "estilo", self.luna, "/no/existe.png"])
+        self.assertEqual((code, out, err), (1, "", YA_TIENE))
+        self.assertEqual(self.fake.requests, [])
+
+    def test_con_reemplazar_reemplaza_y_muestra_el_anterior(self):
+        data = self.con_estilo()
+        for argv in (
+            ["personaje", "estilo", self.luna, "--reemplazar"],
+            ["personaje", "estilo", "--reemplazar", self.luna],
+        ):
+            with self.subTest(argv=argv):
+                with open(self.json, "wb") as f:
+                    f.write(self.original)
+                self.fake.requests.clear()
+                code, out, err = run(argv + self.imagenes(1))
+                self.assertEqual((code, err), (0, ""))
+                self.assertEqual(
+                    out,
+                    f"Estilo de Recraft creado: {STYLE_ID}"
+                    f" (reemplaza a {VIEJO})\n",
+                )
+                self.assertEqual(len(self.fake.requests), 1)
+                with open(self.json, encoding="utf-8") as f:
+                    nuevo = json.load(f)
+                self.assertEqual(nuevo, dict(data, estilo_recraft=STYLE_ID))
+                self.assertEqual(list(nuevo), list(data))
+                self.assertEqual(sorted(os.listdir(self.luna)), ["personaje.json"])
+                self.assert_sin_clave(out, err)
+
+    def test_reemplazar_sin_estilo_previo_crea_sin_aviso(self):
+        code, out, err = run(
+            ["personaje", "estilo", "--reemplazar", self.luna] + self.imagenes(1)
+        )
+        self.assertEqual(
+            (code, out, err), (0, f"Estilo de Recraft creado: {STYLE_ID}\n", "")
+        )
+
+    def test_estilo_vacio_o_nulo_no_cuenta(self):
+        for valor in ("", None):
+            with self.subTest(valor=valor):
+                self.con_estilo(valor)
+                code, out, err = run(
+                    ["personaje", "estilo", self.luna] + self.imagenes(1)
+                )
+                self.assertEqual(
+                    (code, out, err),
+                    (0, f"Estilo de Recraft creado: {STYLE_ID}\n", ""),
+                )
+
+    def test_id_anterior_con_salto_de_linea_queda_en_una_linea(self):
+        self.con_estilo("a\nb")
+        code, out, err = run(
+            ["personaje", "estilo", self.luna] + self.imagenes(1)
+        )
+        self.assertEqual(code, 1)
+        self.assertEqual(err.count("\n"), 1)
+        self.assertIn("('a\\nb')", err)
+        self.assertEqual(self.fake.requests, [])
+
+    def test_estilo_guardado_durante_la_llamada_no_se_pisa(self):
+        original_urlopen = self.fake.urlopen
+
+        def guarda_otro_y_responde(req, timeout=None):
+            self.con_estilo()
+            return original_urlopen(req, timeout)
+
+        with mock.patch.object(estilo, "urlopen", guarda_otro_y_responde):
+            code, out, err = run(
+                ["personaje", "estilo", self.luna] + self.imagenes(1)
+            )
+        self.assertEqual((code, out), (1, ""))
+        self.assertEqual(
+            err,
+            f"Se creó el estilo de Recraft {STYLE_ID}, pero personaje.json"
+            f" ya tiene otro estilo de Recraft ({VIEJO}) guardado durante la"
+            " llamada y no se cambió; para usar el nuevo, pon"
+            f' "estilo_recraft": "{STYLE_ID}" en personaje.json a mano\n',
+        )
+        self.assert_sin_cambios()
+        self.assert_sin_clave(out, err)
 
 
 class ClaveTest(EstiloBase):
