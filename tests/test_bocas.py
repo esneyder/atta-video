@@ -362,7 +362,7 @@ class FalloTest(BocasBase):
         self.assert_sin_cambios(antes)
 
     def test_two_rows_of_three_with_loose_strokes_rejected(self):
-        extra = rect(520, 30, 3, 3) + rect(530, 140, 3, 3) + rect(540, 200, 3, 3)
+        extra = rect(520, 30, 3, 3) + rect(530, 140, 3, 3) + rect(540, 150, 3, 3)
         self.escribe_hoja(hoja_filas([3, 3], extra))
         self.prueba("La hoja no tiene 2 filas de 5 bocas: se detectaron 2 filas de 3")
 

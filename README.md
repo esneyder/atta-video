@@ -190,7 +190,9 @@ Recorta una hoja SVG con 10 bocas en 2 filas de 5 (`A E I O U` / `mbp FV L S r`)
 en `personajes/luna/bocas/A.svg` … `r.svg`, con el mismo lienzo, centradas en
 horizontal y con el borde superior a la misma altura, y actualiza `bocas` en
 `personaje.json` (la boca `silencio` no se toca). Cada boca son las formas de la
-hoja cuyas cajas se solapan; si no salen exactamente 10, no escribe nada.
+hoja cuyas cajas se solapan; un trazo con caja menor del 25 % del área mediana
+se une a la figura más cercana. Si la hoja no tiene 2 filas de 5 bocas, no
+escribe nada.
 `--color-linea` (`#RGB` o `#RRGGBB`) pinta todos los trazos. Funciona sin red y
 no admite `rotate`/`skew`, `<use>`, imágenes ni `DOCTYPE`.
 
