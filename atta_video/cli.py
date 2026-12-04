@@ -11,6 +11,7 @@ from atta_video.ejemplo import (
 )
 from atta_video.hoja import generar_hoja
 from atta_video.personaje import validar_personaje
+from atta_video.video_nuevo import EJEMPLO as VIDEO_EJEMPLO
 from atta_video.video_nuevo import video_nuevo
 
 GROUPS = {
@@ -24,8 +25,7 @@ def _unknown(word):
     return 2
 
 
-VIDEO_EJEMPLO = "atta-video video nuevo demo --personaje luna"
-HELP_HINT ="Usa --help para ver la ayuda."
+HELP_HINT = "Usa --help para ver la ayuda."
 REQUIRED = "the following arguments are required: "
 UNRECOGNIZED = "unrecognized arguments: "
 
@@ -149,12 +149,17 @@ def _build_parser():
         description=nuevo_help,
         prog="atta-video video nuevo",
     )
-    nuevo.add_argument("nombre", help="Nombre del video (a-z, 0-9, - y _).")
+    nuevo.add_argument(
+        "nombre",
+        help="Nombre del video: de 1 a 64 caracteres a-z, 0-9, - y _;"
+        " empieza por letra o número.",
+    )
     nuevo.add_argument(
         "--personaje",
         required=True,
         metavar="NOMBRE",
-        help="Personaje de personajes/ del video.",
+        help="Nombre de la carpeta del personaje en personajes/"
+        " (distingue mayúsculas).",
     )
     return parser, group_parsers
 
