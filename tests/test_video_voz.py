@@ -1,9 +1,11 @@
 import contextlib
+import http.server
 import io
 import json
 import os
 import subprocess
 import tempfile
+import threading
 import unittest
 from unittest import mock
 from urllib.error import HTTPError, URLError
@@ -54,6 +56,8 @@ class Fakes:
         self.http_error = None
         self.whisper_salida = None
         self.whisper_codigo = 0
+        self.kwargs = []
+        self.colgado = None
 
     def which(self, nombre):
         return None if nombre in self.faltan else "/opt/bin/" + nombre
@@ -67,7 +71,10 @@ class Fakes:
 
     def run(self, argv, **kwargs):
         self.calls.append(list(argv))
+        self.kwargs.append(kwargs)
         tool = os.path.basename(argv[0])
+        if self.colgado is not None and self.colgado(argv):
+            raise subprocess.TimeoutExpired(argv, kwargs.get("timeout"))
         if tool == "say":
             if argv[1:] == ["-v", "?"]:
                 return subprocess.CompletedProcess(argv, 0, self.voces, "")
@@ -455,6 +462,152 @@ class ElevenLabsTest(VideoVozBase):
         self.assertIn("No se pudo crear videos/demo/voz", err)
         self.assertNotIn("Traceback", err)
 
+    def test_toda_herramienta_lleva_timeout(self):
+        code, _, _ = run(["video", "voz", "videos/demo"])
+        self.assertEqual(code, 0)
+        self.assertTrue(self.fakes.kwargs)
+        for argv, kwargs in zip(self.fakes.calls, self.fakes.kwargs):
+            with self.subTest(argv=argv[0]):
+                self.assertIsInstance(kwargs.get("timeout"), (int, float))
+                self.assertGreater(kwargs["timeout"], 0)
+
+    def test_herramienta_colgada_en_escena_2_conserva_escena_1(self):
+        cuenta = []
+
+        def colgado(argv):
+            if argv[0].endswith("whisper-cli"):
+                cuenta.append(argv)
+                return len(cuenta) == 2
+            return False
+
+        self.fakes.colgado = colgado
+        code, out, err = run(["video", "voz", "videos/demo"])
+        self.assertEqual(code, 1)
+        self.assertEqual(
+            err,
+            f"Escena 2: whisper-cli no terminó en {video_voz.TIMEOUT_WHISPER} s;"
+            " revisa la instalación y vuelve a ejecutar\n",
+        )
+        self.assertNotIn("Traceback", err)
+        self.assertEqual(self.voz(), ["escena-1.json", "escena-1.mp3"])
+
+    def test_ffmpeg_colgado(self):
+        self.fakes.colgado = lambda argv: argv[0].endswith("ffmpeg")
+        code, _, err = run(["video", "voz", "videos/demo"])
+        self.assertEqual(code, 1)
+        self.assertEqual(
+            err,
+            f"Escena 1: ffmpeg no terminó en {video_voz.TIMEOUT_HERRAMIENTA} s;"
+            " revisa la instalación y vuelve a ejecutar\n",
+        )
+        self.assertEqual(self.voz(), [])
+
+    def test_audio_demasiado_grande(self):
+        def urlopen(req, timeout=None):
+            return io.BytesIO(b"x" * 11)
+
+        with mock.patch.object(video_voz, "MAX_AUDIO", 10), \
+                mock.patch.object(video_voz, "urlopen", urlopen):
+            code, _, err = run(["video", "voz", "videos/demo"])
+        self.assertEqual(code, 1)
+        self.assertEqual(
+            err,
+            "Escena 1: ElevenLabs devolvió un audio de más de 10 bytes:"
+            " acorta la escena y vuelve a ejecutar\n",
+        )
+        self.assertEqual(self.voz(), [])
+
+    def test_audio_en_el_tope_se_acepta(self):
+        def urlopen(req, timeout=None):
+            return io.BytesIO(b"MP3:abcdef")
+
+        with mock.patch.object(video_voz, "MAX_AUDIO", 10), \
+                mock.patch.object(video_voz, "urlopen", urlopen):
+            code, _, _ = run(["video", "voz", "videos/demo"])
+        self.assertEqual(code, 0)
+        with open("videos/demo/voz/escena-1.mp3", "rb") as f:
+            self.assertEqual(f.read(), b"MP3:abcdef")
+
+    def test_reejecutar_con_fallo_en_json_conserva_el_par_anterior(self):
+        self.assertEqual(run(["video", "voz", "videos/demo"])[0], 0)
+        antes = {}
+        for nombre in self.voz():
+            with open(os.path.join("videos/demo/voz", nombre), "rb") as f:
+                antes[nombre] = f.read()
+        escribir("videos/demo/guion.md", GUION.replace("Presentación", "Saludo"))
+        real = os.replace
+
+        def replace(src, dst):
+            if dst.endswith("escena-2.json") and src.endswith(".tmp"):
+                raise OSError(28, "No space left on device")
+            return real(src, dst)
+
+        with mock.patch.object(video_voz.os, "replace", replace):
+            code, _, err = run(["video", "voz", "videos/demo"])
+        self.assertEqual(code, 1)
+        self.assertIn("Escena 2: no se pudo escribir", err)
+        self.assertEqual(self.voz(), sorted(antes))
+        for nombre in ("escena-2.json", "escena-2.mp3", "escena-3.json", "escena-3.mp3"):
+            with open(os.path.join("videos/demo/voz", nombre), "rb") as f:
+                self.assertEqual(f.read(), antes[nombre], nombre)
+        with open("videos/demo/voz/escena-1.json", "rb") as f:
+            self.assertNotEqual(f.read(), antes["escena-1.json"])
+
+    def test_temporales_con_nombre_unico(self):
+        origenes = []
+        real = os.replace
+
+        def replace(src, dst):
+            origenes.append(os.path.basename(src))
+            return real(src, dst)
+
+        with mock.patch.object(video_voz.os, "replace", replace):
+            run(["video", "voz", "videos/demo"])
+            run(["video", "voz", "videos/demo"])
+        temporales = [o for o in origenes if o.endswith(".tmp")]
+        self.assertEqual(len(temporales), 12)
+        self.assertEqual(len(temporales), len(set(temporales)))
+        self.assertEqual(len(self.voz()), 6)
+
+    def test_redireccion_no_lleva_la_clave(self):
+        vistos = []
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                vistos.append((self.path, self.headers.get("xi-api-key")))
+                self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                self.send_response(302)
+                self.send_header("Location", "/otro")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+            do_GET = do_POST
+
+            def log_message(self, *args):
+                pass
+
+        server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        url = f"http://127.0.0.1:{server.server_port}/v1/{{}}"
+        with mock.patch.object(video_voz, "URL", url), \
+                mock.patch.object(video_voz, "urlopen", video_voz._abrir):
+            code, out, err = run(["video", "voz", "videos/demo"])
+        self.assertEqual(code, 1)
+        self.assertEqual(
+            err,
+            "Escena 1: ElevenLabs respondió 302: revisa ELEVENLABS_API_KEY"
+            " y la voz abc123\n",
+        )
+        self.assertEqual(vistos, [("/v1/abc123", SECRET)])
+        self.assertNotIn(SECRET, out + err)
+
+    def test_clave_no_se_copia_en_redirecciones(self):
+        req = video_voz._peticion("hola", "abc123", SECRET)
+        self.assertEqual(req.get_header("Xi-api-key"), SECRET)
+        self.assertNotIn("Xi-api-key", req.headers)
+
     def test_clave_solo_desde_el_entorno(self):
         escribir("videos/demo/.env", f"ELEVENLABS_API_KEY={SECRET}")
         with mock.patch.dict(os.environ, {video_voz.CLAVE: "otra"}):
@@ -650,6 +803,28 @@ class RespaldoLocalTest(VideoVozBase):
         self.assertIn("Falta say", err)
         self.assertIn(video_voz.CLAVE, err)
         self.assert_nada_escrito()
+
+    def test_lista_de_voces_colgada(self):
+        self.fakes.colgado = lambda argv: argv[1:] == ["-v", "?"]
+        code, out, err = run(["video", "voz", "videos/demo"])
+        self.assertEqual((code, out), (1, ""))
+        self.assertEqual(
+            err,
+            f"say no terminó en {video_voz.TIMEOUT_VOCES} s;"
+            " revisa la instalación y vuelve a ejecutar\n",
+        )
+        self.assert_nada_escrito()
+
+    def test_say_colgado(self):
+        self.fakes.colgado = lambda argv: argv[0].endswith("say") and "-o" in argv
+        code, _, err = run(["video", "voz", "videos/demo"])
+        self.assertEqual(code, 1)
+        self.assertEqual(
+            err,
+            f"Escena 1: say no terminó en {video_voz.TIMEOUT_HERRAMIENTA} s;"
+            " revisa la instalación y vuelve a ejecutar\n",
+        )
+        self.assertEqual(self.voz(), [])
 
     def test_texto_con_guion_inicial_va_por_archivo(self):
         escribir("videos/demo/guion.md", "## Escena 1\n-v Alex hola\n")
