@@ -77,10 +77,11 @@ class _SpanishParser(argparse.ArgumentParser):
             )
         if self.prog.endswith("personaje bocas"):
             if message.startswith(REQUIRED):
-                return (
-                    "faltan la carpeta del personaje y la hoja."
-                    f" Escribe: {self.prog} <personaje> <hoja.svg>"
-                )
+                missing = message[len(REQUIRED):].split(", ")
+                usage = f" Escribe: {self.prog} <personaje> <hoja.svg>"
+                if missing == ["hoja"]:
+                    return "falta la hoja SVG." + usage
+                return "faltan la carpeta del personaje y la hoja." + usage
             if message == "argument --color-linea: expected one argument":
                 return (
                     "falta el valor de --color-linea COLOR."
@@ -173,7 +174,7 @@ def _build_parser():
         metavar="NOMBRE",
         help="Incluye solo la pose con ese nombre exacto.",
     )
-    recorte_help = "Recorta una hoja SVG de 10 bocas en personajes/<nombre>/bocas."
+    recorte_help = "Recorta una hoja SVG de 10 bocas."
     recorte = commands.add_parser(
         "bocas",
         help=recorte_help,
