@@ -46,3 +46,9 @@ sigue. Herramientas externas (el comando no las instala):
   `ATTA_WHISPER_MODEL`.
 - `ffmpeg`: `brew install ffmpeg`.
 - `say`: incluido en macOS; solo hace falta sin `ELEVENLABS_API_KEY`.
+
+Cada herramienta tiene un tiempo máximo (5 minutos para `say` y `ffmpeg`,
+30 minutos para `whisper-cli`); si no termina, el comando falla con el nombre
+de la herramienta. Volver a ejecutar reemplaza `escena-N.mp3` y
+`escena-N.json` (con ElevenLabs vuelve a gastar cuota); si una escena falla,
+se conserva su par anterior.

@@ -18,7 +18,7 @@ import sys
 import tempfile
 import unicodedata
 from urllib.error import HTTPError, URLError
-from urllib.request import Request, urlopen
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from atta_video.ejemplo import PERSONAJES, nombre_valido
 from atta_video.personaje import _load
@@ -31,6 +31,10 @@ VOZ_RE = re.compile(r"[A-Za-z0-9_-]{1,64}")
 URL = "https://api.elevenlabs.io/v1/text-to-speech/{}?output_format=mp3_44100_128"
 MODELO_TTS = "eleven_multilingual_v2"
 TIMEOUT = 60
+TIMEOUT_VOCES = 30
+TIMEOUT_HERRAMIENTA = 300
+TIMEOUT_WHISPER = 1800
+MAX_AUDIO = 50 * 1024 * 1024
 UMBRAL = 90
 VOCES_LOCALES = ("Paulina", "Mónica")
 VOZ_LOCAL_RE = re.compile(r"^(.+?)\s+[a-z]{2,3}[_-][A-Za-z0-9]+\s")
@@ -45,6 +49,30 @@ INSTALAR = {
 
 class Fallo(Exception):
     """A user-facing error message; the command exits with code 1."""
+
+
+class _SinRedireccion(HTTPRedirectHandler):
+    """Refuse redirects: a 3xx comes back as HTTPError, never re-sent."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+_OPENER = build_opener(_SinRedireccion)
+
+
+def _abrir(req, timeout):
+    return _OPENER.open(req, timeout=timeout)
+
+
+urlopen = _abrir
+
+
+def _colgado(nombre, segundos):
+    return Fallo(
+        f"{nombre} no terminó en {segundos} s;"
+        " revisa la instalación y vuelve a ejecutar"
+    )
 
 
 def _ruta(*partes):
@@ -188,9 +216,12 @@ def _voz_efectiva(carpeta, config):
 def _voz_local(say):
     try:
         res = subprocess.run(
-            [say, "-v", "?"], capture_output=True, text=True, errors="replace"
+            [say, "-v", "?"], capture_output=True, text=True, errors="replace",
+            timeout=TIMEOUT_VOCES,
         )
         salida = res.stdout or ""
+    except subprocess.TimeoutExpired:
+        raise _colgado("say", TIMEOUT_VOCES) from None
     except OSError:
         salida = ""
     nombres = set()
@@ -238,9 +269,13 @@ def _herramientas(local):
     return rutas
 
 
-def _ejecutar(argv, nombre, salida):
+def _ejecutar(argv, nombre, salida, timeout=TIMEOUT_HERRAMIENTA):
     try:
-        res = subprocess.run(argv, capture_output=True, text=True, errors="replace")
+        res = subprocess.run(
+            argv, capture_output=True, text=True, errors="replace", timeout=timeout
+        )
+    except subprocess.TimeoutExpired:
+        raise _colgado(nombre, timeout) from None
     except OSError as exc:
         raise Fallo(
             f"no se pudo ejecutar {nombre}: {_motivo(exc)};"
@@ -253,22 +288,25 @@ def _ejecutar(argv, nombre, salida):
         )
 
 
-def _elevenlabs(texto, voz, clave, destino):
+def _peticion(texto, voz, clave):
     cuerpo = json.dumps({"text": texto, "model_id": MODELO_TTS}).encode("utf-8")
     req = Request(
         URL.format(voz),
         data=cuerpo,
-        headers={
-            "xi-api-key": clave,
-            "Content-Type": "application/json",
-            "Accept": "audio/mpeg",
-        },
+        headers={"Content-Type": "application/json", "Accept": "audio/mpeg"},
         method="POST",
     )
+    # Unredirected: urllib never copies it to a redirect target.
+    req.add_unredirected_header("xi-api-key", clave)
+    return req
+
+
+def _elevenlabs(texto, voz, clave, destino):
+    req = _peticion(texto, voz, clave)
     error = None
     try:
         with urlopen(req, timeout=TIMEOUT) as resp:
-            audio = resp.read()
+            audio = resp.read(MAX_AUDIO + 1)
     except HTTPError as exc:
         # Never echo the body or headers: they may contain the key.
         error = f"ElevenLabs respondió {exc.code}: revisa {CLAVE} y la voz {voz}"
@@ -279,6 +317,11 @@ def _elevenlabs(texto, voz, clave, destino):
         raise Fallo(error)
     if not audio:
         raise Fallo(f"ElevenLabs no devolvió audio: revisa la voz {voz}")
+    if len(audio) > MAX_AUDIO:
+        raise Fallo(
+            f"ElevenLabs devolvió un audio de más de {MAX_AUDIO} bytes:"
+            " acorta la escena y vuelve a ejecutar"
+        )
     with open(destino, "wb") as f:
         f.write(audio)
 
@@ -314,6 +357,7 @@ def _tiempos(mp3, rutas, tmp, n):
          "-sow", "-oj", "-np", "-of", prefijo, "-f", wav],
         "whisper-cli",
         salida,
+        timeout=TIMEOUT_WHISPER,
     )
     invalido = Fallo(
         "whisper-cli no devolvió tiempos por palabra válidos;"
@@ -375,28 +419,58 @@ def _quitar(*rutas):
             pass
 
 
+def _temporal(carpeta_voz, n, extension):
+    """A unique hidden file in `carpeta_voz`, so parallel runs never collide."""
+    fd, ruta = tempfile.mkstemp(
+        dir=carpeta_voz, prefix=f".escena-{n}.", suffix=f".{extension}.tmp"
+    )
+    os.close(fd)
+    return ruta
+
+
 def _guardar(carpeta_voz, mostrada, n, mp3, datos):
-    """Place escena-N.mp3 and then escena-N.json atomically, or neither."""
+    """Place escena-N.mp3 and escena-N.json as a pair, or keep the old pair.
+
+    The old pair is moved aside first (json before mp3, so a json never
+    stands without its mp3) and restored if placing the new pair fails.
+    """
     final_mp3 = os.path.join(carpeta_voz, f"escena-{n}.mp3")
     final_json = os.path.join(carpeta_voz, f"escena-{n}.json")
-    tmp_mp3 = os.path.join(carpeta_voz, f".escena-{n}.mp3.tmp")
-    tmp_json = os.path.join(carpeta_voz, f".escena-{n}.json.tmp")
-    puesto = False
+    creados = []
+    apartados = []
+    puestos = []
     try:
+        tmp_mp3 = _temporal(carpeta_voz, n, "mp3")
+        creados.append(tmp_mp3)
+        tmp_json = _temporal(carpeta_voz, n, "json")
+        creados.append(tmp_json)
         shutil.copyfile(mp3, tmp_mp3)
         with open(tmp_json, "w", encoding="utf-8") as f:
             f.write(json.dumps(datos, ensure_ascii=False, indent=2) + "\n")
+        for final, extension in ((final_json, "json"), (final_mp3, "mp3")):
+            if os.path.lexists(final):
+                copia = _temporal(carpeta_voz, n, f"{extension}.bak")
+                creados.append(copia)
+                os.replace(final, copia)
+                apartados.append((copia, final))
         os.replace(tmp_mp3, final_mp3)
-        puesto = True
+        puestos.append(final_mp3)
         os.replace(tmp_json, final_json)
+        puestos.append(final_json)
     except OSError as exc:
-        _quitar(tmp_mp3, tmp_json)
-        if puesto:
-            _quitar(final_mp3, final_json)
+        _quitar(*puestos)
+        # Restore mp3 before json, the reverse of how they were moved aside.
+        for copia, final in reversed(apartados):
+            try:
+                os.replace(copia, final)
+            except OSError:
+                creados.remove(copia)  # keep the only copy of the old file
+        _quitar(*creados)
         raise Fallo(
             f"no se pudo escribir {mostrada}/escena-{n}: {_motivo(exc)};"
             f" {_consejo(exc)} y vuelve a ejecutar"
         ) from None
+    _quitar(*(copia for copia, _ in apartados))
 
 
 def _escena(n, texto, motor, voz, clave, rutas, tmp, carpeta_voz, mostrada):

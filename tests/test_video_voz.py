@@ -538,7 +538,7 @@ class ElevenLabsTest(VideoVozBase):
         real = os.replace
 
         def replace(src, dst):
-            if dst.endswith("escena-2.json") and src.endswith(".tmp"):
+            if dst.endswith("escena-2.json") and src.endswith(".json.tmp"):
                 raise OSError(28, "No space left on device")
             return real(src, dst)
 
@@ -803,6 +803,16 @@ class RespaldoLocalTest(VideoVozBase):
         self.assertIn("Falta say", err)
         self.assertIn(video_voz.CLAVE, err)
         self.assert_nada_escrito()
+
+    def test_toda_herramienta_local_lleva_timeout(self):
+        code, _, _ = run(["video", "voz", "videos/demo"])
+        self.assertEqual(code, 0)
+        herramientas = {os.path.basename(c[0]) for c in self.fakes.calls}
+        self.assertEqual(herramientas, {"say", "ffmpeg", "whisper-cli"})
+        for argv, kwargs in zip(self.fakes.calls, self.fakes.kwargs):
+            with self.subTest(argv=argv):
+                self.assertIsInstance(kwargs.get("timeout"), (int, float))
+                self.assertGreater(kwargs["timeout"], 0)
 
     def test_lista_de_voces_colgada(self):
         self.fakes.colgado = lambda argv: argv[1:] == ["-v", "?"]
