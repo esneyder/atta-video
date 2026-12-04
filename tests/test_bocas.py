@@ -790,6 +790,27 @@ class HostilTest(GeneradoBase):
         self.assertIn("a&lt;b&amp;c.svg", html)
         self.assertNotIn("a<b&c", html)
 
+    def test_review_page_hardening(self):
+        sheet = self.HOSTIL.replace(
+            "</svg>",
+            '<rect x="310" y="10" width="30" height="20"'
+            ' style="background:\\75rl(http://x)"/>'
+            '<rect x="410" y="10" width="30" height="20"'
+            ' style="background:image-set(\'http://x\' 1x)"/></svg>',
+        )
+        ruta = self.pon("hard", sheet)
+        self.assertEqual(self.ver(ruta)[0], 0)
+        with open(os.path.join(self.generado, "hard.ver.html"), encoding="utf-8") as f:
+            html = f.read()
+        low = html.lower()
+        self.assertIn("content-security-policy", low)
+        self.assertIn("default-src 'none'", low)
+        self.assertNotIn("image-set", low)
+        self.assertNotIn("\\75rl", low)
+        self.assertIn("overflow-wrap:anywhere", low)
+        self.assertIn('role="img"', html)
+        self.assertIn('aria-label="Figura 1"', html)
+
     def test_saved_mouths_keep_their_attributes_unchanged(self):
         # The review sanitizer must not leak into the saved mouths.
         sheet = hoja(10).replace('stroke="#ff0000"', 'stroke="url(http://x)"', 1)

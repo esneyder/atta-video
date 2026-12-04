@@ -42,7 +42,11 @@ TRANSFORM_RE = re.compile(r"\s*([A-Za-z]+)\s*\(([^()]*)\)[\s,]*")
 STROKE_STYLE_RE = re.compile(r"(^|;)(\s*stroke\s*:\s*)([^;]*)", re.IGNORECASE)
 URL_RE = re.compile(r"url\(\s*['\"]?#([^)'\"\s]+)")
 # A url(...) whose target does not start with "#" (external or odd).
-URL_EXTERNA_RE = re.compile(r"url\(\s*(?:['\"]\s*)?(?!#)", re.IGNORECASE)
+# Review pages also drop CSS escapes (u\72l(...)) and image-set(...), which can
+# hide a fetch from the literal url( check; the page's CSP is the second layer.
+URL_EXTERNA_RE = re.compile(
+    r"url\(\s*(?:['\"]\s*)?(?!#)|\\|image-set\(", re.IGNORECASE
+)
 
 
 class BocasError(Exception):
@@ -779,7 +783,7 @@ FORMA_ASIGNAR = "NOMBRE=hoja:figura, por ejemplo A=bocas-1:3"
 HOJA_ILEGAL = ("", ".", "..")
 CARACTERES_ILEGALES = "/\\\x00"
 CSS_REVISION = (
-    "body{font-family:sans-serif;margin:16px}"
+    "body{font-family:sans-serif;margin:16px;overflow-wrap:anywhere}"
     ".fig{display:inline-block;margin:8px;text-align:center}"
     ".fig svg{width:160px;height:120px;background:#fff;border:1px solid #888}"
     ".fig b{display:block;font-size:20px}"
@@ -821,7 +825,14 @@ def _pagina_revision(hoja, raiz, figuras):
             caja[0] - MARGEN, caja[1] - MARGEN,
             caja[2] - caja[0] + 2 * MARGEN, caja[3] - caja[1] + 2 * MARGEN,
         )
-        svg = ET.Element("svg", {"viewBox": " ".join(_fmt(v) for v in vista)})
+        svg = ET.Element(
+            "svg",
+            {
+                "viewBox": " ".join(_fmt(v) for v in vista),
+                "role": "img",
+                "aria-label": f"Figura {n}",
+            },
+        )
         defs = [
             _copiar_profundo(d, revision=True)
             for d in _defs_necesarias(contenido, indice)
@@ -840,6 +851,8 @@ def _pagina_revision(hoja, raiz, figuras):
     titulo = html.escape(os.path.basename(hoja))
     return (
         '<!DOCTYPE html>\n<html lang="es"><head><meta charset="utf-8">'
+        '<meta http-equiv="Content-Security-Policy"'
+        " content=\"default-src 'none'; style-src 'unsafe-inline'\">"
         f"<title>{titulo}</title><style>{CSS_REVISION}</style></head>"
         f"<body><h1>{titulo}</h1>\n" + "\n".join(celdas) + "\n</body></html>\n"
     )
