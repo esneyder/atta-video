@@ -1,6 +1,7 @@
 """Contact sheet (hoja.html) with every pose x mouth combination."""
 
 import json
+import math
 import os
 import tempfile
 from dataclasses import dataclass, field
@@ -18,6 +19,7 @@ STYLE = (
     ".lienzo{position:relative;display:inline-block}"
     ".lienzo img{display:block}"
     ".lienzo img.encima{position:absolute}"
+    "figcaption{overflow-wrap:anywhere}"
 )
 
 
@@ -32,20 +34,23 @@ def _num(value):
     return repr(value) if isinstance(value, float) else str(value)
 
 
-def _img(src, extra=""):
-    return f'<img src="{escape(src, quote=True)}" alt=""{extra}>'
+def _img(src, alt="", extra=""):
+    return (
+        f'<img src="{escape(src, quote=True)}"'
+        f' alt="{escape(alt, quote=True)}"{extra}>'
+    )
 
 
 def _celda(pose, etiqueta, parte, punto):
     estilo = f"left:{_num(punto['x'])}px;top:{_num(punto['y'])}px"
+    rotulo = f"{pose['nombre']} · {etiqueta}"
     lienzo = _img(pose["archivo"]) + _img(
-        parte, f' class="encima" style="{estilo}"'
+        parte, rotulo, f' class="encima" style="{estilo}"'
     )
     return (
         '<figure class="celda"><div class="lienzo">'
         f"{lienzo}</div>"
-        f"<figcaption>{escape(pose['nombre'])} · {escape(etiqueta)}"
-        "</figcaption></figure>"
+        f"<figcaption>{escape(rotulo)}</figcaption></figure>"
     )
 
 
@@ -71,13 +76,32 @@ def _documento(data, celdas):
     )
 
 
+def _modo_por_umask():
+    actual = os.umask(0)
+    os.umask(actual)
+    return 0o666 & ~actual
+
+
 def _escribir(ruta, contenido):
     destino = os.path.join(ruta, NOMBRE_ARCHIVO)
+    try:
+        datos = contenido.encode("utf-8")
+    except UnicodeEncodeError:
+        return (
+            f"No se pudo escribir {destino}: personaje.json tiene texto que"
+            " no se puede guardar en UTF-8. Corrige los nombres y rutas"
+            " de personaje.json"
+        )
     tmp = None
     try:
         fd, tmp = tempfile.mkstemp(prefix=".hoja-", suffix=".tmp", dir=ruta)
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            f.write(contenido)
+        try:
+            os.fchmod(fd, _modo_por_umask())
+            vista = memoryview(datos)
+            while vista:
+                vista = vista[os.write(fd, vista):]
+        finally:
+            os.close(fd)
         os.replace(tmp, destino)
         tmp = None
         return None
@@ -91,6 +115,32 @@ def _escribir(ruta, contenido):
                 pass
 
 
+def _leer(ruta):
+    """Return (data, error) re-reading personaje.json after validation."""
+    archivo = os.path.join(ruta, "personaje.json")
+    try:
+        with open(archivo, "rb") as f:
+            return json.loads(f.read().decode("utf-8")), None
+    except OSError as exc:
+        return None, f"No se pudo leer {archivo}: {exc.strerror or exc}"
+    except (ValueError, RecursionError) as exc:
+        return None, f"No se pudo leer {archivo}: {exc}"
+
+
+def _coordenada_no_finita(poses):
+    for pose in poses:
+        for parte in ("boca", "ojos"):
+            for eje in ("x", "y"):
+                valor = pose[parte][eje]
+                if not math.isfinite(valor):
+                    return (
+                        f"La pose {pose['nombre']} tiene una coordenada no"
+                        f" válida en {parte}.{eje}: {valor!r}."
+                        " Usa un número finito"
+                    )
+    return None
+
+
 def generar_hoja(ruta, pose=None):
     """Write `ruta`/hoja.html and return a Resultado.
 
@@ -102,8 +152,10 @@ def generar_hoja(ruta, pose=None):
     if validacion.errores:
         res.errores = list(validacion.errores)
         return res
-    with open(os.path.join(ruta, "personaje.json"), "rb") as f:
-        data = json.loads(f.read().decode("utf-8"))
+    data, error = _leer(ruta)
+    if error:
+        res.errores.append(error)
+        return res
     poses = data["poses"]
     if pose is not None:
         elegidas = [p for p in poses if p["nombre"] == pose]
@@ -114,6 +166,10 @@ def generar_hoja(ruta, pose=None):
             )
             return res
         poses = elegidas
+    error = _coordenada_no_finita(poses)
+    if error:
+        res.errores.append(error)
+        return res
     celdas = _celdas(data, poses)
     error = _escribir(ruta, _documento(data, celdas))
     if error:

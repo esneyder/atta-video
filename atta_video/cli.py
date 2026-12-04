@@ -52,6 +52,11 @@ class _SpanishParser(argparse.ArgumentParser):
                 "falta la ruta de la carpeta del personaje."
                 f" Escribe: {self.prog} <ruta>"
             )
+        if message == "argument --pose: expected one argument":
+            return (
+                "falta el valor de --pose NOMBRE."
+                f" Escribe: {self.prog} <ruta> --pose NOMBRE"
+            )
         if message.startswith(REQUIRED):
             rest = message[len(REQUIRED):]
             return f"faltan argumentos obligatorios: {rest}. {HELP_HINT}"
