@@ -113,6 +113,8 @@ class PersonajeCliTest(unittest.TestCase):
             (["personaje", "foo"], "foo"),
             (["video", "validar"], "validar"),
             (["video", "foo"], "foo"),
+            (["video", "crear"], "crear"),
+            (["video", "listar"], "listar"),
         ):
             with self.subTest(argv=argv):
                 code, out, err = run(argv)
@@ -135,6 +137,33 @@ class PersonajeCliTest(unittest.TestCase):
             "atta-video personaje validar: error: falta la ruta de la carpeta"
             " del personaje. Escribe: atta-video personaje validar <ruta>\n",
         )
+
+    def test_crear_without_nombre_in_spanish(self):
+        code, out, err = run(["personaje", "crear"])
+        self.assertEqual(code, 2)
+        self.assertEqual(
+            err.splitlines()[-1],
+            "atta-video personaje crear: error: falta el nombre del personaje."
+            " Escribe: atta-video personaje crear <nombre>",
+        )
+
+    def test_new_commands_not_unknown_with_options(self):
+        for argv in (
+            ["personaje", "crear", "luna", "--bogus"],
+            ["personaje", "listar", "--bogus"],
+        ):
+            code, out, err = run(argv)
+            self.assertEqual(code, 2)
+            self.assertNotIn("Comando desconocido", err)
+
+    def test_listar_extra_in_spanish(self):
+        code, out, err = run(["personaje", "listar", "extra"])
+        self.assertEqual(code, 2)
+        self.assertIn("argumentos no reconocidos: extra.", err)
+
+    def test_group_help_lists_new_commands(self):
+        code, out, err = run(["personaje", "--help"])
+        self.assertIn("{crear,listar,validar,hoja}", out)
 
     def test_validar_extra_argument_in_spanish(self):
         code, out, err = run(["personaje", "validar", "a", "b"])
@@ -173,6 +202,8 @@ class SpanishOutputTest(unittest.TestCase):
                 ["personaje"],
                 ["personaje", "--help"],
                 ["personaje", "validar", "--help"],
+                ["personaje", "crear", "--help"],
+                ["personaje", "listar", "--help"],
                 ["video", "--help"],
             ):
                 with self.subTest(argv=argv, columns=columns):
@@ -202,6 +233,10 @@ class SpanishOutputTest(unittest.TestCase):
             ["personaje", "validar"],
             ["personaje", "validar", "a", "b"],
             ["personaje", "validar", "a", "--bogus"],
+            ["personaje", "crear"],
+            ["personaje", "crear", "luna", "--bogus"],
+            ["personaje", "listar", "--bogus"],
+            ["personaje", "listar", "extra"],
             ["--version=x"],
         ):
             with self.subTest(argv=argv):
@@ -221,10 +256,6 @@ class SpanishOutputTest(unittest.TestCase):
         )
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class HojaInterceptTest(unittest.TestCase):
     def test_other_commands_still_unknown(self):
         for argv, word in (
@@ -240,3 +271,7 @@ class HojaInterceptTest(unittest.TestCase):
         code, out, err = run(["personaje", "hoja", "/no/existe", "--pose", "x"])
         self.assertEqual(code, 1)
         self.assertEqual(err, "La carpeta /no/existe no existe\n")
+
+
+if __name__ == "__main__":
+    unittest.main()

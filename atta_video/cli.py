@@ -1,7 +1,14 @@
 import argparse
+import os
 import sys
 
 from atta_video import __version__
+from atta_video.ejemplo import (
+    YaExiste,
+    crear_personaje,
+    listar_personajes,
+    nombre_valido,
+)
 from atta_video.hoja import generar_hoja
 from atta_video.personaje import validar_personaje
 
@@ -57,6 +64,11 @@ class _SpanishParser(argparse.ArgumentParser):
                 "falta el valor de --pose NOMBRE."
                 f" Escribe: {self.prog} <ruta> --pose NOMBRE"
             )
+        if message == REQUIRED + "nombre":
+            return (
+                "falta el nombre del personaje."
+                f" Escribe: {self.prog} <nombre>"
+            )
         if message.startswith(REQUIRED):
             rest = message[len(REQUIRED):]
             return f"faltan argumentos obligatorios: {rest}. {HELP_HINT}"
@@ -81,7 +93,22 @@ def _build_parser():
             name, help=help_text, description=help_text, prog=f"atta-video {name}"
         )
     commands = group_parsers["personaje"].add_subparsers(
-        dest="command", metavar="{validar,hoja}"
+        dest="command", metavar="{crear,listar,validar,hoja}"
+    )
+    crear_help = "Crea un personaje de ejemplo ya válido en personajes/<nombre>."
+    crear = commands.add_parser(
+        "crear",
+        help=crear_help,
+        description=crear_help,
+        prog="atta-video personaje crear",
+    )
+    crear.add_argument("nombre", help="Nombre del personaje.")
+    listar_help = "Lista los personajes de personajes/ con sus poses y estado."
+    commands.add_parser(
+        "listar",
+        help=listar_help,
+        description=listar_help,
+        prog="atta-video personaje listar",
     )
     validar_help = "Valida la carpeta de un personaje e informa lo que falta."
     validar = commands.add_parser(
@@ -128,6 +155,48 @@ def _hoja(ruta, pose):
     return 0
 
 
+def _crear(nombre):
+    if not nombre_valido(nombre):
+        shown = repr(nombre) if "\x00" in nombre else nombre
+        sys.stderr.write(
+            f"Nombre de personaje no válido: {shown}."
+            " Usa letras, números, guiones o guiones bajos.\n"
+        )
+        return 1
+    try:
+        destino = crear_personaje(nombre)
+    except YaExiste:
+        sys.stderr.write(f"Ya existe el personaje {nombre}\n")
+        return 1
+    except OSError as exc:
+        motivo = exc.strerror or str(exc)
+        sys.stderr.write(
+            f"No se pudo crear el personaje {nombre}: {motivo}."
+            " Revisa los permisos de personajes/ y vuelve a ejecutar.\n"
+        )
+        return 1
+    sys.stdout.write(f"Personaje creado en {destino.replace(os.sep, '/')}\n")
+    return 0
+
+
+def _listar():
+    found = listar_personajes()
+    if not found:
+        sys.stdout.write(
+            "No hay personajes. Crea uno con: atta-video personaje crear <nombre>\n"
+        )
+        return 0
+    for carpeta, res in found:
+        poses = f"{res.poses} {'pose' if res.poses == 1 else 'poses'}"
+        n = len(res.errores)
+        if n:
+            estado = f"inválido ({n} {'error' if n == 1 else 'errores'})"
+        else:
+            estado = "válido"
+        sys.stdout.write(f"{carpeta} — {poses} — {estado}\n")
+    return 0
+
+
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     parser, group_parsers = _build_parser()
@@ -137,7 +206,12 @@ def main(argv=None):
     if words:
         if words[0] not in GROUPS:
             return _unknown(words[0])
-        known = words[0] == "personaje" and words[1:2] in (["validar"], ["hoja"])
+        known = words[0] == "personaje" and words[1:2] in (
+            ["validar"],
+            ["hoja"],
+            ["crear"],
+            ["listar"],
+        )
         if len(words) > 1 and not known:
             return _unknown(words[1])
 
@@ -148,6 +222,10 @@ def main(argv=None):
         return _validar(args.ruta)
     elif getattr(args, "command", None) == "hoja":
         return _hoja(args.ruta, args.pose)
+    elif getattr(args, "command", None) == "crear":
+        return _crear(args.nombre)
+    elif getattr(args, "command", None) == "listar":
+        return _listar()
     else:
         group_parsers[args.group].print_help()
     return 0
