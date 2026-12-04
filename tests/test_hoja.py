@@ -567,6 +567,47 @@ class CuadriculaTest(unittest.TestCase):
         self.assertIn('width="200" height="300"', html)
         self.assertIn('width="600" height="300"', html)
 
+    def _anchos(self, *tamanos):
+        poses = [pose(f"p{i}", f"poses/p{i}.png") for i in range(len(tamanos))]
+        crear(self.base, datos(poses))
+        for i, (ancho, alto) in enumerate(tamanos):
+            self.escribir(f"poses/p{i}.png", png(ancho, alto))
+        code, out, err = self.hoja()
+        self.assertEqual((code, err), (0, ""))
+        html = leer(self.base)
+        return html, re.findall(r"\.caja\{width:([\d.]+)px", html)
+
+    def test_ancho_de_caja_en_el_limite_4_a_1(self):
+        html, anchos = self._anchos((1200, 300))
+        self.assertEqual(anchos, ["960"])
+        self.assertEqual(
+            html.count("left:0.0px;top:0;transform:scale(0.8);"), 11
+        )
+        self.assertNotIn('class="aviso"', html)
+
+    def test_ancho_de_caja_acotado_por_encima_del_limite(self):
+        html, anchos = self._anchos((3000, 300), (200, 300))
+        self.assertEqual(anchos, ["960"])
+        # Too wide: fits the 960 px box, centered vertically, same factor
+        # for the whole canvas so the mouth stays in place.
+        self.assertEqual(
+            html.count("left:0.0px;top:72.0px;transform:scale(0.32);"), 11
+        )
+        # A normal pose keeps 240 px of height, centered horizontally.
+        self.assertEqual(
+            html.count("left:400.0px;top:0;transform:scale(0.8);"), 11
+        )
+        self.assertNotIn('class="aviso"', html)
+
+    def test_proporcion_extrema_no_agranda_la_tabla(self):
+        html, anchos = self._anchos((1000000, 1))
+        self.assertEqual(anchos, ["960"])
+        self.assertEqual(
+            html.count("left:0.0px;top:119.99952px;transform:scale(0.00096);"),
+            11,
+        )
+        self.assertNotIn("240000000", html)
+
     def test_tamano_ilegible_mantiene_caja_sin_traceback(self):
         self.escribir("poses/saluda.svg", b"<svg><!-- sin tamano --></svg>")
         code, out, err = self.hoja("--pose", "saluda")
@@ -616,6 +657,8 @@ class CuadriculaTest(unittest.TestCase):
         crear(self.base, data)
         code, out, err = self.hoja("--marcas")
         self.assertEqual((code, err), (0, ""))
+        # Known limit (spec): the value is written as is; this only proves
+        # there is no traceback, not where a browser draws the mark.
         self.assertIn(f"left:{10 ** 400}px", leer(self.base))
         data = datos()
         data["poses"][1]["ojos"]["y"] = float("inf")
@@ -681,11 +724,21 @@ class CuadriculaTest(unittest.TestCase):
         self.assertIn('<div class="desplaza"><table class="hoja">', html)
         self.assertIn("</table></div>", html)
         css = re.search(r"<style>(.*?)</style>", html).group(1)
-        self.assertIn(".desplaza{overflow-x:auto}", css)
+        # Scrolls both ways inside the window, so both header kinds can stick.
+        desplaza = re.search(r"\.desplaza\{([^}]*)\}", css).group(1)
+        self.assertIn("overflow:auto", desplaza)
+        self.assertIn("max-height:", desplaza)
         fila = re.search(r"th\[scope=row\]\{([^}]*)\}", css).group(1)
         self.assertIn("position:sticky", fila)
         self.assertIn("left:0", fila)
         self.assertIn("background:", fila)
+        columna = re.search(r"thead th\{([^}]*)\}", css).group(1)
+        self.assertIn("position:sticky", columna)
+        self.assertIn("top:0", columna)
+        self.assertIn("background:", columna)
+        esquina = re.search(r"thead td\{([^}]*)\}", css).group(1)
+        for regla in ("position:sticky", "top:0", "left:0", "background:"):
+            self.assertIn(regla, esquina)
 
     def test_esquina_sin_encabezado_vacio(self):
         self.hoja()
