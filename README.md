@@ -1,5 +1,45 @@
 # atta-video
 
+## Requisitos y verificación del entorno
+
+```
+atta-video doctor
+```
+
+Comprueba, sin instalar ni cambiar nada, lo que necesita el pipeline e
+imprime una línea por dependencia, en este orden: `✓ <nombre>` si está o
+`✗ <nombre>` si falta, seguida en ese caso de `  Instalar: <comando>`.
+
+| Nombre | Qué comprueba | Cómo instalarlo |
+| --- | --- | --- |
+| `node` | `node` en el PATH y `node --version` 22 o superior | `brew install node@22` |
+| `ffmpeg` | `ffmpeg` en el PATH | `brew install ffmpeg` |
+| `whisper` | `whisper-cli` en el PATH y el modelo small (`ATTA_WHISPER_MODEL` o `modelos/ggml-small.bin`) | `brew install whisper-cpp`; el modelo se descarga con `curl` en `modelos/` |
+| `hyperframes` | `hyperframes` en el PATH | `npm install -g hyperframes` (supuesto: comando aún por confirmar) |
+| `voz local` | `say` y la voz Paulina o Mónica en `say -v ?` | Ajustes del Sistema > Accesibilidad > Contenido hablado > Voz del sistema |
+| `ELEVENLABS_API_KEY` | que la variable exista y no esté vacía (opcional) | `export ELEVENLABS_API_KEY=<tu clave>` |
+
+La última línea es `Todo listo.` y el código de salida 0 cuando están las
+cinco obligatorias; si falta alguna, `Faltan dependencias obligatorias: <n>.`
+y código 1. `ELEVENLABS_API_KEY` es opcional (sin ella se usa la voz local) y
+su valor nunca se muestra: `doctor` solo mira si existe.
+
+### Instalar lo que falta (macOS)
+
+```
+./install.sh
+```
+
+Ejecuta `atta-video doctor` (debe estar en el PATH: `python3 -m pip install
+-e .`), muestra los comandos de instalación de lo que falta y pide
+confirmación (`¿Instalar? [s/N]`; solo `s` o `S` instala). Luego ejecuta cada
+comando, se detiene en el primero que falle y vuelve a ejecutar `doctor`; sale
+con su código. Los comandos `brew` necesitan Homebrew (https://brew.sh). La
+voz local y `ELEVENLABS_API_KEY` se muestran como pasos manuales. No usa
+permisos de administrador ni toca la configuración del shell. Fuera de macOS
+termina con «Por ahora solo se soporta macOS». `./install.sh --help` muestra
+la ayuda.
+
 ## Crear un video nuevo
 
 ```
