@@ -3,6 +3,7 @@ import os
 import sys
 
 from atta_video import __version__
+from atta_video.bocas import BocasError, recortar_bocas
 from atta_video.doctor import AYUDA as DOCTOR_AYUDA
 from atta_video.doctor import doctor
 from atta_video.ejemplo import (
@@ -74,6 +75,19 @@ class _SpanishParser(argparse.ArgumentParser):
                 "falta el valor de --pose NOMBRE."
                 f" Escribe: {self.prog} <ruta> --pose NOMBRE"
             )
+        if self.prog.endswith("personaje bocas"):
+            if message.startswith(REQUIRED):
+                missing = message[len(REQUIRED):].split(", ")
+                usage = f" Escribe: {self.prog} <personaje> <hoja.svg>"
+                if missing == ["hoja"]:
+                    return "falta la hoja SVG." + usage
+                return "faltan la carpeta del personaje y la hoja." + usage
+            if message == "argument --color-linea: expected one argument":
+                return (
+                    "falta el valor de --color-linea COLOR."
+                    f" Escribe: {self.prog} <personaje> <hoja.svg>"
+                    " --color-linea #1a1918"
+                )
         if message == REQUIRED + "--personaje":
             return f"falta --personaje NOMBRE. Escribe: {VIDEO_EJEMPLO}"
         if message == "argument --personaje: expected one argument":
@@ -160,6 +174,26 @@ def _build_parser():
         metavar="NOMBRE",
         help="Incluye solo la pose con ese nombre exacto.",
     )
+    recorte_help = "Recorta una hoja SVG de 10 bocas."
+    recorte = commands.add_parser(
+        "bocas",
+        help=recorte_help,
+        description=(
+            "Recorta una hoja SVG con 10 bocas en 2 filas de 5, las normaliza"
+            " (mismo lienzo, centradas, borde superior a la misma altura) y"
+            " actualiza bocas en personaje.json. Orden de lectura: fila 1 A E"
+            " I O U; fila 2 mbp FV L S r. Escribe bocas/A.svg ... bocas/r.svg"
+            " dentro de la carpeta del personaje."
+        ),
+        prog="atta-video personaje bocas",
+    )
+    recorte.add_argument("personaje", help="Carpeta del personaje.")
+    recorte.add_argument("hoja", help="Ruta de la hoja SVG con las 10 bocas.")
+    recorte.add_argument(
+        "--color-linea",
+        metavar="COLOR",
+        help="Pinta todos los trazos con este color: #RGB o #RRGGBB.",
+    )
     video_cmds = group_parsers["video"].add_subparsers(
         dest="command", metavar="{nuevo,voz,bocas}"
     )
@@ -214,6 +248,17 @@ def _validar(ruta):
     sys.stdout.write(
         f"Personaje válido: {result.nombre} ({result.poses} {plural}, 10 bocas)\n"
     )
+    return 0
+
+
+def _bocas(personaje, hoja, color_linea):
+    try:
+        recortar_bocas(personaje, hoja, color_linea)
+    except BocasError as exc:
+        sys.stderr.write(f"{exc}\n")
+        return 1
+    carpeta = personaje.rstrip("/") or personaje
+    sys.stdout.write(f"10 bocas guardadas en {carpeta}/bocas\n")
     return 0
 
 
@@ -279,7 +324,7 @@ def main(argv=None):
             return _unknown(words[0])
         known = (
             words[0] == "personaje"
-            and words[1:2] in (["validar"], ["hoja"], ["crear"], ["listar"])
+            and words[1:2] in (["validar"], ["hoja"], ["crear"], ["listar"], ["bocas"])
         ) or (words[0] == "video" and words[1:2] in (["nuevo"], ["voz"], ["bocas"]))
         if len(words) > 1 and not known:
             return _unknown(words[1])
@@ -295,6 +340,8 @@ def main(argv=None):
         return video_voz(args.carpeta)
     elif args.group == "video" and getattr(args, "command", None) == "bocas":
         return video_bocas(args.carpeta)
+    elif args.group == "personaje" and getattr(args, "command", None) == "bocas":
+        return _bocas(args.personaje, args.hoja, args.color_linea)
     elif getattr(args, "command", None) == "validar":
         return _validar(args.ruta)
     elif getattr(args, "command", None) == "hoja":
