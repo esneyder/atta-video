@@ -4,7 +4,8 @@ Pipeline, stopping at the first stage that fails:
 
 1. `hyperframes check`
 2. `hyperframes snapshot`
-3. `hyperframes render` (1080x1920) to a temporary file inside `out/`
+3. `hyperframes render` to a temporary file inside `out/`; the resolution comes
+   from the composition (`data-width`/`data-height`), never from CLI flags
 4. `ffmpeg` with `loudnorm` (video copied, not re-encoded) to a second temporary
 5. `ffprobe` verifies 1080x1920 and reads the duration
 6. `os.replace` moves the result to `out/<nombre>.mp4`
@@ -30,7 +31,6 @@ HYPERFRAMES_CHECK = ("hyperframes", "check")
 HYPERFRAMES_SNAPSHOT = ("hyperframes", "snapshot")
 HYPERFRAMES_RENDER = ("hyperframes", "render")
 OPCION_SALIDA = "--output"
-OPCIONES_RESOLUCION = ("--width", str(ANCHO), "--height", str(ALTO))
 FILTRO_AUDIO = "loudnorm=I=-16:TP=-1.5:LRA=11"
 TIMEOUT_ETAPA = 1800
 TIMEOUT_PROBE = 60
@@ -130,10 +130,7 @@ def _exportar(carpeta, base, nombre, mostrada):
             [*HYPERFRAMES_SNAPSHOT, carpeta], "hyperframes snapshot", TIMEOUT_ETAPA
         )
         _ejecutar(
-            [
-                *HYPERFRAMES_RENDER, carpeta, OPCION_SALIDA, bruto,
-                *OPCIONES_RESOLUCION,
-            ],
+            [*HYPERFRAMES_RENDER, carpeta, OPCION_SALIDA, bruto],
             "hyperframes render", TIMEOUT_ETAPA, bruto,
         )
         _ejecutar(

@@ -40,7 +40,7 @@ MAXIMO = 86400.0
 VOLUMEN_VOZ = 1.0
 VOLUMEN_ALTO = 1.0
 VOLUMEN_BAJO = 0.15
-ANCHO, ALTO = 1920, 1080
+ANCHO, ALTO = 1080, 1920
 IMAGENES = "personaje"
 PREFIJO = IMAGENES + "/"
 
@@ -352,9 +352,9 @@ ESTILO = f"""    html, body {{ margin: 0; background: #000; }}
     .pose {{ position: absolute; left: 0; top: 0; width: 100%; height: 100%;
       object-fit: contain; }}
     .boca, .ojos {{ position: absolute; }}
-    .subtitulo {{ position: absolute; left: 0; right: 0; bottom: 80px;
-      text-align: center; font: 700 96px/1.2 sans-serif;
-      padding: 0 40px; overflow-wrap: anywhere;
+    .subtitulo {{ position: absolute; left: 0; right: 0; bottom: 200px;
+      text-align: center; font: 700 84px/1.2 sans-serif;
+      padding: 0 70px; overflow-wrap: anywhere;
       text-shadow: 0 0 8px #000, 0 0 3px #000; }}"""
 
 
