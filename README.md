@@ -311,6 +311,9 @@ cerrados» y, si alguna pose tiene `reposo`, «reposo». Los encabezados nombran
 la pose y la boca. Todas las celdas miden 240 px de alto, escalan la pose sin
 deformarla y tienen borde y fondo de cuadros para ver la transparencia. Una
 celda sin imagen (pose con `"parpadea": false` o sin `reposo`) queda vacía.
+Las celdas miden como máximo 960 px de ancho: una pose más ancha que 4:1 se
+reduce entera (pose, boca y marcas) hasta caber, y queda centrada en la celda.
+Los encabezados de pose y de boca se quedan visibles al desplazarse.
 
 - `--pose NOMBRE`: incluye solo la pose con ese nombre exacto.
 - `--marcas`: dibuja una cruz en el punto `boca` y otra en el punto `ojos` de

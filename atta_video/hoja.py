@@ -31,6 +31,9 @@ _MEDIDA = re.compile(r"(\d{1,9}(?:\.\d{1,9})?)(?:px)?")
 _ATRIBUTO = re.compile(r"""(?<![\w:-])([\w:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')""")
 
 ALTO_CELDA = 240
+# Widest box: a pose wider than 4:1 is shrunk to fit it (whole canvas, one
+# factor) instead of stretching every column of the grid.
+ANCHO_MAXIMO = 4 * ALTO_CELDA
 STYLE = (
     "body{font-family:sans-serif}"
     "table.hoja{border-collapse:separate;border-spacing:12px}"
@@ -38,7 +41,9 @@ STYLE = (
     "min-width:6em;overflow-wrap:anywhere}"
     "th[scope=row]{text-align:left;position:sticky;left:0;z-index:1;"
     "background:#fff}"
-    ".desplaza{overflow-x:auto}"
+    "thead th{position:sticky;top:0;z-index:1;background:#fff}"
+    "thead td{position:sticky;top:0;left:0;z-index:2;background:#fff}"
+    ".desplaza{overflow:auto;max-height:100vh}"
     ".aviso{margin:4px 0 0;color:#a00;font-size:small;"
     "overflow-wrap:anywhere}"
     ".celda{margin:0}"
@@ -190,9 +195,14 @@ def _celda(pose, etiqueta, parte, punto, tamano, escala, natural, caja, marcas):
         lienzo += _marca("boca", pose["boca"]) + _marca("ojos", pose["ojos"])
     if tam_pose:
         factor = ALTO_CELDA / tam_pose[1]
+        arriba = "0"
+        if tam_pose[0] * factor > ancho_caja:
+            factor = ancho_caja / tam_pose[0]
+            arriba = f"{_num((ALTO_CELDA - tam_pose[1] * factor) / 2)}px"
         izq = (ancho_caja - tam_pose[0] * factor) / 2
         attrs = (
-            f' style="left:{_num(izq)}px;top:0;transform:scale({_num(factor)});'
+            f' style="left:{_num(izq)}px;top:{arriba};'
+            f"transform:scale({_num(factor)});"
             'transform-origin:0 0"'
         )
         clase, aviso = "lienzo", ""
@@ -238,6 +248,7 @@ def _tabla(ruta, data, poses, marcas):
                 ancho = max(ancho, math.ceil(tam[0] * ALTO_CELDA / tam[1]))
             except OverflowError:
                 pass
+    ancho = min(ancho, ANCHO_MAXIMO)
     columnas = list(BOCAS) + [OJOS_CERRADOS]
     if any("reposo" in p for p in poses):
         columnas.append(REPOSO)
