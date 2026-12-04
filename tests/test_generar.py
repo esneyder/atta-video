@@ -452,6 +452,25 @@ class RechazoTest(GenerarBase):
                     )
                 self.assertNotIn(SECRET[:10], err)
 
+    def test_clave_partida_en_el_limite_del_recorte_no_se_muestra(self):
+        # The split key starts near MAX_MENSAJE: redaction must run on the
+        # cleaned text before it is cut, or a key prefix would be printed.
+        for inicio in (generar.MAX_MENSAJE - 5, generar.MAX_MENSAJE - 1):
+            with self.subTest(inicio=inicio):
+                self.fake = FakeRecraft()
+                partida = SECRET[:3] + "​" + SECRET[3:]
+                self.fake.respuestas[0] = http_error(401, json.dumps(
+                    {"message": "x" * inicio + partida}
+                ).encode("utf-8"))
+                with mock.patch.object(estilo, "urlopen", self.fake.urlopen):
+                    err = self.assert_error(
+                        self.ARGV,
+                        "Recraft rechazó la solicitud: el mensaje de Recraft"
+                        " contenía tu clave y no se muestra\n",
+                        1,
+                    )
+                self.assertNotIn(SECRET[:3], err)
+
     def test_pista_de_estilo_solo_si_aplica(self):
         # Key or credit problems are not fixed by recreating the style.
         for code in (401, 402, 403, 429):
@@ -579,6 +598,48 @@ class RespuestaInvalidaTest(GenerarBase):
                 self.fake.respuestas[1] = error
                 with mock.patch.object(estilo, "urlopen", self.fake.urlopen):
                     self.assert_error(self.ARGV, mensaje, 2)
+
+    def test_descarga_lenta_tiene_plazo_total(self):
+        # Each read is within the timeout, but the whole download is not.
+        reloj = [0.0]
+
+        class Lenta(io.BytesIO):
+            def read(self, n=-1):
+                reloj[0] += generar.PLAZO_DESCARGA / 3
+                return super().read(10)
+
+        def urlopen(req, timeout=None):
+            self.fake.requests.append((req, timeout))
+            if len(self.fake.requests) == 1:
+                return io.BytesIO(respuesta_generacion())
+            return Lenta(HOJA_BOCAS)
+
+        with mock.patch.object(estilo, "urlopen", urlopen), \
+                mock.patch.object(generar.time, "monotonic",
+                                  lambda: reloj[0]):
+            self.assert_error(
+                self.ARGV,
+                "No se pudo descargar la hoja de Recraft: la hoja se generó y"
+                f" pudo costar créditos; {REVISA}\n",
+                2,
+            )
+
+    def test_descarga_en_varios_trozos_dentro_del_plazo(self):
+        class Trozos(io.BytesIO):
+            def read(self, n=-1):
+                return super().read(100)
+
+        def urlopen(req, timeout=None):
+            self.fake.requests.append((req, timeout))
+            if len(self.fake.requests) == 1:
+                return io.BytesIO(respuesta_generacion())
+            return Trozos(HOJA_BOCAS)
+
+        with mock.patch.object(estilo, "urlopen", urlopen):
+            code, out, err = run(self.ARGV)
+        self.assertEqual((code, err), (0, ""))
+        with open(self.generado("bocas-1.svg"), "rb") as f:
+            self.assertEqual(f.read(), HOJA_BOCAS)
 
     def test_descarga_demasiado_grande(self):
         self.fake.respuestas[1] = b" " * (generar.MAX_HOJA + 1)
@@ -779,6 +840,81 @@ class EscrituraTest(GenerarBase):
                 2,
             )
 
+    def test_sin_enlaces_duros_y_fallo_al_cerrar_no_deja_restos(self):
+        # The buffered write only reaches the disk on flush/close.
+        def sin_link(*args, **kwargs):
+            raise OSError(errno.EPERM, "Operation not permitted")
+
+        real_open = open
+
+        for paso in ("flush", "close"):
+            with self.subTest(paso=paso):
+                class Roto:
+                    def __init__(self, f):
+                        self.f = f
+
+                    def __enter__(self):
+                        return self
+
+                    def __exit__(self, *exc):
+                        self.close()
+
+                    def write(self, datos):
+                        return len(datos)
+
+                    def flush(self):
+                        if paso == "flush":
+                            self.f.write(b"<svg")
+                            self.f.close()
+                            raise OSError(errno.ENOSPC,
+                                          "No space left on device")
+
+                    def close(self):
+                        if self.f.closed:
+                            return
+                        self.f.write(b"<svg")
+                        self.f.close()
+                        if paso == "close":
+                            raise OSError(errno.ENOSPC,
+                                          "No space left on device")
+
+                def abrir(ruta, modo="r", *args, **kwargs):
+                    f = real_open(ruta, modo, *args, **kwargs)
+                    return Roto(f) if modo == "xb" else f
+
+                self.fake = FakeRecraft()
+                with mock.patch.object(estilo, "urlopen", self.fake.urlopen), \
+                        mock.patch.object(generar.os, "link", sin_link), \
+                        mock.patch("builtins.open", abrir):
+                    self.assert_error(
+                        self.ARGV,
+                        "No se pudo escribir personajes/luna/generado: No"
+                        " space left on device; revisa el espacio en disco y"
+                        " vuelve a ejecutar. La hoja se generó y pudo costar"
+                        " créditos\n",
+                        2,
+                    )
+                self.assertFalse(
+                    os.path.exists(os.path.join(self.luna, "generado")))
+
+    def test_sin_enlaces_duros_fallo_de_chmod_tras_publicar_no_es_error(self):
+        # The sheet is complete and paid for: chmod must not undo success.
+        def sin_link(*args, **kwargs):
+            raise OSError(errno.EPERM, "Operation not permitted")
+
+        real_chmod = os.chmod
+
+        def chmod(ruta, *args, **kwargs):
+            if str(ruta).endswith(".svg"):
+                raise OSError(errno.EPERM, "Operation not permitted")
+            return real_chmod(ruta, *args, **kwargs)
+
+        with mock.patch.object(generar.os, "link", sin_link), \
+                mock.patch.object(generar.os, "chmod", chmod):
+            code, out, err = run(self.ARGV)
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(self.assert_publicada(out), [])
+
     def test_carrera_al_crear_generado(self):
         # Another run creates generado/ between the check and mkdir.
         real = os.path.isdir
@@ -848,6 +984,18 @@ class ParserTest(unittest.TestCase):
                 for line in out.splitlines():
                     self.assertLessEqual(len(line), int(columns), line)
 
+    def test_help_no_parte_la_distribucion_de_bocas(self):
+        for columns in ("40", "80"):
+            with self.subTest(columns=columns):
+                code, out, err = con_columnas(
+                    columns, ["personaje", "generar", "--help"]
+                )
+                self.assertEqual((code, err), (0, ""))
+                filas = [f.replace(" ", " ") for f in out.splitlines()]
+                self.assertTrue(
+                    any("A E I O U / mbp FV L S r" in f for f in filas), out
+                )
+
     def test_grupo_lista_generar(self):
         for columns in ("40", "80"):
             with self.subTest(columns=columns):
@@ -875,6 +1023,13 @@ class ParserTest(unittest.TestCase):
             (["personaje", "generar", "--bogus=valor", "pies", "luna"],
              self.PROG,
              f"opción no reconocida: --bogus. {self.EJEMPLO}"),
+            # A negative number is a positional for argparse, not an option.
+            (["personaje", "generar", "boca", "-1"], self.PROG,
+             f"tipo de hoja no válido: boca; usa bocas o manos. {self.EJEMPLO}"),
+            # Control characters in an unknown option are not printed raw.
+            (["personaje", "generar", "--bo\x1bgus", "bocas", "luna"],
+             self.PROG,
+             f"opción no reconocida: '--bo\\x1bgus'. {self.EJEMPLO}"),
             # Leftover words are reported by the top-level parser.
             (["personaje", "generar", "bocas", "luna", "extra"], "atta-video",
              "argumentos no reconocidos: extra. Usa --help para ver la ayuda."),
