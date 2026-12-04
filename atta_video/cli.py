@@ -15,10 +15,58 @@ def _unknown(word):
     return 2
 
 
+HELP_HINT = "Usa --help para ver la ayuda."
+REQUIRED = "the following arguments are required: "
+UNRECOGNIZED = "unrecognized arguments: "
+
+
+class _SpanishFormatter(argparse.HelpFormatter):
+    def add_usage(self, usage, actions, groups, prefix=None):
+        if prefix is None:
+            prefix = "uso: "
+        return super().add_usage(usage, actions, groups, prefix)
+
+
+class _SpanishParser(argparse.ArgumentParser):
+    """ArgumentParser whose help and usage errors are in Spanish."""
+
+    def __init__(self, *args, **kwargs):
+        add_help = kwargs.pop("add_help", True)
+        kwargs.setdefault("formatter_class", _SpanishFormatter)
+        super().__init__(*args, add_help=False, **kwargs)
+        self._positionals.title = "argumentos"
+        self._optionals.title = "opciones"
+        if add_help:
+            self.add_argument(
+                "-h", "--help", action="help", help="Muestra esta ayuda y sale."
+            )
+
+    def error(self, message):
+        self.print_usage(sys.stderr)
+        self.exit(2, f"{self.prog}: error: {self._translate(message)}\n")
+
+    def _translate(self, message):
+        if message == REQUIRED + "ruta":
+            return (
+                "falta la ruta de la carpeta del personaje."
+                f" Escribe: {self.prog} <ruta>"
+            )
+        if message.startswith(REQUIRED):
+            rest = message[len(REQUIRED):]
+            return f"faltan argumentos obligatorios: {rest}. {HELP_HINT}"
+        if message.startswith(UNRECOGNIZED):
+            rest = message[len(UNRECOGNIZED):]
+            return f"argumentos no reconocidos: {rest}. {HELP_HINT}"
+        return f"argumentos no válidos. {HELP_HINT}"
+
+
 def _build_parser():
-    parser = argparse.ArgumentParser(prog="atta-video")
+    parser = _SpanishParser(prog="atta-video")
     parser.add_argument(
-        "--version", action="version", version=f"atta-video {__version__}"
+        "--version",
+        action="version",
+        version=f"atta-video {__version__}",
+        help="Muestra la versión y sale.",
     )
     sub = parser.add_subparsers(dest="group", metavar="{personaje,video}")
     group_parsers = {}

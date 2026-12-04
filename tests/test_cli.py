@@ -202,6 +202,7 @@ class SpanishOutputTest(unittest.TestCase):
             ["personaje", "validar"],
             ["personaje", "validar", "a", "b"],
             ["personaje", "validar", "a", "--bogus"],
+            ["--version=x"],
         ):
             with self.subTest(argv=argv):
                 code, out, err = run(argv)
@@ -210,6 +211,14 @@ class SpanishOutputTest(unittest.TestCase):
                 self.assertIn("uso: ", err)
                 self.assertIn("error: ", err)
                 self.assert_spanish(err)
+
+    def test_other_usage_error_falls_back_to_spanish(self):
+        code, out, err = run(["--version=x"])
+        self.assertEqual(code, 2)
+        self.assertEqual(
+            err.splitlines()[-1],
+            "atta-video: error: argumentos no válidos. Usa --help para ver la ayuda.",
+        )
 
 
 if __name__ == "__main__":
