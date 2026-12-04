@@ -528,7 +528,7 @@ class CuadriculaTest(HojaTest):
         touch(self.base, "bocas/quieta.svg")
         code, out, err = self.hoja()
         self.assertEqual((code, err), (0, ""))
-        self.assertTrue(out.endswith("(21 celdas)\n"), out)
+        self.assertTrue(out.endswith("(23 celdas)\n"), out)
         html = leer(self.base)
         self.assertEqual(cabeceras_col(html)[-1], "reposo")
         celdas = celdas_html(html)

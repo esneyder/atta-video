@@ -207,7 +207,7 @@ Cada pose de `personaje.json` puede traer tres campos opcionales:
 - `reposo`: imagen SVG o PNG que se muestra en lugar de las bocas `silencio` y
   `r` de esa pose. Las demás bocas no cambian.
 - `parpadea` (por defecto `true`): con `false` la pose nunca muestra ojos
-  cerrados y `personaje hoja` no incluye su celda de ojos cerrados.
+  cerrados y `personaje hoja` deja vacía su celda de ojos cerrados.
 
 **Anclaje de la boca:** el centro de la imagen de la boca se dibuja en el punto
 `boca` de la pose, multiplicada por su `escala`. Los ojos cerrados siguen
@@ -221,4 +221,22 @@ usando el punto `ojos` sin escala.
 - `La boca de reposo de la pose triste debe ser la ruta de una imagen`
 - `El parpadeo de la pose triste debe ser true o false`
 
-`personaje hoja` añade a las poses con `reposo` una celda `triste · reposo`.
+`personaje hoja` añade, si alguna pose tiene `reposo`, una columna `reposo`
+con la celda `triste · reposo`; las poses sin `reposo` la dejan vacía.
+
+## Ordenar la hoja
+
+```
+atta-video personaje hoja personajes/luna [--pose NOMBRE] [--marcas]
+```
+
+Escribe `hoja.html` en la carpeta del personaje: una cuadrícula con una fila
+por pose y una columna por boca (`r A E I O U mbp FV L S`), más «ojos
+cerrados» y, si alguna pose tiene `reposo`, «reposo». Los encabezados nombran
+la pose y la boca. Todas las celdas miden 240 px de alto, escalan la pose sin
+deformarla y tienen borde y fondo de cuadros para ver la transparencia. Una
+celda sin imagen (pose con `"parpadea": false` o sin `reposo`) queda vacía.
+
+- `--pose NOMBRE`: incluye solo la pose con ese nombre exacto.
+- `--marcas`: dibuja una cruz en el punto `boca` y otra en el punto `ojos` de
+  cada celda, para ver si una boca quedó desalineada o fuera de la cara.
