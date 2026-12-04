@@ -166,7 +166,7 @@ class PersonajeCliTest(unittest.TestCase):
 
     def test_group_help_lists_new_commands(self):
         code, out, err = run(["personaje", "--help"])
-        self.assertIn("{crear,listar,validar,hoja,bocas,estilo}", out)
+        self.assertIn("{crear,listar,validar,hoja,bocas,vectorizar,estilo}", out)
 
     def test_validar_extra_argument_in_spanish(self):
         code, out, err = run(["personaje", "validar", "a", "b"])
@@ -313,6 +313,61 @@ class HojaInterceptTest(unittest.TestCase):
         code, out, err = run(["personaje", "hoja", "/no/existe", "--pose", "x"])
         self.assertEqual(code, 1)
         self.assertEqual(err, "La carpeta /no/existe no existe\n")
+
+
+class VectorizarCliTest(unittest.TestCase):
+    def test_routed_not_unknown_with_option_before_positional(self):
+        code, out, err = run(
+            ["personaje", "vectorizar", "--colores", "#1a1918", "dibujo.gif",
+             "--salida", "x.svg"]
+        )
+        self.assertEqual((code, out), (1, ""))
+        self.assertEqual(err, "El dibujo debe ser PNG o JPG: dibujo.gif\n")
+
+    def test_help_in_spanish_at_40_and_80_columns(self):
+        for columns in ("40", "80"):
+            old = os.environ.get("COLUMNS")
+            os.environ["COLUMNS"] = columns
+            try:
+                code, out, err = run(["personaje", "vectorizar", "--help"])
+            finally:
+                if old is None:
+                    del os.environ["COLUMNS"]
+                else:
+                    os.environ["COLUMNS"] = old
+            self.assertEqual((code, err), (0, ""))
+            for word in ("dibujo", "--colores", "--salida", "--relleno"):
+                self.assertIn(word, out)
+            self.assertIn("uso:", out)
+            for phrase in ENGLISH_ARGPARSE:
+                self.assertNotIn(phrase, out)
+
+    def test_usage_errors_in_spanish(self):
+        base = "atta-video personaje vectorizar"
+        ejemplo = (
+            f'{base} <dibujo> --colores "#1a1918,#ff6b4a" --salida <archivo.svg>'
+        )
+        cases = [
+            (["d.png", "--salida", "x.svg"],
+             f'falta --colores "#rrggbb,#rrggbb". Escribe: {ejemplo}'),
+            (["d.png", "--colores", "#1a1918"],
+             f"falta --salida <archivo.svg>. Escribe: {ejemplo}"),
+            (["--colores", "#1a1918", "--salida", "x.svg"],
+             f"falta el dibujo. Escribe: {ejemplo}"),
+            (["d.png", "--colores"],
+             f'falta el valor de --colores "#rrggbb,#rrggbb". Escribe: {ejemplo}'),
+            (["d.png", "--colores", "#1a1918", "--salida"],
+             f"falta el valor de --salida <archivo.svg>. Escribe: {ejemplo}"),
+            (["d.png", "--colores", "#1a1918", "--salida", "x.svg", "--relleno"],
+             f'falta el valor de --relleno "#rrggbb". Escribe: {ejemplo}'),
+        ]
+        for tail, expected in cases:
+            with self.subTest(tail=tail):
+                code, out, err = run(["personaje", "vectorizar"] + tail)
+                self.assertEqual((code, out), (2, ""))
+                self.assertIn(f"error: {expected}", err)
+                for phrase in ENGLISH_ARGPARSE:
+                    self.assertNotIn(phrase, err)
 
 
 class PersonajeBocasCliTest(unittest.TestCase):
@@ -467,7 +522,7 @@ class PersonajeEstiloCliTest(unittest.TestCase):
             with self.subTest(columns=columns):
                 code, out, err = con_columnas(columns, ["personaje", "--help"])
                 self.assertEqual((code, err), (0, ""))
-                self.assertIn("{crear,listar,validar,hoja,bocas,estilo}", out)
+                self.assertIn("{crear,listar,validar,hoja,bocas,vectorizar,estilo}", out)
                 flat = " ".join(out.split())
                 self.assertIn("estilo Crea un estilo de Recraft", flat)
                 self.assert_spanish(out)
