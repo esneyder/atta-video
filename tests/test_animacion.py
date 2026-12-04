@@ -131,6 +131,20 @@ class ErroresTest(unittest.TestCase):
         p = personaje()
         del p["poses"][1]["boca"]
         self.falla(p, escena(), 0.1)
+        for punto in ("boca", "ojos"):
+            for malo in ({"y": 1}, {"x": "a", "y": 1}, {"x": 1, "y": None},
+                         {"x": True, "y": 1}):
+                p = personaje()
+                p["poses"][1][punto] = malo
+                self.falla(p, escena(), 0.1)
+
+    def test_escena_muy_larga_no_se_cuelga(self):
+        e = escena(duracion=1e12, voz_duracion=1e12)
+        self.assertEqual(cuadro(personaje(), e, 2.05)["ojos"], "ojos/cerrados.svg")
+        self.assertIsNone(cuadro(personaje(), e, 4.0 * 1e9 + 3.0)["ojos"])
+        self.assertEqual(
+            cuadro(personaje(), e, 4.0 * 1e9 + 2.05)["ojos"], "ojos/cerrados.svg"
+        )
 
     def test_nombres_de_pose_raros(self):
         for malo in ("", "a\0b", 5, None, ["lado"]):

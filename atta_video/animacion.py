@@ -34,7 +34,10 @@ def _punto(valor, nombre):
         raise ValueError(
             f"{nombre} debe tener x e y; corrige personaje.json"
         )
-    return {"x": valor["x"], "y": valor["y"]}
+    return {
+        "x": _numero(valor["x"], f"{nombre}: x"),
+        "y": _numero(valor["y"], f"{nombre}: y"),
+    }
 
 
 def _buscar_pose(personaje, nombre):
@@ -88,15 +91,12 @@ def _validar_linea(linea, bocas):
 def _ojos_cerrados(t, duracion):
     if t < 0 or t >= duracion:
         return False
-    k = 0
-    while True:
-        inicio = INICIO_PARPADEO + PERIODO_PARPADEO * k
-        fin = inicio + DURACION_PARPADEO
-        if fin > duracion or inicio > t:
-            return False
-        if t < fin:
-            return True
-        k += 1
+    if t < INICIO_PARPADEO:
+        return False
+    k = math.floor((t - INICIO_PARPADEO) / PERIODO_PARPADEO)
+    inicio = INICIO_PARPADEO + PERIODO_PARPADEO * k
+    fin = inicio + DURACION_PARPADEO
+    return fin <= duracion and inicio <= t < fin
 
 
 def cuadro(personaje, escena, t):
