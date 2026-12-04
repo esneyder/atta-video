@@ -162,6 +162,16 @@ class _SpanishParser(argparse.ArgumentParser):
                 return f"falta bocas o manos. {ejemplo}"
             if first == "personaje":
                 return f"falta la carpeta del personaje. {ejemplo}"
+        ejemplo_cantidad = f"{ejemplo} --cantidad 3"
+        if message == "argument --cantidad: expected one argument":
+            return f"falta el valor de --cantidad N. {ejemplo_cantidad}"
+        invalido = "argument --cantidad: invalid int value: "
+        if message.startswith(invalido):
+            valor = _mostrar(message[len(invalido):])
+            return (
+                f"--cantidad debe ser un número entero, no {valor}."
+                f" {ejemplo_cantidad}"
+            )
         invalida = "argument tipo: invalid choice: "
         if message.startswith(invalida):
             valor = message[len(invalida):].split(" (choose from", 1)[0]
@@ -369,6 +379,16 @@ def _build_parser():
         help="Hoja que se genera: bocas o manos.",
     )
     generar.add_argument("personaje", help="Carpeta del personaje.")
+    generar.add_argument(
+        "--cantidad",
+        type=int,
+        default=1,
+        metavar="N",
+        help=(
+            "Cantidad de hojas de bocas que se generan, de 1 a 5 (por"
+            " defecto 1). Cada hoja cuesta créditos de Recraft."
+        ),
+    )
     video_cmds = group_parsers["video"].add_subparsers(
         dest="command", metavar="{nuevo,voz,bocas,armar,render}"
     )
@@ -468,13 +488,25 @@ def _estilo(personaje, imagenes, reemplazar):
     return 0
 
 
-def _generar(tipo, personaje):
-    try:
-        ruta = generar_parte(tipo, personaje)
-    except GenerarError as exc:
-        sys.stderr.write(f"{exc}\n")
+def _generar(tipo, personaje, cantidad=1):
+    if tipo == "manos" and cantidad != 1:
+        sys.stderr.write(
+            "--cantidad solo aplica a bocas: omítelo o usa bocas\n"
+        )
         return 1
-    sys.stdout.write(mensaje_exito(personaje, ruta) + "\n")
+    if not 1 <= cantidad <= 5:
+        sys.stderr.write("--cantidad debe estar entre 1 y 5\n")
+        return 1
+    # Each sheet is published before the next is requested, so a failure
+    # keeps the sheets already generated.
+    for _ in range(cantidad):
+        try:
+            ruta = generar_parte(tipo, personaje)
+        except GenerarError as exc:
+            sys.stderr.write(f"{exc}\n")
+            return 1
+        sys.stdout.write(mensaje_exito(personaje, ruta) + "\n")
+        sys.stdout.flush()
     return 0
 
 
@@ -568,7 +600,7 @@ def main(argv=None):
     elif args.group == "personaje" and getattr(args, "command", None) == "estilo":
         return _estilo(args.personaje, args.imagenes, args.reemplazar)
     elif args.group == "personaje" and getattr(args, "command", None) == "generar":
-        return _generar(args.tipo, args.personaje)
+        return _generar(args.tipo, args.personaje, args.cantidad)
     elif getattr(args, "command", None) == "validar":
         return _validar(args.ruta)
     elif getattr(args, "command", None) == "hoja":

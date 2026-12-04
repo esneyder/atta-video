@@ -48,7 +48,9 @@ class FakeRecraft:
 
     def urlopen(self, req, timeout=None):
         self.requests.append((req, timeout))
-        respuesta = self.respuestas[len(self.requests) - 1]
+        # Cyclic: generation, download, generation, download...
+        indice = (len(self.requests) - 1) % len(self.respuestas)
+        respuesta = self.respuestas[indice]
         if isinstance(respuesta, BaseException):
             raise respuesta
         return io.BytesIO(respuesta)
@@ -956,6 +958,141 @@ class EscrituraTest(GenerarBase):
             "No se pudo escribir personajes/luna/generado: "), err)
         with open(os.path.join(self.luna, "generado"), "rb") as f:
             self.assertEqual(f.read(), b"x")
+
+
+class CantidadTest(GenerarBase):
+    ARGV = ["personaje", "generar", "bocas", "personajes/luna"]
+
+    def test_rango_invalido_no_llama_a_la_api(self):
+        for valor in ("0", "6", "-1", "99", "100000000000000000000"):
+            with self.subTest(valor=valor):
+                self.assert_error(
+                    self.ARGV + ["--cantidad", valor],
+                    "--cantidad debe estar entre 1 y 5\n", 0,
+                )
+
+    def test_tres_hojas_con_numeros_libres(self):
+        os.makedirs(os.path.join(self.luna, "generado"))
+        with open(self.generado("bocas-1.svg"), "wb") as f:
+            f.write(b"previa")
+        code, out, err = run(self.ARGV + ["--cantidad", "3"])
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(len(self.fake.requests), 6)
+        lineas = out.splitlines()
+        self.assertEqual(len(lineas), 3)
+        for n, linea in zip((2, 3, 4), lineas):
+            self.assertTrue(linea.startswith(
+                f"Hoja generada: personajes/luna/generado/bocas-{n}.svg."
+                " Recórtala con: "
+            ), linea)
+            with open(self.generado(f"bocas-{n}.svg"), "rb") as f:
+                self.assertEqual(f.read(), HOJA_BOCAS)
+        with open(self.generado("bocas-1.svg"), "rb") as f:
+            self.assertEqual(f.read(), b"previa")
+        self.assert_sin_clave(out, err)
+
+    def test_cantidad_1_y_sin_cantidad_generan_una(self):
+        for extra in ([], ["--cantidad", "1"]):
+            with self.subTest(extra=extra):
+                self.fake.requests.clear()
+                shutil.rmtree(os.path.join(self.luna, "generado"), True)
+                code, out, err = run(self.ARGV + extra)
+                self.assertEqual((code, err), (0, ""))
+                self.assertEqual(len(out.splitlines()), 1)
+                self.assertEqual(len(self.fake.requests), 2)
+
+    def test_rechazo_en_la_segunda_conserva_la_primera(self):
+        self.fake.respuestas = [
+            respuesta_generacion(), HOJA_BOCAS,
+            http_error(402, '{"message":"sin créditos"}'.encode("utf-8")),
+        ]
+        code, out, err = run(self.ARGV + ["--cantidad", "3"])
+        self.assertEqual(code, 1)
+        self.assertEqual(err, "Recraft rechazó la solicitud: sin créditos\n")
+        self.assertEqual(len(out.splitlines()), 1)
+        self.assertTrue(out.startswith(
+            "Hoja generada: personajes/luna/generado/bocas-1.svg"))
+        self.assertEqual(os.listdir(os.path.join(self.luna, "generado")),
+                         ["bocas-1.svg"])
+        self.assertEqual(len(self.fake.requests), 3)
+        self.assert_sin_clave(out, err)
+
+    def test_otro_fallo_posterior_conserva_las_previas(self):
+        self.fake.respuestas = [
+            respuesta_generacion(), HOJA_BOCAS, respuesta_generacion(),
+            b"<svg",
+        ]
+        code, out, err = run(self.ARGV + ["--cantidad", "3"])
+        self.assertEqual(code, 1)
+        self.assertIn("Recraft no devolvió una hoja SVG válida", err)
+        self.assertEqual(len(out.splitlines()), 1)
+        self.assertEqual(os.listdir(os.path.join(self.luna, "generado")),
+                         ["bocas-1.svg"])
+        self.assertEqual(len(self.fake.requests), 4)
+
+    def test_primera_hoja_rechazada_no_deja_nada(self):
+        self.fake.respuestas[0] = http_error(402, b'{"message":"sin"}')
+        self.assert_error(self.ARGV + ["--cantidad", "2"],
+                          "Recraft rechazó la solicitud: sin\n", 1)
+
+    def test_comprobaciones_previas_con_cantidad(self):
+        with mock.patch.dict(os.environ, {"RECRAFT_API_KEY": ""}):
+            self.assert_error(self.ARGV + ["--cantidad", "3"], FALTA_CLAVE, 0)
+
+    def test_manos_solo_con_cantidad_1(self):
+        self.fake.respuestas[1] = HOJA_MANOS
+        code, out, err = run(
+            ["personaje", "generar", "manos", "personajes/luna",
+             "--cantidad", "1"])
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(len(out.splitlines()), 1)
+        for valor in ("2", "6", "0"):
+            with self.subTest(valor=valor):
+                antes = len(self.fake.requests)
+                code, out, err = run(
+                    ["personaje", "generar", "manos", "personajes/luna",
+                     "--cantidad", valor])
+                self.assertEqual((code, out), (1, ""))
+                self.assertIn("--cantidad solo aplica a bocas", err)
+                self.assertIn("omítelo o usa bocas", err)
+                self.assertEqual(len(self.fake.requests), antes)
+
+    def test_prompt_de_bocas(self):
+        p = generar.PROMPTS["bocas"]
+        for texto in ("2 rows of 5", "A, E, I, O, U", "MBP, FV, L, S, R",
+                      "no text, no labels", "no numbers", "separate"):
+            self.assertIn(texto, p)
+
+    def test_valor_no_entero_en_espanol(self):
+        ejemplo = ("Escribe: atta-video personaje generar bocas <personaje>"
+                   " --cantidad 3")
+        casos = (["--cantidad", "abc"], ["--cantidad", "1.5"],
+                 ["--cantidad", ""], ["--cantidad", "\x00"],
+                 ["--cantidad", "\x1b"], ["--cantidad"], ["--cantidad="])
+        for columns in ("40", "80"):
+            for extra in casos:
+                with self.subTest(extra=extra, columns=columns):
+                    code, out, err = con_columnas(columns, self.ARGV + extra)
+                    self.assertEqual((code, out), (2, ""))
+                    self.assertIn("--cantidad", err.splitlines()[-1])
+                    self.assertTrue(err.endswith(ejemplo + "\n"), err)
+                    for malo in ("Traceback", "invalid int",
+                                 "expected one argument", "\x00", "\x1b"):
+                        self.assertNotIn(malo, err)
+                    self.assertEqual(len(self.fake.requests), 0)
+
+    def test_help_menciona_cantidad(self):
+        for columns in ("40", "80"):
+            with self.subTest(columns=columns):
+                code, out, err = con_columnas(
+                    columns, ["personaje", "generar", "--help"])
+                self.assertEqual((code, err), (0, ""))
+                self.assertIn("--cantidad", out)
+                self.assertIn("1 a 5", " ".join(out.split()))
+                for line in out.splitlines():
+                    self.assertLessEqual(len(line), int(columns), line)
+                for frase in ENGLISH_ARGPARSE + ("options:",):
+                    self.assertNotIn(frase, out)
 
 
 class ParserTest(unittest.TestCase):
