@@ -84,5 +84,142 @@ class CliTest(unittest.TestCase):
         self.assertEqual(err, "Comando desconocido: foo\n")
 
 
+class PersonajeCliTest(unittest.TestCase):
+    def test_validar_passes_interception(self):
+        code, out, err = run(["personaje", "validar", "a/b/c"])
+        self.assertEqual(code, 1)
+        self.assertNotIn("Comando desconocido", err)
+        self.assertEqual(err, "La carpeta a/b/c no existe\n")
+
+    def test_validar_help(self):
+        code, out, err = run(["personaje", "validar", "--help"])
+        self.assertEqual(code, 0)
+        self.assertIn("ruta", out)
+        self.assertEqual(err, "")
+
+    def test_group_help_lists_validar(self):
+        code, out, err = run(["personaje", "--help"])
+        self.assertEqual(code, 0)
+        self.assertIn("validar", out)
+
+    def test_group_alone_prints_help(self):
+        code, out, err = run(["personaje"])
+        self.assertEqual(code, 0)
+        self.assertIn("validar", out)
+        self.assertEqual(err, "")
+
+    def test_other_second_words_still_unknown(self):
+        for argv, word in (
+            (["personaje", "foo"], "foo"),
+            (["video", "validar"], "validar"),
+            (["video", "foo"], "foo"),
+        ):
+            with self.subTest(argv=argv):
+                code, out, err = run(argv)
+                self.assertEqual(code, 2)
+                self.assertEqual(out, "")
+                self.assertEqual(err, f"Comando desconocido: {word}\n")
+
+    def test_validar_without_ruta(self):
+        code, out, err = run(["personaje", "validar"])
+        self.assertEqual(code, 2)
+        self.assertEqual(out, "")
+        self.assertNotIn("Comando desconocido", err)
+
+    def test_validar_without_ruta_in_spanish(self):
+        code, out, err = run(["personaje", "validar"])
+        self.assertEqual(code, 2)
+        self.assertEqual(
+            err,
+            "uso: atta-video personaje validar [-h] ruta\n"
+            "atta-video personaje validar: error: falta la ruta de la carpeta"
+            " del personaje. Escribe: atta-video personaje validar <ruta>\n",
+        )
+
+    def test_validar_extra_argument_in_spanish(self):
+        code, out, err = run(["personaje", "validar", "a", "b"])
+        self.assertEqual(code, 2)
+        self.assertEqual(out, "")
+        self.assertIn("error: argumentos no reconocidos: b.", err)
+        self.assertIn("Usa --help para ver la ayuda.", err)
+        self.assertNotIn("unrecognized", err)
+
+
+ENGLISH_ARGPARSE = (
+    "usage:",
+    "positional arguments",
+    "options:",
+    "show this help message",
+    "show program's version",
+    "the following arguments are required",
+    "unrecognized arguments",
+    "invalid choice",
+    "expected one argument",
+)
+
+
+class SpanishOutputTest(unittest.TestCase):
+    """Criterion 15: help and usage errors never mix in argparse English."""
+
+    def assert_spanish(self, text):
+        for phrase in ENGLISH_ARGPARSE:
+            self.assertNotIn(phrase, text)
+
+    def test_help_outputs_are_spanish(self):
+        for columns in ("40", "80"):
+            for argv in (
+                ["--help"],
+                [],
+                ["personaje"],
+                ["personaje", "--help"],
+                ["personaje", "validar", "--help"],
+                ["video", "--help"],
+            ):
+                with self.subTest(argv=argv, columns=columns):
+                    old = os.environ.get("COLUMNS")
+                    os.environ["COLUMNS"] = columns
+                    try:
+                        code, out, err = run(argv)
+                    finally:
+                        if old is None:
+                            del os.environ["COLUMNS"]
+                        else:
+                            os.environ["COLUMNS"] = old
+                    self.assertEqual(code, 0)
+                    self.assertEqual(err, "")
+                    self.assertIn("uso:", out)
+                    self.assert_spanish(out)
+
+    def test_validar_help_sections(self):
+        code, out, err = run(["personaje", "validar", "--help"])
+        self.assertIn("argumentos:", out)
+        self.assertIn("opciones:", out)
+        self.assertIn("-h, --help  Muestra esta ayuda y sale.", out)
+
+    def test_usage_errors_are_spanish(self):
+        for argv in (
+            ["--bogus"],
+            ["personaje", "validar"],
+            ["personaje", "validar", "a", "b"],
+            ["personaje", "validar", "a", "--bogus"],
+            ["--version=x"],
+        ):
+            with self.subTest(argv=argv):
+                code, out, err = run(argv)
+                self.assertEqual(code, 2)
+                self.assertEqual(out, "")
+                self.assertIn("uso: ", err)
+                self.assertIn("error: ", err)
+                self.assert_spanish(err)
+
+    def test_other_usage_error_falls_back_to_spanish(self):
+        code, out, err = run(["--version=x"])
+        self.assertEqual(code, 2)
+        self.assertEqual(
+            err.splitlines()[-1],
+            "atta-video: error: argumentos no válidos. Usa --help para ver la ayuda.",
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
