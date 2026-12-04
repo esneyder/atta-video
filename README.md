@@ -177,7 +177,8 @@ Crea un estilo de Recraft con 1 a 5 imágenes de referencia (`.png`, `.jpg` o
 `.jpeg`, máximo 5 MB cada una), guarda su id en `personaje.json` como
 `estilo_recraft` e imprime `Estilo de Recraft creado: <id>`. Cuesta créditos de
 Recraft y necesita `RECRAFT_API_KEY` en el entorno; la clave nunca se muestra ni
-se guarda.
+se guarda. El estilo se crea con el modelo vectorial `recraftv4_styles_vector`,
+el mismo que usa `personaje generar`.
 
 - Si el personaje ya tiene `estilo_recraft`, se detiene antes de llamar a
   Recraft (sin gastar créditos), muestra `El personaje luna ya tiene estilo de
@@ -186,6 +187,46 @@ se guarda.
 - Con `--reemplazar` crea el estilo nuevo, guarda su id e imprime
   `Estilo de Recraft creado: <id nuevo> (reemplaza a <id anterior>)`. El estilo
   anterior sigue en tu cuenta de Recraft.
+
+## Generar hojas de bocas y manos con Recraft
+
+```
+atta-video personaje generar bocas personajes/luna
+atta-video personaje generar manos personajes/luna
+```
+
+Genera con Recraft una hoja SVG con el estilo guardado en `estilo_recraft`:
+`bocas` pide 10 bocas en 2 filas de 5 (`A E I O U` / `mbp FV L S r`) y `manos`
+una hoja de manos. La guarda en `personajes/luna/generado/bocas-1.svg` (o
+`manos-1.svg`) e imprime:
+
+```
+Hoja generada: personajes/luna/generado/bocas-1.svg. Recórtala con: atta-video personaje bocas personajes/luna personajes/luna/generado/bocas-1.svg
+```
+
+Cada generación usa el primer número libre (`bocas-2.svg`, `manos-2.svg`…) y
+nunca sobrescribe una hoja anterior. Si la carpeta tiene espacios, las rutas de
+la pista «Recórtala con» salen entre comillas para copiarlas tal cual. Cuesta créditos de Recraft y necesita
+`RECRAFT_API_KEY` en el entorno; la clave nunca se muestra ni se guarda.
+`personaje.json` no cambia. Antes de guardarla comprueba que la hoja es un SVG
+que `personaje bocas` acepta; si algo falla no deja ningún archivo a medias.
+Errores (código 1):
+
+- `El personaje luna no tiene estilo de Recraft. Créalo con: atta-video
+  personaje estilo personajes/luna <imágenes>` (no llama a Recraft).
+- `Recraft rechazó la solicitud: <mensaje de Recraft>. Si el estilo se creó con
+  una versión anterior, recréalo con: atta-video personaje estilo
+  personajes/luna <imágenes> --reemplazar` (un estilo creado antes de usar el
+  modelo vectorial puede no servir para generar). La pista de `--reemplazar`
+  solo aparece con los códigos 400, 404 y 422; con otros (clave, créditos,
+  límites) el mensaje termina en `<mensaje de Recraft>`.
+- `Recraft respondió <código>: es un fallo de Recraft; la hoja pudo costar
+  créditos; revísalo en tu cuenta de Recraft antes de volver a ejecutar` (5xx).
+- `Recraft no devolvió una hoja SVG válida: <motivo>; la hoja pudo costar
+  créditos; revísalo en tu cuenta de Recraft antes de volver a ejecutar`.
+- `No se pudo descargar la hoja de Recraft: la hoja se generó y pudo costar
+  créditos; revísalo en tu cuenta de Recraft antes de volver a ejecutar` (la
+  descarga falla, redirige o tarda más de 2 minutos en total).
 
 ## Formato de personaje
 

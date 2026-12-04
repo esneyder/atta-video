@@ -59,21 +59,38 @@ class FakeRecraft:
         return io.BytesIO(self.body)
 
 
-def partes(req):
-    """Return {field name: (filename, content type, bytes)} of a multipart body."""
+def _partes_crudas(req):
+    """Yield (headers text, bytes) for each part of a multipart body."""
     tipo = req.get_header("Content-type")
     boundary = tipo.split("boundary=", 1)[1].encode("ascii")
-    resultado = {}
     for parte in req.data.split(b"--" + boundary)[1:]:
         if parte.startswith(b"--"):
             break
         cabeceras, _, cuerpo = parte[2:].partition(b"\r\n\r\n")
-        cuerpo = cuerpo[:-2]
-        texto = cabeceras.decode("utf-8")
+        yield cabeceras.decode("utf-8"), cuerpo[:-2]
+
+
+def partes(req):
+    """Return {field name: (filename, content type, bytes)} of the file parts."""
+    resultado = {}
+    for texto, cuerpo in _partes_crudas(req):
+        if 'filename="' not in texto:
+            continue
         nombre = texto.split('name="', 1)[1].split('"', 1)[0]
         archivo = texto.split('filename="', 1)[1].split('"', 1)[0]
         ctype = texto.split("Content-Type: ", 1)[1].split("\r\n", 1)[0]
         resultado[nombre] = (archivo, ctype, cuerpo)
+    return resultado
+
+
+def campos(req):
+    """Return {field name: text} of the non-file parts of a multipart body."""
+    resultado = {}
+    for texto, cuerpo in _partes_crudas(req):
+        if 'filename="' in texto:
+            continue
+        nombre = texto.split('name="', 1)[1].split('"', 1)[0]
+        resultado[nombre] = cuerpo.decode("utf-8")
     return resultado
 
 
@@ -161,6 +178,13 @@ class ExitoTest(EstiloBase):
                 self.assertEqual(enviados[f"file{i}"][2], f.read())
             self.assertEqual(enviados[f"file{i}"][1], "image/png")
         self.assert_sin_clave(out, err)
+
+    def test_crea_el_estilo_con_el_modelo_vectorial_de_generar(self):
+        code, _, err = run(["personaje", "estilo", self.luna] + self.imagenes(1))
+        self.assertEqual((code, err), (0, ""))
+        req, _ = self.fake.requests[0]
+        self.assertEqual(campos(req), {"model": "recraftv4_styles_vector"})
+        self.assertEqual(estilo.MODELO, "recraftv4_styles_vector")
 
     def test_cinco_imagenes_y_jpg(self):
         refs = self.imagenes(3) + [

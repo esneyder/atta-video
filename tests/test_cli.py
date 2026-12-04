@@ -166,7 +166,11 @@ class PersonajeCliTest(unittest.TestCase):
 
     def test_group_help_lists_new_commands(self):
         code, out, err = run(["personaje", "--help"])
-        self.assertIn("{crear,listar,validar,hoja,bocas,vectorizar,estilo}", out)
+        self.assertIn("<comando>", out)
+        flat = " ".join(out.split())
+        for nombre in ("crear", "listar", "validar", "hoja", "bocas",
+                       "vectorizar", "estilo", "generar"):
+            self.assertRegex(flat, rf"<comando> .*\b{nombre} [A-Z]")
 
     def test_validar_extra_argument_in_spanish(self):
         code, out, err = run(["personaje", "validar", "a", "b"])
@@ -523,10 +527,12 @@ class PersonajeEstiloCliTest(unittest.TestCase):
             with self.subTest(columns=columns):
                 code, out, err = con_columnas(columns, ["personaje", "--help"])
                 self.assertEqual((code, err), (0, ""))
-                self.assertIn("{crear,listar,validar,hoja,bocas,vectorizar,estilo}", out)
+                self.assertIn("<comando>", out)
                 flat = " ".join(out.split())
                 self.assertIn("estilo Crea un estilo de Recraft", flat)
                 self.assert_spanish(out)
+                for line in out.splitlines():
+                    self.assertLessEqual(len(line), int(columns), line)
 
     def test_help_is_spanish_at_both_widths(self):
         for columns in ("40", "80"):
