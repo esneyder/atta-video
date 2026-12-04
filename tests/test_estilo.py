@@ -491,6 +491,142 @@ class EscrituraTest(EstiloBase):
                 estilo.crear_estilo(self.luna, self.imagenes(1))
         self.assert_sin_cambios()
 
+    def test_cambios_durante_la_llamada_se_conservan(self):
+        cambiado = dict(ORIGINAL, bocas={"a": "bocas/a.svg"}, nombre="Luna 2")
+        original_urlopen = self.fake.urlopen
+
+        def edita_y_responde(req, timeout=None):
+            with open(self.json, "w", encoding="utf-8") as f:
+                json.dump(cambiado, f, indent=2)
+            return original_urlopen(req, timeout)
+
+        with mock.patch.object(estilo, "urlopen", edita_y_responde):
+            code, out, err = run(
+                ["personaje", "estilo", self.luna] + self.imagenes(1)
+            )
+        self.assertEqual(
+            (code, out, err), (0, f"Estilo de Recraft creado: {STYLE_ID}\n", "")
+        )
+        with open(self.json, encoding="utf-8") as f:
+            data = json.load(f)
+        self.assertEqual(data, dict(cambiado, estilo_recraft=STYLE_ID))
+        self.assertEqual(list(data), list(cambiado) + ["estilo_recraft"])
+        self.assert_sin_clave(out, err)
+
+    def test_personaje_json_roto_durante_la_llamada_conserva_el_id(self):
+        original_urlopen = self.fake.urlopen
+
+        def rompe_y_responde(req, timeout=None):
+            with open(self.json, "w", encoding="utf-8") as f:
+                f.write("{roto")
+            return original_urlopen(req, timeout)
+
+        with mock.patch.object(estilo, "urlopen", rompe_y_responde):
+            code, out, err = run(
+                ["personaje", "estilo", self.luna] + self.imagenes(1)
+            )
+        self.assertEqual((code, out), (1, ""))
+        self.assertTrue(
+            err.startswith(
+                f"Se creó el estilo de Recraft {STYLE_ID}, pero no se pudo"
+                f" escribir {self.luna}/personaje.json: "
+            ),
+            err,
+        )
+        self.assertTrue(
+            err.endswith(
+                f'; añade "estilo_recraft": "{STYLE_ID}" a personaje.json'
+                " a mano\n"
+            ),
+            err,
+        )
+        self.assertNotIn("Traceback", err)
+        with open(self.json, encoding="utf-8") as f:
+            self.assertEqual(f.read(), "{roto")
+        self.assertEqual(os.listdir(self.luna), ["personaje.json"])
+        self.assert_sin_clave(out, err)
+
+    def test_conserva_los_permisos_de_personaje_json(self):
+        os.chmod(self.json, 0o600)
+        code, _, _ = run(["personaje", "estilo", self.luna] + self.imagenes(1))
+        self.assertEqual(code, 0)
+        self.assertEqual(os.stat(self.json).st_mode & 0o777, 0o600)
+
+    def test_id_con_comillas_da_una_pista_json_valida(self):
+        ident = 'a"b\\c'
+        self.fake.body = json.dumps({"id": ident}).encode("utf-8")
+        with mock.patch(
+            "os.replace",
+            side_effect=PermissionError(errno.EACCES, "Permission denied"),
+        ):
+            code, _, err = run(
+                ["personaje", "estilo", self.luna] + self.imagenes(1)
+            )
+        self.assertEqual(code, 1)
+        pista = err.split("; añade ", 1)[1].split(" a personaje.json", 1)[0]
+        self.assertEqual(json.loads("{" + pista + "}"), {"estilo_recraft": ident})
+        self.assert_sin_cambios()
+
+
+class ClaveInvalidaTest(EstiloBase):
+    def test_clave_con_saltos_o_no_latin1(self):
+        mensaje = (
+            "RECRAFT_API_KEY no es válida: tiene saltos de línea u otros"
+            " caracteres no permitidos; cópiala de nuevo de tu cuenta de"
+            " Recraft y expórtala antes de ejecutar\n"
+        )
+        for clave in ("abc\r\nX-Otro: 1", "abc\n", "abc\x1b", "clave→ñ€"):
+            with self.subTest(clave=clave), \
+                    mock.patch.dict(os.environ, {"RECRAFT_API_KEY": clave}):
+                code, out, err = run(
+                    ["personaje", "estilo", self.luna] + self.imagenes(1)
+                )
+                self.assertEqual((code, out, err), (1, "", mensaje))
+                self.assertNotIn(clave, err)
+                self.assertEqual(self.fake.requests, [])
+                self.assert_sin_cambios()
+
+    def test_conteo_antes_que_la_clave_invalida(self):
+        with mock.patch.dict(os.environ, {"RECRAFT_API_KEY": "a\nb"}):
+            self.assert_error(["personaje", "estilo", self.luna], CONTEO)
+
+
+class LecturaRespuestaTest(EstiloBase):
+    def test_fallo_al_leer_la_respuesta_avisa_de_creditos(self):
+        class Respuesta(io.BytesIO):
+            def __init__(self, error):
+                super().__init__(b"")
+                self.error = error
+
+            def read(self, *args):
+                raise self.error
+
+        mensaje = (
+            "Se perdió la conexión al leer la respuesta de Recraft: el estilo"
+            " puede haberse creado y costado créditos; revísalo en tu cuenta"
+            " de Recraft antes de volver a ejecutar\n"
+        )
+        for error in (
+            socket.timeout("timed out"),
+            ConnectionResetError(errno.ECONNRESET, "reset"),
+            http.client.IncompleteRead(b"x"),
+        ):
+            with self.subTest(error=error):
+                self.fake.requests = []
+
+                def responde(req, timeout=None, error=error):
+                    self.fake.requests.append((req, timeout))
+                    return Respuesta(error)
+
+                with mock.patch.object(estilo, "urlopen", responde):
+                    code, out, err = run(
+                        ["personaje", "estilo", self.luna] + self.imagenes(1)
+                    )
+                self.assertEqual((code, out, err), (1, "", mensaje))
+                self.assertEqual(len(self.fake.requests), 1)
+                self.assert_sin_cambios()
+                self.assert_sin_clave(out, err)
+
 
 if __name__ == "__main__":
     unittest.main()
