@@ -163,7 +163,7 @@ class PersonajeCliTest(unittest.TestCase):
 
     def test_group_help_lists_new_commands(self):
         code, out, err = run(["personaje", "--help"])
-        self.assertIn("{crear,listar,validar}", out)
+        self.assertIn("{crear,listar,validar,hoja}", out)
 
     def test_validar_extra_argument_in_spanish(self):
         code, out, err = run(["personaje", "validar", "a", "b"])
@@ -254,6 +254,23 @@ class SpanishOutputTest(unittest.TestCase):
             err.splitlines()[-1],
             "atta-video: error: argumentos no válidos. Usa --help para ver la ayuda.",
         )
+
+
+class HojaInterceptTest(unittest.TestCase):
+    def test_other_commands_still_unknown(self):
+        for argv, word in (
+            (["video", "hoja"], "hoja"),
+            (["personaje", "foo"], "foo"),
+            (["foo"], "foo"),
+        ):
+            code, out, err = run(argv)
+            self.assertEqual((code, out), (2, ""))
+            self.assertEqual(err, f"Comando desconocido: {word}\n")
+
+    def test_hoja_passes_interception_with_valued_option(self):
+        code, out, err = run(["personaje", "hoja", "/no/existe", "--pose", "x"])
+        self.assertEqual(code, 1)
+        self.assertEqual(err, "La carpeta /no/existe no existe\n")
 
 
 if __name__ == "__main__":
