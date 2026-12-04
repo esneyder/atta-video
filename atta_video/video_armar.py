@@ -16,6 +16,7 @@ import html
 import json
 import os
 import re
+import shutil
 import tempfile
 from urllib.parse import quote
 
@@ -40,7 +41,8 @@ VOLUMEN_VOZ = 1.0
 VOLUMEN_ALTO = 1.0
 VOLUMEN_BAJO = 0.15
 ANCHO, ALTO = 1920, 1080
-PREFIJO = "../../personajes/"
+IMAGENES = "personaje"
+PREFIJO = IMAGENES + "/"
 
 
 class _Error(Exception):
@@ -139,20 +141,34 @@ def _personaje(nombre):
     return data, poses[0]["nombre"]
 
 
-def _imagen(nombre, ruta):
+def _dentro(raiz, ruta):
+    raiz = os.path.realpath(raiz)
+    return os.path.realpath(ruta).startswith(raiz + os.sep)
+
+
+def _imagen(nombre, ruta, usadas):
+    """Validate an image of the character and record it for the copy.
+
+    HyperFrames rejects assets above the project root, so every image the
+    video uses is copied to `<video>/personaje/<ruta>` and referenced there.
+    """
+    carpeta = os.path.join(PERSONAJES, nombre)
+    origen = os.path.join(carpeta, ruta) if isinstance(ruta, str) else ""
     if (
         not isinstance(ruta, str)
         or not ruta
         or "\0" in ruta
         or os.path.isabs(ruta)
         or ".." in ruta.replace("\\", "/").split("/")
-        or not _isfile(os.path.join(PERSONAJES, nombre, ruta))
+        or not _isfile(origen)
+        or not _dentro(carpeta, origen)
     ):
         raise _Error(
             f"No se encuentra la imagen {_mostrar(str(ruta))} del personaje"
             f" {nombre}: revisa personajes/{nombre}/personaje.json"
         )
-    return PREFIJO + nombre + "/" + ruta
+    usadas[ruta] = origen
+    return PREFIJO + ruta
 
 
 def _cambios(inicio, vd, linea):
@@ -183,7 +199,7 @@ def _tramos(valores, fin):
     return salida
 
 
-def _capa_personaje(nombre, personaje, pose, escenas):
+def _capa_personaje(nombre, personaje, pose, escenas, usadas):
     lineas = []
     for esc in escenas:
         inicio, vd = esc["inicio"], esc["vd"]
@@ -204,12 +220,12 @@ def _capa_personaje(nombre, personaje, pose, escenas):
             escala = c["escala"]
             bocas.append((t, (c["boca"], colocacion["x"], colocacion["y"], escala)))
             ojos.append((t, (c["ojos"], c["pose"]["ojos"]["x"], c["pose"]["ojos"]["y"])))
-        pose_src = _imagen(nombre, pose_img["archivo"])
+        pose_src = _imagen(nombre, pose_img["archivo"], usadas)
         lineas.append(
             _etiqueta_img(f'class="pose" src="{_e(pose_src)}" alt=""', inicio, fin, 0)
         )
         for ini, fn, (boca, x, y, escala) in _tramos(bocas, fin):
-            src = _imagen(nombre, boca)
+            src = _imagen(nombre, boca, usadas)
             estilo = (
                 f"left:{_n(x)}px;top:{_n(y)}px;"
                 f"transform:translate(-50%,-50%) scale({_n(escala)})"
@@ -223,7 +239,7 @@ def _capa_personaje(nombre, personaje, pose, escenas):
         for ini, fn, (cerrados, x, y) in _tramos(ojos, fin):
             if cerrados is None:
                 continue
-            src = _imagen(nombre, cerrados)
+            src = _imagen(nombre, cerrados, usadas)
             estilo = (
                 f"left:{_n(x)}px;top:{_n(y)}px;transform:translate(-50%,-50%)"
             )
@@ -369,26 +385,71 @@ def _documento(acento, total, capas):
     )
 
 
-def _escribir(carpeta, mostrada, texto):
-    tmp = None
+def _borrar(ruta):
+    """Remove a leftover file, link or folder; never follow a link."""
+    if ruta is None or not os.path.lexists(ruta):
+        return
     try:
+        if os.path.isdir(ruta) and not os.path.islink(ruta):
+            shutil.rmtree(ruta, ignore_errors=True)
+        else:
+            os.unlink(ruta)
+    except OSError:
+        pass
+
+
+def _copiar(destino, usadas):
+    os.chmod(destino, 0o755)
+    for ruta, origen in sorted(usadas.items()):
+        final = os.path.join(destino, ruta)
+        os.makedirs(os.path.dirname(final), mode=0o755, exist_ok=True)
+        shutil.copyfile(origen, final)
+        os.chmod(final, 0o644)
+
+
+def _escribir(carpeta, mostrada, texto, usadas):
+    """Publish `personaje/` and `index.html` together, or leave both as they were.
+
+    Both are prepared in temporary names first. The previous `personaje/`
+    is set aside and only removed once the new `index.html` is in place;
+    on any failure (Ctrl+C included) it is put back.
+    """
+    imagenes = os.path.join(carpeta, IMAGENES)
+    nueva = vieja = tmp = None
+    accion = f"copiar las imágenes del personaje en {mostrada}/{IMAGENES}"
+    try:
+        nueva = tempfile.mkdtemp(dir=carpeta, prefix=".personaje.", suffix=".tmp")
+        _copiar(nueva, usadas)
+        accion = f"escribir {mostrada}/index.html"
         fd, tmp = tempfile.mkstemp(dir=carpeta, prefix=".index.", suffix=".html.tmp")
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             f.write(texto)
         os.chmod(tmp, 0o644)
-        os.replace(tmp, os.path.join(carpeta, "index.html"))
-        tmp = None
+        if os.path.lexists(imagenes):
+            vieja = nueva + ".viejo"
+            os.rename(imagenes, vieja)
+        puesta = False
+        try:
+            os.rename(nueva, imagenes)
+            puesta = True
+            os.replace(tmp, os.path.join(carpeta, "index.html"))
+            tmp = None
+        except BaseException:
+            if puesta:
+                os.rename(imagenes, nueva)
+            if vieja is not None:
+                os.rename(vieja, imagenes)
+                vieja = None
+            raise
     except OSError as exc:
         return (
-            f"No se pudo escribir {mostrada}/index.html: {_motivo(exc)};"
+            f"No se pudo {accion}: {_motivo(exc)};"
             f" {_consejo(exc)} y vuelve a ejecutar"
         )
     finally:
-        if tmp is not None:
-            try:
-                os.unlink(tmp)
-            except OSError:
-                pass
+        _borrar(tmp)
+        _borrar(nueva)
+        _borrar(vieja)
     return None
 
 
@@ -453,9 +514,10 @@ def video_armar(carpeta):
                         " existe en el personaje: ejecuta"
                         f" atta-video video {esc['comando']}"
                     )
+        usadas = {}
         try:
             capas = (
-                _capa_personaje(nombre, personaje, pose, escenas)
+                _capa_personaje(nombre, personaje, pose, escenas, usadas)
                 + _capa_subtitulos(escenas, acento)
                 + _capa_voz(escenas)
                 + _capa_musica(carpeta, escenas, total)
@@ -471,7 +533,9 @@ def video_armar(carpeta):
         return _err(str(exc))
     except _Error as exc:
         return _err(str(exc))
-    error = _escribir(carpeta, _ruta(base), _documento(acento, total, capas))
+    error = _escribir(
+        carpeta, _ruta(base), _documento(acento, total, capas), usadas
+    )
     if error:
         return _err(error)
     print(f"Video armado en {_ruta(base, 'index.html')}")
