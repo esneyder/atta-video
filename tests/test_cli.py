@@ -205,6 +205,7 @@ class SpanishOutputTest(unittest.TestCase):
                 ["personaje", "crear", "--help"],
                 ["personaje", "listar", "--help"],
                 ["video", "--help"],
+                ["video", "voz", "--help"],
             ):
                 with self.subTest(argv=argv, columns=columns):
                     old = os.environ.get("COLUMNS")
@@ -238,6 +239,8 @@ class SpanishOutputTest(unittest.TestCase):
             ["personaje", "listar", "--bogus"],
             ["personaje", "listar", "extra"],
             ["--version=x"],
+            ["video", "voz"],
+            ["video", "voz", "videos/demo", "--bogus"],
         ):
             with self.subTest(argv=argv):
                 code, out, err = run(argv)
@@ -266,6 +269,12 @@ class HojaInterceptTest(unittest.TestCase):
             code, out, err = run(argv)
             self.assertEqual((code, out), (2, ""))
             self.assertEqual(err, f"Comando desconocido: {word}\n")
+
+    def test_video_voz_passes_interception(self):
+        code, out, err = run(["video", "voz", "/no/existe"])
+        self.assertEqual((code, out), (1, ""))
+        self.assertNotIn("Comando desconocido", err)
+        self.assertIn("No existe la carpeta de video", err)
 
     def test_hoja_passes_interception_with_valued_option(self):
         code, out, err = run(["personaje", "hoja", "/no/existe", "--pose", "x"])

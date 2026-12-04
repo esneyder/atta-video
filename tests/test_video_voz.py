@@ -1,0 +1,678 @@
+import contextlib
+import io
+import json
+import os
+import subprocess
+import tempfile
+import unittest
+from unittest import mock
+from urllib.error import HTTPError, URLError
+
+from atta_video import video_voz
+from atta_video.cli import main
+from atta_video.video_nuevo import GUION
+
+SECRET = "sk-TEST-SECRET"
+VOCES = (
+    "Albert              en_US    # Hello\n"
+    "Paulina             es_MX    # Hola, me llamo Paulina.\n"
+)
+VOCES_MONICA = "Mónica              es_ES    # Hola, me llamo Mónica.\n"
+
+
+def run(argv):
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        try:
+            code = main(argv)
+        except SystemExit as exc:
+            code = exc.code
+    return code, out.getvalue(), err.getvalue()
+
+
+def escribir(ruta, texto):
+    os.makedirs(os.path.dirname(ruta) or ".", exist_ok=True)
+    with open(ruta, "w", encoding="utf-8") as f:
+        f.write(texto)
+
+
+def leer_json(ruta):
+    with open(ruta, encoding="utf-8") as f:
+        return json.load(f)
+
+
+class Fakes:
+    """Stand-ins for the network, `which`, `say`, `ffmpeg` and whisper."""
+
+    def __init__(self, drops=(), voces=VOCES):
+        self.requests = []
+        self.calls = []
+        self.drops = list(drops)
+        self.voces = voces
+        self.faltan = set()
+        self.whisper = 0
+        self.http_error = None
+        self.whisper_salida = None
+        self.whisper_codigo = 0
+
+    def which(self, nombre):
+        return None if nombre in self.faltan else "/opt/bin/" + nombre
+
+    def urlopen(self, req, timeout=None):
+        self.requests.append((req, timeout))
+        if self.http_error is not None:
+            raise self.http_error
+        body = json.loads(req.data.decode("utf-8"))
+        return io.BytesIO(("MP3:" + body["text"]).encode("utf-8"))
+
+    def run(self, argv, **kwargs):
+        self.calls.append(list(argv))
+        tool = os.path.basename(argv[0])
+        if tool == "say":
+            if argv[1:] == ["-v", "?"]:
+                return subprocess.CompletedProcess(argv, 0, self.voces, "")
+            with open(argv[argv.index("-f") + 1], encoding="utf-8") as f:
+                texto = f.read()
+            with open(argv[argv.index("-o") + 1], "wb") as f:
+                f.write(("AIFF:" + texto).encode("utf-8"))
+        elif tool == "ffmpeg":
+            with open(argv[argv.index("-i") + 1], "rb") as f:
+                data = f.read()
+            with open(argv[-1], "wb") as f:
+                f.write(data)
+        elif tool == "whisper-cli":
+            with open(argv[argv.index("-f") + 1], "rb") as f:
+                texto = f.read().decode("utf-8").split(":", 1)[1]
+            palabras = texto.split()
+            drop = self.drops[self.whisper] if self.whisper < len(self.drops) else 0
+            self.whisper += 1
+            if drop:
+                palabras = palabras[:-drop]
+            if self.whisper_codigo:
+                return subprocess.CompletedProcess(argv, self.whisper_codigo, "", "")
+            items = [
+                {"offsets": {"from": i * 500, "to": i * 500 + 400}, "text": " " + p}
+                for i, p in enumerate(palabras)
+            ]
+            salida = self.whisper_salida
+            if salida is None:
+                salida = json.dumps({"transcription": items})
+            with open(argv[argv.index("-of") + 1] + ".json", "w") as f:
+                f.write(salida)
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+
+class VideoVozBase(unittest.TestCase):
+    clave = SECRET
+
+    def setUp(self):
+        self._old = os.getcwd()
+        self._tmp = tempfile.TemporaryDirectory()
+        os.chdir(self._tmp.name)
+        self.addCleanup(self._tmp.cleanup)
+        self.addCleanup(os.chdir, self._old)
+        escribir("personajes/luna/personaje.json", json.dumps({"nombre": "Luna", "voz": "abc123"}))
+        escribir("videos/demo/guion.md", GUION)
+        escribir("videos/demo/config.json", json.dumps({"personaje": "luna"}))
+        escribir("modelos/ggml-small.bin", "modelo")
+        self.fakes = Fakes()
+        env = {k: v for k, v in os.environ.items() if k not in (video_voz.CLAVE, video_voz.MODELO_ENV)}
+        if self.clave is not None:
+            env[video_voz.CLAVE] = self.clave
+        for patcher in (
+            mock.patch.dict(os.environ, env, clear=True),
+            mock.patch.object(video_voz, "urlopen", self.fakes.urlopen),
+            mock.patch.object(video_voz.subprocess, "run", self.fakes.run),
+            mock.patch.object(video_voz.shutil, "which", self.fakes.which),
+        ):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def config(self, data):
+        escribir("videos/demo/config.json", json.dumps(data))
+
+    def personaje(self, data):
+        escribir("personajes/luna/personaje.json", json.dumps(data))
+
+    def voz(self):
+        return sorted(os.listdir("videos/demo/voz"))
+
+    def todo_el_texto(self):
+        partes = []
+        for root, _, files in os.walk("."):
+            for name in files:
+                if root.startswith("./videos/demo/voz"):
+                    with open(os.path.join(root, name), "rb") as f:
+                        partes.append(f.read().decode("utf-8", "replace"))
+        return "\n".join(partes)
+
+    def assert_nada_escrito(self):
+        self.assertFalse(os.path.exists("videos/demo/voz"))
+        self.assertEqual(self.fakes.requests, [])
+
+
+class ElevenLabsTest(VideoVozBase):
+    def test_criterio_1_tres_escenas(self):
+        code, out, err = run(["video", "voz", "videos/demo"])
+        self.assertEqual((code, out, err), (0, "Voz: ElevenLabs (abc123) — 3 escenas\n", ""))
+        self.assertEqual(
+            self.voz(),
+            ["escena-1.json", "escena-1.mp3", "escena-2.json", "escena-2.mp3",
+             "escena-3.json", "escena-3.mp3"],
+        )
+        datos = leer_json("videos/demo/voz/escena-2.json")
+        self.assertEqual(datos["motor"], "elevenlabs")
+        self.assertEqual(
+            datos["texto"],
+            "Desarrollo: el personaje explica la idea principal con un ejemplo sencillo.",
+        )
+        self.assertEqual(datos["palabras"][0], {"palabra": "Desarrollo:", "inicio": 0.0, "fin": 0.4})
+        self.assertEqual(datos["palabras"][1], {"palabra": "el", "inicio": 0.5, "fin": 0.9})
+        self.assertEqual(len(datos["palabras"]), 11)
+        with open("videos/demo/voz/escena-1.mp3", "rb") as f:
+            self.assertTrue(f.read().startswith(b"MP3:Presentaci"))
+        self.assertEqual(len(self.fakes.requests), 3)
+        for req, timeout in self.fakes.requests:
+            self.assertEqual(
+                req.full_url,
+                "https://api.elevenlabs.io/v1/text-to-speech/abc123"
+                "?output_format=mp3_44100_128",
+            )
+            self.assertEqual(req.get_method(), "POST")
+            self.assertEqual(req.get_header("Xi-api-key"), SECRET)
+            self.assertEqual(json.loads(req.data)["model_id"], "eleven_multilingual_v2")
+            self.assertTrue(timeout)
+
+    def test_whisper_invocado_en_espanol_con_modelo_small(self):
+        run(["video", "voz", "videos/demo"])
+        whisper = [c for c in self.fakes.calls if c[0].endswith("whisper-cli")]
+        self.assertEqual(len(whisper), 3)
+        for call in whisper:
+            self.assertEqual(call[call.index("-l") + 1], "es")
+            self.assertEqual(call[call.index("-m") + 1], os.path.join("modelos", "ggml-small.bin"))
+        self.assertFalse([c for c in self.fakes.calls if c[0].endswith("say")])
+
+    def test_criterio_2_voz_del_video_prevalece(self):
+        self.config({"personaje": "luna", "voz": "videoVoz_9"})
+        code, out, err = run(["video", "voz", "videos/demo"])
+        self.assertEqual((code, out, err), (0, "Voz: ElevenLabs (videoVoz_9) — 3 escenas\n", ""))
+        for req, _ in self.fakes.requests:
+            self.assertIn("/text-to-speech/videoVoz_9?", req.full_url)
+            self.assertNotIn("abc123", req.full_url)
+
+    def test_voz_solo_en_video(self):
+        self.personaje({"nombre": "Luna"})
+        self.config({"personaje": "luna", "voz": "xyz"})
+        code, out, _ = run(["video", "voz", "videos/demo"])
+        self.assertEqual((code, out), (0, "Voz: ElevenLabs (xyz) — 3 escenas\n"))
+
+    def test_una_escena_en_singular(self):
+        escribir("videos/demo/guion.md", "# T\n\n## Escena 1\n\nHola a todos.\n")
+        code, out, err = run(["video", "voz", "videos/demo"])
+        self.assertEqual((code, out, err), (0, "Voz: ElevenLabs (abc123) — 1 escena\n", ""))
+        self.assertEqual(self.voz(), ["escena-1.json", "escena-1.mp3"])
+
+    def test_numero_de_escena_del_encabezado_y_texto_multilinea(self):
+        escribir(
+            "videos/demo/guion.md",
+            "## Escena 1\nUna línea\ny otra.\n\n## Escena 2\nFin.\n",
+        )
+        code, _, _ = run(["video", "voz", "videos/demo"])
+        self.assertEqual(code, 0)
+        self.assertEqual(leer_json("videos/demo/voz/escena-1.json")["texto"], "Una línea y otra.")
+
+    def test_falta_voz_con_clave(self):
+        self.personaje({"nombre": "Luna"})
+        code, out, err = run(["video", "voz", "videos/demo"])
+        self.assertEqual((code, out), (1, ""))
+        self.assertEqual(
+            err,
+            'Falta la voz: define "voz" en personaje.json o en config.json'
+            " de videos/demo\n",
+        )
+        self.assert_nada_escrito()
+
+    def test_falta_voz_sin_personaje_json(self):
+        os.remove("personajes/luna/personaje.json")
+        code, _, err = run(["video", "voz", "videos/demo"])
+        self.assertEqual(code, 1)
+        self.assertIn("Falta la voz", err)
+        self.assert_nada_escrito()
+
+    def test_personaje_json_roto(self):
+        escribir("personajes/luna/personaje.json", "{")
+        code, _, err = run(["video", "voz", "videos/demo"])
+        self.assertEqual(code, 1)
+        self.assertIn("personaje.json no es JSON válido", err)
+        self.assert_nada_escrito()
+
+    def test_voz_invalida_en_video(self):
+        for voz in ("", "a\x00b", 5, None, ["x"], "../x", "a/b", "a b", "a?x=1", "x" * 65):
+            with self.subTest(voz=voz):
+                self.config({"personaje": "luna", "voz": voz})
+                code, out, err = run(["video", "voz", "videos/demo"])
+                self.assertEqual((code, out), (1, ""))
+                self.assertIn("La voz de config.json no es válida", err)
+                self.assertIn("id de ElevenLabs", err)
+                self.assertNotIn("Traceback", err)
+                self.assert_nada_escrito()
+
+    def test_voz_invalida_en_personaje(self):
+        for voz in ("", "a\x00b", 5, "a/b"):
+            with self.subTest(voz=voz):
+                self.personaje({"nombre": "Luna", "voz": voz})
+                code, out, err = run(["video", "voz", "videos/demo"])
+                self.assertEqual((code, out), (1, ""))
+                self.assertIn("La voz de personaje.json no es válida", err)
+                self.assert_nada_escrito()
+
+    def test_voz_64_caracteres_valida(self):
+        self.config({"personaje": "luna", "voz": "A" * 64})
+        code, _, _ = run(["video", "voz", "videos/demo"])
+        self.assertEqual(code, 0)
+
+    def test_criterio_4_aviso_82(self):
+        escribir(
+            "videos/demo/guion.md",
+            "## Escena 1\nuno dos tres.\n\n"
+            "## Escena 2\n" + " ".join(f"p{i}" for i in range(17)) + "\n\n"
+            "## Escena 3\ncuatro cinco.\n",
+        )
+        self.fakes.drops = [0, 3, 0]
+        code, out, err = run(["video", "voz", "videos/demo"])
+        self.assertEqual(code, 0)
+        self.assertEqual(out, "Voz: ElevenLabs (abc123) — 3 escenas\n")
+        self.assertEqual(err, "Escena 2: la voz dice 82% del guion\n")
+        self.assertEqual(len(self.voz()), 6)
+
+    def test_90_exacto_no_avisa(self):
+        escribir(
+            "videos/demo/guion.md",
+            "## Escena 1\n" + " ".join(f"w{i}" for i in range(10)) + "\n",
+        )
+        self.fakes.drops = [1]
+        code, _, err = run(["video", "voz", "videos/demo"])
+        self.assertEqual((code, err), (0, ""))
+
+    def test_89_avisa_redondeo_hacia_abajo(self):
+        escribir(
+            "videos/demo/guion.md",
+            "## Escena 1\n" + " ".join(f"w{i}" for i in range(19)) + "\n",
+        )
+        self.fakes.drops = [2]  # 17/19 = 89.47 %
+        code, _, err = run(["video", "voz", "videos/demo"])
+        self.assertEqual((code, err), (0, "Escena 1: la voz dice 89% del guion\n"))
+
+    def test_porcentaje_normaliza_acentos_y_puntuacion(self):
+        self.assertEqual(
+            video_voz.porcentaje("¡Él está aquí, señor!", ["el", "ESTA", "aqui...", "Señor"]),
+            100,
+        )
+        self.assertEqual(video_voz.porcentaje("a a b", ["a"]), 33)
+        self.assertEqual(video_voz.porcentaje("", []), 100)
+
+    def test_criterio_8_clave_no_aparece(self):
+        code, out, err = run(["video", "voz", "videos/demo"])
+        self.assertEqual(code, 0)
+        self.assertNotIn(SECRET, out + err)
+        self.assertNotIn(SECRET, self.todo_el_texto())
+        for req, _ in self.fakes.requests:
+            self.assertNotIn(SECRET, req.full_url)
+            self.assertNotIn(SECRET.encode(), req.data)
+
+    def test_criterio_8_error_401_con_cuerpo_que_contiene_la_clave(self):
+        for codigo in (401, 429, 500, 503):
+            with self.subTest(codigo=codigo):
+                self.fakes.http_error = HTTPError(
+                    "https://api.elevenlabs.io/x", codigo, "err",
+                    {"xi-api-key": SECRET}, io.BytesIO(f"bad key {SECRET}".encode()),
+                )
+                code, out, err = run(["video", "voz", "videos/demo"])
+                self.assertEqual(code, 1)
+                self.assertEqual(
+                    err,
+                    f"Escena 1: ElevenLabs respondió {codigo}:"
+                    " revisa ELEVENLABS_API_KEY y la voz abc123\n",
+                )
+                self.assertNotIn(SECRET, out + err)
+                self.assertNotIn(SECRET, self.todo_el_texto())
+                self.assertEqual(
+                    [n for n in self.voz() if n.startswith("escena")], []
+                )
+
+    def test_red_caida_y_timeout(self):
+        for exc in (
+            URLError(f"fallo {SECRET}"),
+            TimeoutError(f"timed out {SECRET}"),
+            ConnectionResetError(f"reset {SECRET}"),
+        ):
+            with self.subTest(exc=type(exc).__name__):
+                self.fakes.http_error = exc
+                code, out, err = run(["video", "voz", "videos/demo"])
+                self.assertEqual(code, 1)
+                self.assertEqual(
+                    err,
+                    "Escena 1: No se pudo conectar con ElevenLabs:"
+                    " revisa la red y vuelve a ejecutar\n",
+                )
+                self.assertNotIn(SECRET, out + err)
+
+    def test_fallo_en_escena_2_conserva_escena_1(self):
+        original = self.fakes.urlopen
+        llamadas = []
+
+        def urlopen(req, timeout=None):
+            llamadas.append(req)
+            if len(llamadas) == 2:
+                raise URLError("down")
+            return original(req, timeout)
+
+        with mock.patch.object(video_voz, "urlopen", urlopen):
+            code, out, err = run(["video", "voz", "videos/demo"])
+        self.assertEqual(code, 1)
+        self.assertIn("Escena 2: No se pudo conectar con ElevenLabs", err)
+        self.assertEqual(self.voz(), ["escena-1.json", "escena-1.mp3"])
+        self.assertEqual(len(llamadas), 2)
+
+    def test_whisper_salida_no_valida(self):
+        for salida in ("no json", "[]", '{"transcription": 5}',
+                       '{"transcription": [{"text": " a"}]}',
+                       '{"transcription": [{"offsets": {"from": "0", "to": 1}, "text": "a"}]}'):
+            with self.subTest(salida=salida):
+                self.fakes.whisper_salida = salida
+                code, out, err = run(["video", "voz", "videos/demo"])
+                self.assertEqual(code, 1)
+                self.assertEqual(
+                    err,
+                    "Escena 1: whisper-cli no devolvió tiempos por palabra válidos;"
+                    " revisa el modelo small y vuelve a ejecutar\n",
+                )
+                self.assertEqual(self.voz(), [])
+
+    def test_whisper_falla_en_escena(self):
+        self.fakes.whisper_codigo = 3
+        code, _, err = run(["video", "voz", "videos/demo"])
+        self.assertEqual(code, 1)
+        self.assertEqual(
+            err,
+            "Escena 1: whisper-cli falló (código 3);"
+            " revisa la instalación y vuelve a ejecutar\n",
+        )
+
+    def test_herramienta_desaparece_al_ejecutar(self):
+        def run_falla(argv, **kwargs):
+            raise FileNotFoundError(2, "No such file or directory")
+
+        with mock.patch.object(video_voz.subprocess, "run", run_falla):
+            code, _, err = run(["video", "voz", "videos/demo"])
+        self.assertEqual(code, 1)
+        self.assertIn("Escena 1: no se pudo ejecutar ffmpeg", err)
+        self.assertNotIn("Traceback", err)
+
+    def test_whisper_ignora_marcas_y_vacios(self):
+        self.fakes.whisper_salida = json.dumps({"transcription": [
+            {"offsets": {"from": 0, "to": 10}, "text": "[_BEG_]"},
+            {"offsets": {"from": 0, "to": 10}, "text": "  "},
+            {"offsets": {"from": 10, "to": 1250}, "text": " Hola"},
+        ]})
+        escribir("videos/demo/guion.md", "## Escena 1\nHola\n")
+        code, _, err = run(["video", "voz", "videos/demo"])
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(
+            leer_json("videos/demo/voz/escena-1.json")["palabras"],
+            [{"palabra": "Hola", "inicio": 0.01, "fin": 1.25}],
+        )
+
+    def test_escritura_falla_sin_parciales(self):
+        real = os.replace
+
+        def replace(src, dst):
+            if dst.endswith("escena-2.json"):
+                raise OSError(28, "No space left on device")
+            return real(src, dst)
+
+        with mock.patch.object(video_voz.os, "replace", replace):
+            code, out, err = run(["video", "voz", "videos/demo"])
+        self.assertEqual(code, 1)
+        self.assertEqual(
+            err,
+            "Escena 2: no se pudo escribir videos/demo/voz/escena-2:"
+            " No space left on device; revisa el espacio en disco"
+            " y vuelve a ejecutar\n",
+        )
+        self.assertEqual(self.voz(), ["escena-1.json", "escena-1.mp3"])
+
+    def test_reejecutar_reemplaza(self):
+        run(["video", "voz", "videos/demo"])
+        code, _, _ = run(["video", "voz", "videos/demo"])
+        self.assertEqual(code, 0)
+        self.assertEqual(len(self.voz()), 6)
+
+    def test_carpeta_voz_es_archivo(self):
+        escribir("videos/demo/voz", "x")
+        code, out, err = run(["video", "voz", "videos/demo"])
+        self.assertEqual(code, 1)
+        self.assertIn("No se pudo crear videos/demo/voz", err)
+        self.assertNotIn("Traceback", err)
+
+    def test_clave_solo_desde_el_entorno(self):
+        escribir("videos/demo/.env", f"ELEVENLABS_API_KEY={SECRET}")
+        with mock.patch.dict(os.environ, {video_voz.CLAVE: "otra"}):
+            run(["video", "voz", "videos/demo"])
+        self.assertEqual(self.fakes.requests[0][0].get_header("Xi-api-key"), "otra")
+
+
+class HerramientasTest(VideoVozBase):
+    def test_falta_cada_herramienta(self):
+        for tool, texto in (
+            ("ffmpeg", "Falta ffmpeg: instálalo (brew install ffmpeg)"),
+            ("whisper-cli", "Falta whisper-cli: instálalo (brew install whisper-cpp)"),
+        ):
+            with self.subTest(tool=tool):
+                self.fakes.faltan = {tool}
+                code, out, err = run(["video", "voz", "videos/demo"])
+                self.assertEqual((code, out), (1, ""))
+                self.assertIn(texto, err)
+                self.assertIn("vuelve a ejecutar", err)
+                self.assert_nada_escrito()
+
+    def test_falta_modelo(self):
+        os.remove("modelos/ggml-small.bin")
+        code, out, err = run(["video", "voz", "videos/demo"])
+        self.assertEqual((code, out), (1, ""))
+        self.assertEqual(
+            err,
+            "Falta el modelo small de whisper en modelos/ggml-small.bin:"
+            " descarga ggml-small.bin ahí o define ATTA_WHISPER_MODEL"
+            " y vuelve a ejecutar\n",
+        )
+        self.assert_nada_escrito()
+
+    def test_modelo_desde_variable(self):
+        escribir("otro/m.bin", "m")
+        os.remove("modelos/ggml-small.bin")
+        with mock.patch.dict(os.environ, {video_voz.MODELO_ENV: "otro/m.bin"}):
+            code, _, _ = run(["video", "voz", "videos/demo"])
+        self.assertEqual(code, 0)
+        whisper = [c for c in self.fakes.calls if c[0].endswith("whisper-cli")][0]
+        self.assertEqual(whisper[whisper.index("-m") + 1], "otro/m.bin")
+
+    def test_modelo_variable_nul(self):
+        with mock.patch.dict(os.environ, {video_voz.MODELO_ENV: "a\x00b"}):
+            code, _, err = run(["video", "voz", "videos/demo"])
+        self.assertEqual(code, 1)
+        self.assertIn("Falta el modelo small", err)
+
+
+class EntradasTest(VideoVozBase):
+    def test_carpeta_inexistente(self):
+        for carpeta in ("videos/nada", "", "a\x00b"):
+            with self.subTest(carpeta=carpeta):
+                code, out, err = run(["video", "voz", carpeta])
+                self.assertEqual((code, out), (1, ""))
+                self.assertIn("No existe la carpeta de video", err)
+                self.assertIn("atta-video video nuevo", err)
+                self.assertNotIn("Traceback", err)
+
+    def test_sin_guion(self):
+        os.remove("videos/demo/guion.md")
+        code, _, err = run(["video", "voz", "videos/demo"])
+        self.assertEqual(code, 1)
+        self.assertIn("Falta guion.md en videos/demo", err)
+        self.assert_nada_escrito()
+
+    def test_guion_sin_escenas_o_mal_numerado(self):
+        for guion in (
+            "# Solo título\n",
+            "## Escena 2\nHola\n",
+            "## Escena 1\nHola\n## Escena 3\nAdiós\n",
+            "## Escena 1\nHola\n## Escena 1\nOtra\n",
+            "## Escena uno\nHola\n",
+            "## Intro\nHola\n",
+            "## Escena 1\n\n## Escena 2\nHola\n",
+        ):
+            with self.subTest(guion=guion):
+                escribir("videos/demo/guion.md", guion)
+                code, out, err = run(["video", "voz", "videos/demo"])
+                self.assertEqual((code, out), (1, ""))
+                self.assertIn("guion.md", err)
+                self.assertIn("## Escena", err)
+                self.assert_nada_escrito()
+
+    def test_guion_no_utf8(self):
+        with open("videos/demo/guion.md", "wb") as f:
+            f.write(b"\xff\xfe## Escena 1")
+        code, _, err = run(["video", "voz", "videos/demo"])
+        self.assertEqual(code, 1)
+        self.assertIn("No se pudo leer videos/demo/guion.md", err)
+
+    def test_config_ausente_ilegible_o_no_objeto(self):
+        for contenido in (None, "{", "[1]", '"x"'):
+            with self.subTest(contenido=contenido):
+                if contenido is None:
+                    os.remove("videos/demo/config.json")
+                else:
+                    escribir("videos/demo/config.json", contenido)
+                code, out, err = run(["video", "voz", "videos/demo"])
+                self.assertEqual((code, out), (1, ""))
+                self.assertIn("config.json", err)
+                self.assertIn("videos/demo", err)
+                self.assert_nada_escrito()
+                escribir("videos/demo/config.json", json.dumps({"personaje": "luna"}))
+
+    def test_personaje_invalido(self):
+        for personaje in ("", "a\x00b", 5, None, "../luna", "a/b", "."):
+            with self.subTest(personaje=personaje):
+                self.config({"personaje": personaje})
+                code, out, err = run(["video", "voz", "videos/demo"])
+                self.assertEqual((code, out), (1, ""))
+                self.assertIn("El personaje de config.json no es válido", err)
+                self.assertNotIn("Traceback", err)
+                self.assert_nada_escrito()
+
+    def test_falta_personaje_en_config(self):
+        self.config({})
+        code, _, err = run(["video", "voz", "videos/demo"])
+        self.assertEqual(code, 1)
+        self.assertIn('Falta "personaje" en videos/demo/config.json', err)
+
+    def test_personaje_inexistente(self):
+        self.config({"personaje": "sol"})
+        code, out, err = run(["video", "voz", "videos/demo"])
+        self.assertEqual((code, out), (1, ""))
+        self.assertEqual(
+            err,
+            "No existe el personaje sol en personajes/."
+            " Créalo con: atta-video personaje crear sol\n",
+        )
+
+
+class RespaldoLocalTest(VideoVozBase):
+    clave = None
+
+    def test_criterio_3_sin_clave(self):
+        code, out, err = run(["video", "voz", "videos/demo"])
+        self.assertEqual(
+            (code, out, err), (0, "Voz: respaldo local (sin ELEVENLABS_API_KEY)\n", "")
+        )
+        self.assertEqual(self.fakes.requests, [])
+        self.assertEqual(len(self.voz()), 6)
+        for n in (1, 2, 3):
+            datos = leer_json(f"videos/demo/voz/escena-{n}.json")
+            self.assertEqual(datos["motor"], "local")
+            self.assertTrue(datos["palabras"])
+        say = [c for c in self.fakes.calls if c[0].endswith("say") and c[1:] != ["-v", "?"]]
+        self.assertEqual(len(say), 3)
+        self.assertEqual(say[0][say[0].index("-v") + 1], "Paulina")
+        mp3 = [c for c in self.fakes.calls if c[0].endswith("ffmpeg") and c[-1].endswith(".mp3")]
+        self.assertEqual(len(mp3), 3)
+
+    def test_clave_vacia_es_respaldo(self):
+        with mock.patch.dict(os.environ, {video_voz.CLAVE: ""}):
+            code, out, _ = run(["video", "voz", "videos/demo"])
+        self.assertEqual((code, out), (0, "Voz: respaldo local (sin ELEVENLABS_API_KEY)\n"))
+        self.assertEqual(self.fakes.requests, [])
+
+    def test_sin_voz_no_hace_falta(self):
+        self.personaje({"nombre": "Luna"})
+        code, _, _ = run(["video", "voz", "videos/demo"])
+        self.assertEqual(code, 0)
+
+    def test_monica_si_no_hay_paulina(self):
+        self.fakes.voces = VOCES_MONICA
+        code, _, _ = run(["video", "voz", "videos/demo"])
+        self.assertEqual(code, 0)
+        say = [c for c in self.fakes.calls if c[0].endswith("say") and c[1:] != ["-v", "?"]]
+        self.assertEqual(say[0][say[0].index("-v") + 1], "Mónica")
+
+    def test_sin_voz_espanola(self):
+        self.fakes.voces = "Albert  en_US  # Hello\n"
+        code, out, err = run(["video", "voz", "videos/demo"])
+        self.assertEqual((code, out), (1, ""))
+        self.assertIn("Falta la voz Paulina o Mónica de macOS", err)
+        self.assert_nada_escrito()
+
+    def test_falta_say(self):
+        self.fakes.faltan = {"say"}
+        code, out, err = run(["video", "voz", "videos/demo"])
+        self.assertEqual((code, out), (1, ""))
+        self.assertIn("Falta say", err)
+        self.assertIn(video_voz.CLAVE, err)
+        self.assert_nada_escrito()
+
+    def test_texto_con_guion_inicial_va_por_archivo(self):
+        escribir("videos/demo/guion.md", "## Escena 1\n-v Alex hola\n")
+        code, _, _ = run(["video", "voz", "videos/demo"])
+        self.assertEqual(code, 0)
+        say = [c for c in self.fakes.calls if c[0].endswith("say") and c[1:] != ["-v", "?"]]
+        self.assertNotIn("-v Alex hola", say[0])
+        self.assertIn("-f", say[0])
+
+
+class CliVozTest(unittest.TestCase):
+    def test_ayuda(self):
+        for cols in ("40", "80"):
+            with mock.patch.dict(os.environ, {"COLUMNS": cols}):
+                code, out, err = run(["video", "voz", "--help"])
+            self.assertEqual((code, err), (0, ""))
+            self.assertIn("uso: atta-video video voz", out)
+            self.assertIn("carpeta", out)
+            self.assertIn("tiempos por palabra", out)
+
+    def test_grupo_lista_voz(self):
+        code, out, _ = run(["video", "--help"])
+        self.assertEqual(code, 0)
+        self.assertIn("{nuevo,voz}", out)
+
+    def test_sin_carpeta(self):
+        code, out, err = run(["video", "voz"])
+        self.assertEqual((code, out), (2, ""))
+        self.assertEqual(
+            err.splitlines()[-1],
+            "atta-video video voz: error: falta la carpeta del video."
+            " Escribe: atta-video video voz videos/<nombre>",
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()
