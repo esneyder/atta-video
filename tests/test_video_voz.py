@@ -497,9 +497,20 @@ class HerramientasTest(VideoVozBase):
         whisper = [c for c in self.fakes.calls if c[0].endswith("whisper-cli")][0]
         self.assertEqual(whisper[whisper.index("-m") + 1], "otro/m.bin")
 
-    def test_modelo_variable_nul(self):
-        with mock.patch.dict(os.environ, {video_voz.MODELO_ENV: "a\x00b"}):
-            code, _, err = run(["video", "voz", "videos/demo"])
+    def test_modelo_variable_vacia_usa_el_predeterminado(self):
+        # The environment cannot hold NUL; an empty value falls back.
+        with mock.patch.dict(os.environ, {video_voz.MODELO_ENV: ""}):
+            code, _, _ = run(["video", "voz", "videos/demo"])
+        self.assertEqual(code, 0)
+        whisper = [c for c in self.fakes.calls if c[0].endswith("whisper-cli")][0]
+        self.assertEqual(
+            whisper[whisper.index("-m") + 1], os.path.join("modelos", "ggml-small.bin")
+        )
+
+    def test_modelo_es_carpeta(self):
+        os.remove("modelos/ggml-small.bin")
+        os.makedirs("modelos/ggml-small.bin")
+        code, _, err = run(["video", "voz", "videos/demo"])
         self.assertEqual(code, 1)
         self.assertIn("Falta el modelo small", err)
 
@@ -657,7 +668,12 @@ class CliVozTest(unittest.TestCase):
             self.assertEqual((code, err), (0, ""))
             self.assertIn("uso: atta-video video voz", out)
             self.assertIn("carpeta", out)
-            self.assertIn("tiempos por palabra", out)
+            self.assertIn(
+                "Genera la voz y los tiempos por palabra de cada escena.",
+                " ".join(out.split()),
+            )
+            for linea in out.splitlines():
+                self.assertLessEqual(len(linea), int(cols))
 
     def test_grupo_lista_voz(self):
         code, out, _ = run(["video", "--help"])
