@@ -2,6 +2,7 @@ import argparse
 import sys
 
 from atta_video import __version__
+from atta_video.hoja import generar_hoja
 from atta_video.personaje import validar_personaje
 
 GROUPS = {
@@ -75,7 +76,7 @@ def _build_parser():
             name, help=help_text, description=help_text, prog=f"atta-video {name}"
         )
     commands = group_parsers["personaje"].add_subparsers(
-        dest="command", metavar="{validar}"
+        dest="command", metavar="{validar,hoja}"
     )
     validar_help = "Valida la carpeta de un personaje e informa lo que falta."
     validar = commands.add_parser(
@@ -85,6 +86,19 @@ def _build_parser():
         prog="atta-video personaje validar",
     )
     validar.add_argument("ruta", help="Carpeta del personaje.")
+    hoja_help = "Genera hoja.html con todas las combinaciones de poses y bocas."
+    hoja = commands.add_parser(
+        "hoja",
+        help=hoja_help,
+        description=hoja_help,
+        prog="atta-video personaje hoja",
+    )
+    hoja.add_argument("ruta", help="Carpeta del personaje.")
+    hoja.add_argument(
+        "--pose",
+        metavar="NOMBRE",
+        help="Incluye solo la pose con ese nombre exacto.",
+    )
     return parser, group_parsers
 
 
@@ -100,6 +114,15 @@ def _validar(ruta):
     return 0
 
 
+def _hoja(ruta, pose):
+    result = generar_hoja(ruta, pose)
+    if result.errores:
+        sys.stderr.write("".join(f"{line}\n" for line in result.errores))
+        return 1
+    sys.stdout.write(f"Hoja escrita: {result.ruta} ({result.celdas} celdas)\n")
+    return 0
+
+
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     parser, group_parsers = _build_parser()
@@ -109,8 +132,8 @@ def main(argv=None):
     if words:
         if words[0] not in GROUPS:
             return _unknown(words[0])
-        is_validar = words[0] == "personaje" and words[1:2] == ["validar"]
-        if len(words) > 1 and not is_validar:
+        known = words[0] == "personaje" and words[1:2] in (["validar"], ["hoja"])
+        if len(words) > 1 and not known:
             return _unknown(words[1])
 
     args = parser.parse_args(argv)
@@ -118,6 +141,8 @@ def main(argv=None):
         parser.print_help()
     elif getattr(args, "command", None) == "validar":
         return _validar(args.ruta)
+    elif getattr(args, "command", None) == "hoja":
+        return _hoja(args.ruta, args.pose)
     else:
         group_parsers[args.group].print_help()
     return 0

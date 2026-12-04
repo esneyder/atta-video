@@ -136,7 +136,7 @@ class HojaTest(unittest.TestCase):
     def test_nul_in_path_no_traceback(self):
         data = datos()
         data["bocas"]["A"] = "bocas/\x00A.svg"
-        crear(self.base, data)
+        crear(self.base, data, omitir=("bocas/\x00A.svg",))
         cv, _, ev = run(["personaje", "validar", self.base])
         ch, oh, eh = self.hoja()
         self.assertEqual((ch, oh, eh), (1, "", ev))
