@@ -11,10 +11,11 @@ Pipeline, stopping at the first stage that fails:
 6. `os.replace` moves the result to `out/<nombre>.mp4`
 
 Temporaries are always removed, and a previous mp4 is never touched on error.
-The exact `hyperframes` subcommands and flags live in the constants below
-(unverified against a real install in this repo); tests replace them.
+The `hyperframes` subcommands and flags live in the constants below; they were
+checked against HyperFrames 0.10.15 (`render` takes no size flags).
 """
 
+import errno
 import json
 import math
 import os
@@ -34,6 +35,16 @@ OPCION_SALIDA = "--output"
 FILTRO_AUDIO = "loudnorm=I=-16:TP=-1.5:LRA=11"
 TIMEOUT_ETAPA = 1800
 TIMEOUT_PROBE = 60
+# How much of a failing tool's output reaches stderr.
+MAX_LINEAS = 20
+MAX_LINEA = 500
+MOTIVOS = {
+    errno.EPERM: "operación no permitida",
+    errno.ENOENT: "no existe",
+    errno.EACCES: "permiso denegado",
+    errno.ENOSPC: "no queda espacio en el disco",
+    errno.EROFS: "sistema de archivos de solo lectura",
+}
 HERRAMIENTAS = (
     ("hyperframes", INSTALAR_HYPERFRAMES),
     ("ffmpeg", INSTALAR["ffmpeg"]),
@@ -57,20 +68,33 @@ def _ejecutar(argv, nombre, timeout, salida=None):
         ) from None
     except OSError as exc:
         raise Fallo(
-            f"no se pudo ejecutar {nombre}: {_motivo(exc)};"
+            f"no se pudo ejecutar {nombre}: {_motivo_es(exc)};"
             " revisa la instalación y vuelve a ejecutar"
         ) from None
     if res.returncode != 0 or (salida is not None and not _isfile(salida)):
-        mensaje = (
+        raise Fallo(
             f"{nombre} falló (código {res.returncode});"
             " revisa la instalación y vuelve a ejecutar"
+            + _detalle((res.stdout or "") + "\n" + (res.stderr or ""))
         )
-        if nombre == "hyperframes check":
-            detalle = _corto(((res.stdout or "") + (res.stderr or "")).strip())
-            if detalle != '""':
-                mensaje += f"\n{detalle}"
-        raise Fallo(mensaje)
     return res.stdout or ""
+
+
+def _detalle(texto):
+    """The tool's own output, one indented line each, so the user sees why."""
+    lineas = [linea for linea in texto.splitlines() if linea.strip()]
+    if not lineas:
+        return ""
+    mostradas = [
+        "  " + _corto(linea.rstrip(), MAX_LINEA) for linea in lineas[:MAX_LINEAS]
+    ]
+    if len(lineas) > MAX_LINEAS:
+        mostradas.append(f"  … ({len(lineas) - MAX_LINEAS} líneas más)")
+    return "\n" + "\n".join(mostradas)
+
+
+def _motivo_es(exc):
+    return MOTIVOS.get(exc.errno) or _motivo(exc)
 
 
 def _medir(ruta):
@@ -111,13 +135,13 @@ def _quitar(*rutas):
             pass
 
 
-def _exportar(carpeta, base, nombre, mostrada):
+def _exportar(carpeta, nombre, mostrada):
     salida = os.path.join(carpeta, "out")
     try:
         os.makedirs(salida, exist_ok=True)
     except OSError as exc:
         raise Fallo(
-            f"No se pudo crear {mostrada}/out: {_motivo(exc)};"
+            f"No se pudo crear {mostrada}/out: {_motivo_es(exc)};"
             f" {_consejo(exc)} y vuelve a ejecutar"
         ) from None
     pid = os.getpid()
@@ -146,7 +170,7 @@ def _exportar(carpeta, base, nombre, mostrada):
         except OSError as exc:
             raise Fallo(
                 f"No se pudo escribir {mostrada}/out/{_mostrar(nombre)}.mp4:"
-                f" {_motivo(exc)}; {_consejo(exc)} y vuelve a ejecutar"
+                f" {_motivo_es(exc)}; {_consejo(exc)} y vuelve a ejecutar"
             ) from None
         return duracion
     finally:
@@ -174,7 +198,7 @@ def video_render(carpeta):
         return _err("\n".join(faltan))
     nombre = os.path.basename(base)
     try:
-        duracion = _exportar(carpeta, base, nombre, mostrada)
+        duracion = _exportar(carpeta, nombre, mostrada)
     except Fallo as exc:
         return _err(str(exc))
     ruta = "/".join([mostrada, "out", f"{_mostrar(nombre)}.mp4"])

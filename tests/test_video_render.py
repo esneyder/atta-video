@@ -271,6 +271,16 @@ class Fallos(Base):
         self.assertIn("31 líneas más", err)
         self.assertLess(len(err), 1500)
 
+    def test_linea_de_detalle_recortada_a_500(self):
+        self.armar()
+        code, _, err = self.correr(
+            Simulado(falla="check", detalle=("z" * 500 + "\n" + "w" * 501, ""))
+        )
+        self.assertEqual(code, 1)
+        self.assertIn("\n  " + "z" * 500 + "\n", err)
+        self.assertIn("\n  " + "w" * 500 + "…\n", err)
+        self.assertNotIn("w" * 501, err)
+
     def test_detalle_con_caracteres_de_control(self):
         self.armar()
         code, _, err = self.correr(

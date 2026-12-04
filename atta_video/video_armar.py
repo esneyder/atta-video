@@ -27,6 +27,7 @@ from atta_video.animacion import (
     cuadro,
 )
 from atta_video.ejemplo import PERSONAJES
+from atta_video.hoja import _tamano
 from atta_video.video_bocas import Invalida, _numero, _validar, descubrir
 from atta_video.video_nuevo import _consejo, _err, _motivo, _mostrar
 from atta_video.video_voz import Fallo, _isdir, _isfile, _leer_config, _ruta
@@ -199,8 +200,31 @@ def _tramos(valores, fin):
     return salida
 
 
+def _encaje(nombre, archivo, tamanos):
+    """(scale, dx, dy) that `object-fit: contain` applies to a pose image.
+
+    Anchors in personaje.json are pixels of the pose image; the frame draws
+    the pose scaled and centred, so anchors must follow the same mapping.
+    None when the pose's natural size can't be read: anchors stay as given.
+    """
+    tamano = _tamano(os.path.join(PERSONAJES, nombre), archivo, tamanos)
+    if not tamano:
+        return None
+    ancho, alto = tamano
+    factor = min(ANCHO / ancho, ALTO / alto)
+    return factor, (ANCHO - ancho * factor) / 2, (ALTO - alto * factor) / 2
+
+
+def _al_cuadro(encaje, x, y):
+    if encaje is None:
+        return x, y, 1.0
+    factor, dx, dy = encaje
+    return dx + x * factor, dy + y * factor, factor
+
+
 def _capa_personaje(nombre, personaje, pose, escenas, usadas):
     lineas = []
+    tamanos = {}
     for esc in escenas:
         inicio, vd = esc["inicio"], esc["vd"]
         fin = inicio + vd
@@ -224,11 +248,13 @@ def _capa_personaje(nombre, personaje, pose, escenas, usadas):
         lineas.append(
             _etiqueta_img(f'class="pose" src="{_e(pose_src)}" alt=""', inicio, fin, 0)
         )
+        encaje = _encaje(nombre, pose_img["archivo"], tamanos)
         for ini, fn, (boca, x, y, escala) in _tramos(bocas, fin):
             src = _imagen(nombre, boca, usadas)
+            x, y, factor = _al_cuadro(encaje, x, y)
             estilo = (
                 f"left:{_n(x)}px;top:{_n(y)}px;"
-                f"transform:translate(-50%,-50%) scale({_n(escala)})"
+                f"transform:translate(-50%,-50%) scale({_n(escala * factor)})"
             )
             lineas.append(
                 _etiqueta_img(
@@ -240,9 +266,12 @@ def _capa_personaje(nombre, personaje, pose, escenas, usadas):
             if cerrados is None:
                 continue
             src = _imagen(nombre, cerrados, usadas)
+            x, y, factor = _al_cuadro(encaje, x, y)
             estilo = (
                 f"left:{_n(x)}px;top:{_n(y)}px;transform:translate(-50%,-50%)"
             )
+            if encaje is not None:
+                estilo += f" scale({_n(factor)})"
             lineas.append(
                 _etiqueta_img(
                     f'class="ojos" src="{_e(src)}" alt="" style="{estilo}"',
