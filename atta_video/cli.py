@@ -11,6 +11,7 @@ from atta_video.ejemplo import (
 )
 from atta_video.hoja import generar_hoja
 from atta_video.personaje import validar_personaje
+from atta_video.video_nuevo import video_nuevo
 
 GROUPS = {
     "personaje": "Comandos de personaje.",
@@ -23,7 +24,8 @@ def _unknown(word):
     return 2
 
 
-HELP_HINT = "Usa --help para ver la ayuda."
+VIDEO_EJEMPLO = "atta-video video nuevo demo --personaje luna"
+HELP_HINT ="Usa --help para ver la ayuda."
 REQUIRED = "the following arguments are required: "
 UNRECOGNIZED = "unrecognized arguments: "
 
@@ -64,6 +66,12 @@ class _SpanishParser(argparse.ArgumentParser):
                 "falta el valor de --pose NOMBRE."
                 f" Escribe: {self.prog} <ruta> --pose NOMBRE"
             )
+        if message == REQUIRED + "--personaje":
+            return f"falta --personaje NOMBRE. Escribe: {VIDEO_EJEMPLO}"
+        if message == "argument --personaje: expected one argument":
+            return f"falta el valor de --personaje NOMBRE. Escribe: {VIDEO_EJEMPLO}"
+        if message == REQUIRED + "nombre" and self.prog.endswith("video nuevo"):
+            return f"falta el nombre del video. Escribe: {VIDEO_EJEMPLO}"
         if message == REQUIRED + "nombre":
             return (
                 "falta el nombre del personaje."
@@ -130,6 +138,23 @@ def _build_parser():
         "--pose",
         metavar="NOMBRE",
         help="Incluye solo la pose con ese nombre exacto.",
+    )
+    video_cmds = group_parsers["video"].add_subparsers(
+        dest="command", metavar="{nuevo}"
+    )
+    nuevo_help = "Crea videos/<nombre> con un guion de ejemplo de 3 escenas."
+    nuevo = video_cmds.add_parser(
+        "nuevo",
+        help=nuevo_help,
+        description=nuevo_help,
+        prog="atta-video video nuevo",
+    )
+    nuevo.add_argument("nombre", help="Nombre del video (a-z, 0-9, - y _).")
+    nuevo.add_argument(
+        "--personaje",
+        required=True,
+        metavar="NOMBRE",
+        help="Personaje de personajes/ del video.",
     )
     return parser, group_parsers
 
@@ -206,18 +231,18 @@ def main(argv=None):
     if words:
         if words[0] not in GROUPS:
             return _unknown(words[0])
-        known = words[0] == "personaje" and words[1:2] in (
-            ["validar"],
-            ["hoja"],
-            ["crear"],
-            ["listar"],
-        )
+        known = (
+            words[0] == "personaje"
+            and words[1:2] in (["validar"], ["hoja"], ["crear"], ["listar"])
+        ) or (words[0] == "video" and words[1:2] == ["nuevo"])
         if len(words) > 1 and not known:
             return _unknown(words[1])
 
     args = parser.parse_args(argv)
     if args.group is None:
         parser.print_help()
+    elif args.group == "video" and getattr(args, "command", None) == "nuevo":
+        return video_nuevo(args.nombre, args.personaje)
     elif getattr(args, "command", None) == "validar":
         return _validar(args.ruta)
     elif getattr(args, "command", None) == "hoja":

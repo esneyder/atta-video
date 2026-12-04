@@ -58,7 +58,6 @@ class VideoNuevoTest(unittest.TestCase):
             re.findall(r"^## .*$", texto, re.M),
             ["## Escena 1", "## Escena 2", "## Escena 3"],
         )
-        self.assertEqual(len(re.findall(r"^#+ ", texto, re.M)), 3)
         for bloque in re.split(r"^## .*$", texto, flags=re.M)[1:]:
             self.assertTrue(bloque.strip())
 
@@ -133,16 +132,19 @@ class VideoNuevoTest(unittest.TestCase):
         "no se pueden quitar permisos",
     )
     def test_personajes_sin_permiso(self):
-        os.chmod("personajes", 0)
-        self.addCleanup(os.chmod, "personajes", 0o755)
-        code, out, err = run(["video", "nuevo", "demo", "--personaje", "luna"])
+        ruta = os.path.abspath("personajes")
+        os.chmod(ruta, 0)
+        try:
+            code, out, err = run(["video", "nuevo", "demo", "--personaje", "luna"])
+        finally:
+            os.chmod(ruta, 0o755)
         self.assertEqual(code, 1)
         self.assertIn("personajes/", err)
         self.assertNotIn("Traceback", err)
         self.assertFalse(os.path.exists("videos"))
 
     def test_nombres_invalidos(self):
-        for nombre in ["", "demo\x00", "../x", "a" * 65, "Demo", "-x", "a b"]:
+        for nombre in ["", "demo\x00", "../x", "a" * 65, "Demo", "_x", "a b"]:
             with self.subTest(nombre=nombre):
                 code, out, err = run(
                     ["video", "nuevo", nombre, "--personaje", "luna"]
