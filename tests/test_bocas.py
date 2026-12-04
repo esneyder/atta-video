@@ -111,6 +111,17 @@ class ExitoTest(BocasBase):
         for i, nombre in enumerate(NOMBRES):
             self.assertIn(f"#{i:02x}0000", self.lee(nombre), nombre)
 
+    def test_rotate_on_ignored_elements_is_not_an_error(self):
+        extra = (
+            '<defs transform="rotate(45)"><linearGradient id="g"/></defs>'
+            '<text transform="rotate(30)">hola</text>'
+            '<title transform="skewX(10)">hoja</title>'
+        )
+        self.escribe_hoja(hoja(extra=extra))
+        code, out, err = self.corre()
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(out, f"10 bocas guardadas en {self.personaje}/bocas\n")
+
     def test_output_path_as_typed_without_trailing_slash(self):
         self.escribe_hoja(hoja())
         code, out, err = self.corre(personaje=self.personaje + "/")
@@ -380,6 +391,41 @@ class FalloTest(BocasBase):
         self.assertEqual((code, out), (1, ""))
         self.assertTrue(err.startswith("No se pudo escribir "), err)
         self.assert_sin_cambios(antes)
+
+    def test_bocas_symlink_is_rejected(self):
+        self.escribe_hoja(hoja())
+        fuera = os.path.join(self.dir, "fuera")
+        os.mkdir(fuera)
+        os.symlink(fuera, os.path.join(self.personaje, "bocas"))
+        antes = snapshot(self.dir)
+        code, out, err = self.corre()
+        self.assertEqual((code, out), (1, ""))
+        destino = os.path.join(self.personaje, "bocas")
+        self.assertEqual(
+            err,
+            f"No se pudo escribir {destino}: es un enlace simbólico;"
+            " usa una carpeta real\n",
+        )
+        self.assertEqual(os.listdir(fuera), [])
+        self.assert_sin_cambios(antes)
+
+    def test_interrupt_during_replace_leaves_no_temporaries(self):
+        self.escribe_hoja(hoja())
+        real = os.replace
+
+        def interrumpe(src, dst):
+            if dst.endswith("E.svg"):
+                raise KeyboardInterrupt
+            real(src, dst)
+
+        os.replace = interrumpe
+        try:
+            with self.assertRaises(KeyboardInterrupt):
+                self.corre()
+        finally:
+            os.replace = real
+        sobrantes = [f for f in os.listdir(self.personaje) if f.endswith(".tmp")]
+        self.assertEqual(sobrantes, [])
 
     def test_empty_and_nul_paths(self):
         self.escribe_hoja(hoja())
