@@ -39,6 +39,22 @@ def hoja(n=10, extra=""):
     )
 
 
+def hoja_filas(filas, extra=""):
+    """Sheet with `filas[r]` mouths in row r (mouth sizes cycle)."""
+    partes = []
+    i = 0
+    for fila, n in enumerate(filas):
+        for col in range(n):
+            partes.append(boca(i % 10, fila, col))
+            i += 1
+    return (
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 600">'
+        + "".join(partes)
+        + extra
+        + "</svg>"
+    )
+
+
 def snapshot(raiz):
     estado = {}
     for base, dirs, files in os.walk(raiz):
@@ -103,6 +119,39 @@ class BocasBase(unittest.TestCase):
 
 
 class ExitoTest(BocasBase):
+    def test_valid_sheet_still_prints_10_bocas(self):
+        self.escribe_hoja(hoja())
+        code, out, err = self.corre()
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(out, f"10 bocas guardadas en {self.personaje}/bocas\n")
+
+    def test_small_stroke_inside_figure_is_merged(self):
+        # The dot sits inside mouth 4 ("U").
+        self.escribe_hoja(hoja(10, rect(425, 36, 2, 2, fill="#123456")))
+        code, out, err = self.corre()
+        self.assertEqual((code, err), (0, ""))
+        self.assertIn("#123456", self.lee("U"))
+        for nombre in NOMBRES:
+            if nombre != "U":
+                self.assertNotIn("#123456", self.lee(nombre))
+
+    def test_small_stroke_outside_joins_nearest(self):
+        # Free dot right of the first row, closest to mouth 4 ("U").
+        self.escribe_hoja(hoja(10, rect(500, 30, 4, 4, fill="#123456")))
+        code, out, err = self.corre()
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(out, f"10 bocas guardadas en {self.personaje}/bocas\n")
+        self.assertIn("#123456", self.lee("U"))
+        for nombre in NOMBRES:
+            if nombre != "U":
+                self.assertNotIn("#123456", self.lee(nombre))
+        # The canvas of the joined mouth grows to contain the stroke.
+        ancho_con = float(ET.fromstring(self.lee("U")).get("viewBox").split()[2])
+        self.escribe_hoja(hoja())
+        self.corre()
+        ancho_sin = float(ET.fromstring(self.lee("U")).get("viewBox").split()[2])
+        self.assertGreaterEqual(ancho_con, ancho_sin)
+
     def test_writes_ten_mouths_in_reading_order(self):
         self.escribe_hoja(hoja())
         code, out, err = self.corre()
@@ -291,7 +340,7 @@ class FalloTest(BocasBase):
         for n in (8, 0, 11):
             with self.subTest(n=n):
                 if n == 11:
-                    texto = hoja(10, rect(550, 250, 10, 10))
+                    texto = hoja(10, rect(550, 250, 30, 30))
                 else:
                     texto = hoja(n)
                 self.escribe_hoja(texto)
@@ -302,6 +351,39 @@ class FalloTest(BocasBase):
                     (1, "", f"La hoja tiene {n} bocas; se esperan 10\n"),
                 )
                 self.assert_sin_cambios(antes)
+
+    def test_two_rows_of_three_rejected(self):
+        self.escribe_hoja(hoja_filas([3, 3]))
+        antes = snapshot(self.dir)
+        self.assertEqual(
+            self.corre(),
+            (1, "", "La hoja no tiene 2 filas de 5 bocas: se detectaron 2 filas de 3\n"),
+        )
+        self.assert_sin_cambios(antes)
+
+    def test_two_rows_of_three_with_loose_strokes_rejected(self):
+        extra = rect(520, 30, 3, 3) + rect(530, 140, 3, 3) + rect(540, 200, 3, 3)
+        self.escribe_hoja(hoja_filas([3, 3], extra))
+        self.prueba("La hoja no tiene 2 filas de 5 bocas: se detectaron 2 filas de 3")
+
+    def test_regular_but_wrong_rows_rejected(self):
+        casos = (
+            ([10], "1 filas de 10"),
+            ([2, 2, 2, 2, 2], "5 filas de 2"),
+            ([4, 4], "2 filas de 4"),
+        )
+        for filas, resto in casos:
+            with self.subTest(filas=filas):
+                self.escribe_hoja(hoja_filas(filas))
+                self.prueba(
+                    f"La hoja no tiene 2 filas de 5 bocas: se detectaron {resto}"
+                )
+
+    def test_irregular_rows_with_ten_groups_rejected(self):
+        self.escribe_hoja(hoja_filas([4, 6]))
+        self.prueba(
+            "La hoja no tiene 2 filas de 5 bocas: se detectaron 2 filas de 4, 6"
+        )
 
     def test_folder_missing_or_file(self):
         self.escribe_hoja(hoja())
