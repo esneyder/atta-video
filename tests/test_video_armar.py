@@ -11,6 +11,7 @@ from unittest import mock
 
 from atta_video import video_armar
 from atta_video.cli import main
+from tests.test_cli import ENGLISH_ARGPARSE
 
 CLAVES = ["r", "A", "E", "I", "O", "U", "mbp", "FV", "L", "S", "silencio"]
 
@@ -168,6 +169,31 @@ class Orden(Base):
         os.remove("personajes/luna/poses/frente.svg")
         self.assertFalla("frente.svg")
 
+    def test_error_de_personaje_sin_texto_crudo_y_con_siguiente_paso(self):
+        self.escena(1)
+        del self.pj["ojos_cerrados"]
+        self.guardar_personaje()
+        err = self.assertFalla("personajes/luna/personaje.json")
+        self.assertIn("atta-video personaje validar personajes/luna", err)
+        self.assertNotIn("Falta la imagen de ojos cerrados", err)
+
+    def test_imagen_fuera_de_la_carpeta_del_personaje(self):
+        self.escena(1)
+        escribir("personajes/otro/x.svg")
+        escribir("personajes/luna/poses/x.svg")
+        for ruta in ("../otro/x.svg", "poses/../../otro/x.svg", "poses/..",
+                     "poses/../poses/x.svg"):
+            with self.subTest(ruta=ruta):
+                self.pj["poses"][0]["archivo"] = ruta
+                self.guardar_personaje()
+                err = self.assertFalla("personaje.json")
+                self.assertIn("no se encuentra la imagen".lower(), err.lower())
+
+    def test_acento_invalido_se_reporta_antes_que_la_voz(self):
+        self.config(color_acento="red")
+        err = self.assertFalla("color_acento")
+        self.assertNotIn("Falta la voz", err)
+
     def test_no_toca_index_existente_si_falla(self):
         escribir("videos/demo/index.html", "viejo")
         self.escena(1, bocas=False)
@@ -197,6 +223,35 @@ class Feliz(Base):
         self.assertIn("../../personajes/luna/ojos/cerrados.svg", html)
         self.assertNotIn("poses/lado.svg", html)
         self.assertNotIn("ClonAI", html)
+
+    def test_contrato_de_hyperframes(self):
+        # `hyperframes check` fails on a root without a timeline registration
+        # or `data-no-timeline`, and on a timed element without an id.
+        escribir("videos/demo/musica.mp3")
+        self.armar()
+        html = self.html()
+        raiz = re.search(r'<div id="root"[^>]*>', html).group(0)
+        self.assertRegex(raiz, r"\sdata-no-timeline[\s>]")
+        cronometrados = re.findall(r"<(?:img|div|audio)\b[^>]*data-start=[^>]*>", html)
+        cronometrados = [t for t in cronometrados if 'id="root"' not in t]
+        self.assertTrue(cronometrados)
+        ids = []
+        for etiqueta in cronometrados:
+            m = re.search(r'\sid="([A-Za-z][\w-]*)"', etiqueta)
+            self.assertIsNotNone(m, etiqueta)
+            ids.append(m.group(1))
+        self.assertEqual(len(ids), len(set(ids)))
+
+    def test_subtitulo_legible_con_palabra_larga_y_cualquier_acento(self):
+        self.escena(1, palabras=[{"palabra": "a" * 40, "inicio": 0.1, "fin": 0.9}])
+        self.config(color_acento="#1a1a1a")
+        code, _, _ = self.armar()
+        self.assertEqual(code, 0)
+        html = self.html()
+        self.assertIn("a" * 40, html)
+        estilo = re.search(r"\.subtitulo \{[^}]*\}", html).group(0)
+        self.assertIn("overflow-wrap: anywhere", estilo)
+        self.assertIn("text-shadow:", estilo)
 
     def test_voz_en_linea_de_tiempo(self):
         self.armar()
@@ -300,14 +355,33 @@ class Feliz(Base):
                 video_armar.video_armar("videos/demo")
         self.assertEqual(sorted(os.listdir("videos/demo")), ["config.json", "voz"])
 
-    @unittest.skipUnless(shutil.which("npx"), "npx no instalado")
+    @unittest.skipUnless(shutil.which("npx") and shutil.which("ffmpeg"),
+                         "npx o ffmpeg no instalados")
     def test_hyperframes_check(self):
-        self.armar()
-        r = subprocess.run(["npx", "--no-install", "hyperframes", "check", "videos/demo"],
-                           capture_output=True, timeout=120)
-        if r.returncode != 0 and b"not found" in (r.stderr + r.stdout):
+        # Skip only when HyperFrames itself is unavailable: the check's own
+        # findings may say "not found" and must not hide a failure.
+        version = subprocess.run(["npx", "--no-install", "hyperframes", "--version"],
+                                 capture_output=True, timeout=120)
+        if version.returncode != 0:
             self.skipTest("hyperframes no instalado")
-        self.assertEqual(r.returncode, 0)
+        # HyperFrames reads every asset: give it real SVGs and real audio.
+        svg = '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>'
+        for raiz, _, nombres in os.walk("personajes/luna"):
+            for nombre in nombres:
+                if nombre.endswith(".svg"):
+                    escribir(os.path.join(raiz, nombre), svg)
+        for ruta, fuente in (("videos/demo/voz/escena-1.mp3", "sine=frequency=220:duration=2.9"),
+                             ("videos/demo/voz/escena-2.mp3", "sine=frequency=220:duration=1.4"),
+                             ("videos/demo/musica.mp3", "sine=frequency=440:duration=10")):
+            subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi",
+                            "-i", fuente, "-c:a", "libmp3lame", ruta],
+                           check=True, capture_output=True, timeout=60)
+        code, _, _ = self.armar()
+        self.assertEqual(code, 0)
+        r = subprocess.run(["npx", "--no-install", "hyperframes", "check", "videos/demo"],
+                           capture_output=True, timeout=300)
+        salida = (r.stdout + r.stderr).decode("utf-8", "replace")
+        self.assertEqual(r.returncode, 0, salida[-4000:])
 
 
 class Hostiles(Base):
@@ -363,8 +437,8 @@ class Cli(unittest.TestCase):
             self.assertEqual(code, 0)
             texto = " ".join(out.split())
             self.assertIn("Arma index.html", texto)
-            self.assertNotIn("positional arguments", out)
-            self.assertNotIn("options:", out)
+            for frase in ENGLISH_ARGPARSE:
+                self.assertNotIn(frase, out + err)
             self.assertIn("uso:", out)
             for linea in out.splitlines():
                 self.assertLessEqual(len(linea), int(cols))

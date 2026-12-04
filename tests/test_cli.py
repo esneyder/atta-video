@@ -207,6 +207,7 @@ class SpanishOutputTest(unittest.TestCase):
                 ["video", "--help"],
                 ["video", "voz", "--help"],
                 ["video", "bocas", "--help"],
+                ["video", "armar", "--help"],
             ):
                 with self.subTest(argv=argv, columns=columns):
                     old = os.environ.get("COLUMNS")
