@@ -1,0 +1,203 @@
+import contextlib
+import io
+import json
+import os
+import re
+import tempfile
+import unittest
+from unittest import mock
+
+from atta_video.cli import main
+from tests.test_personaje import crear, datos, pose
+
+BOCAS = ["r", "A", "E", "I", "O", "U", "mbp", "FV", "L", "S"]
+
+
+def run(argv, columns=None):
+    out, err = io.StringIO(), io.StringIO()
+    env = {"COLUMNS": str(columns)} if columns else {}
+    with mock.patch.dict(os.environ, env):
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            try:
+                code = main(argv)
+            except SystemExit as exc:
+                code = exc.code
+    return code, out.getvalue(), err.getvalue()
+
+
+def leer(base):
+    with open(os.path.join(base, "hoja.html"), encoding="utf-8") as f:
+        return f.read()
+
+
+def captions(html):
+    return re.findall(r"<figcaption>(.*?)</figcaption>", html, re.S)
+
+
+class HojaTest(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.base = self._tmp.name
+        crear(self.base, datos())
+
+    def hoja(self, *extra):
+        return run(["personaje", "hoja", self.base, *extra])
+
+    def test_two_poses_22_cells_labelled(self):
+        code, out, err = self.hoja()
+        self.assertEqual((code, err), (0, ""))
+        path = os.path.join(self.base, "hoja.html")
+        self.assertEqual(out, f"Hoja escrita: {path} (22 celdas)\n")
+        html = leer(self.base)
+        self.assertEqual(html.count('<figure class="celda">'), 22)
+        esperado = []
+        for p in ("saluda", "camina"):
+            esperado += [f"{p} · {b}" for b in BOCAS]
+            esperado.append(f"{p} · ojos cerrados")
+        self.assertEqual(captions(html), esperado)
+        self.assertIn('<meta charset="utf-8">', html)
+
+    def test_silencio_has_no_cell(self):
+        self.hoja()
+        self.assertNotIn("silencio", leer(self.base))
+
+    def test_pose_filter_11_cells(self):
+        code, out, err = self.hoja("--pose", "saluda")
+        self.assertEqual((code, err), (0, ""))
+        self.assertTrue(out.endswith("(11 celdas)\n"))
+        caps = captions(leer(self.base))
+        self.assertEqual(len(caps), 11)
+        self.assertTrue(all(c.startswith("saluda · ") for c in caps))
+
+    def test_composition_positions_and_sources(self):
+        self.hoja("--pose", "saluda")
+        html = leer(self.base)
+        self.assertIn('src="poses/saluda.svg"', html)
+        self.assertIn('src="bocas/A.svg"', html)
+        self.assertIn('src="partes/ojos_cerrados.svg"', html)
+        self.assertIn("left:1px;top:2px", html)  # boca
+        self.assertIn("left:3px;top:4px", html)  # ojos
+        self.assertNotIn("bocas/silencio.svg", html)
+
+    def test_html_escaped(self):
+        data = datos([pose("<b>x</b>", "poses/a.svg")])
+        data["nombre"] = "Lu&na"
+        crear(self.base, data)
+        code, out, err = self.hoja()
+        self.assertEqual(code, 0, err)
+        html = leer(self.base)
+        self.assertIn("&lt;b&gt;x&lt;/b&gt; · A", html)
+        self.assertNotIn("<b>x</b>", html)
+        self.assertIn("Lu&amp;na", html)
+
+    def test_pose_exact_case_sensitive(self):
+        code, out, err = self.hoja("--pose", "Saluda")
+        self.assertEqual(code, 1)
+        self.assertEqual(
+            err,
+            f"No hay una pose llamada «Saluda» en {self.base}."
+            " Poses: saluda, camina\n",
+        )
+        self.assertFalse(os.path.exists(os.path.join(self.base, "hoja.html")))
+
+    def test_pose_empty_string_is_unknown(self):
+        code, out, err = self.hoja("--pose", "")
+        self.assertEqual(code, 1)
+        self.assertEqual(out, "")
+        self.assertIn("No hay una pose llamada «» en", err)
+        self.assertFalse(os.path.exists(os.path.join(self.base, "hoja.html")))
+
+    def test_invalid_same_errors_as_validar_and_file_untouched(self):
+        data = datos()
+        del data["bocas"]["FV"]
+        crear(self.base, data, omitir=("bocas/A.svg",))
+        previo = os.path.join(self.base, "hoja.html")
+        with open(previo, "wb") as f:
+            f.write(b"previo\xff")
+        cv, ov, ev = run(["personaje", "validar", self.base])
+        ch, oh, eh = self.hoja()
+        self.assertEqual(cv, 1)
+        self.assertEqual((ch, oh, eh), (1, "", ev))
+        self.assertTrue(ev)
+        with open(previo, "rb") as f:
+            self.assertEqual(f.read(), b"previo\xff")
+
+    def test_missing_folder_and_file_as_folder(self):
+        falsa = os.path.join(self.base, "nada")
+        cv, _, ev = run(["personaje", "validar", falsa])
+        ch, oh, eh = run(["personaje", "hoja", falsa])
+        self.assertEqual((ch, oh, eh), (cv, "", ev))
+        self.assertEqual(eh, f"La carpeta {falsa} no existe\n")
+        archivo = os.path.join(self.base, "personaje.json")
+        cv, _, ev = run(["personaje", "validar", archivo])
+        self.assertEqual(run(["personaje", "hoja", archivo]), (cv, "", ev))
+
+    def test_nul_in_path_no_traceback(self):
+        data = datos()
+        data["bocas"]["A"] = "bocas/\x00A.svg"
+        crear(self.base, data)
+        cv, _, ev = run(["personaje", "validar", self.base])
+        ch, oh, eh = self.hoja()
+        self.assertEqual((ch, oh, eh), (1, "", ev))
+        self.assertNotIn("Traceback", eh)
+
+    def test_nul_in_ruta_argument_no_traceback(self):
+        code, out, err = run(["personaje", "hoja", "a\x00b"])
+        self.assertEqual(code, 1)
+        self.assertNotIn("Traceback", err)
+
+    def test_write_error_directory_named_hoja(self):
+        os.mkdir(os.path.join(self.base, "hoja.html"))
+        code, out, err = self.hoja()
+        self.assertEqual((code, out), (1, ""))
+        destino = os.path.join(self.base, "hoja.html")
+        self.assertTrue(err.startswith(f"No se pudo escribir {destino}: "))
+        self.assertEqual(err.count("\n"), 1)
+        self.assertNotIn("Traceback", err)
+        self.assertEqual(os.listdir(destino), [])
+        self.assertNotIn(
+            True, [n.endswith(".tmp") or n.startswith(".hoja")
+                   for n in os.listdir(self.base)]
+        )
+
+    def test_overwrites_previous_sheet(self):
+        self.hoja()
+        code, out, err = self.hoja("--pose", "camina")
+        self.assertEqual(code, 0)
+        self.assertEqual(len(captions(leer(self.base))), 11)
+
+    def test_pose_without_value_and_missing_ruta(self):
+        code, out, err = run(["personaje", "hoja", self.base, "--pose"])
+        self.assertEqual((code, out), (2, ""))
+        self.assertIn("error:", err)
+        self.assertNotIn("expected", err)
+        code, out, err = run(["personaje", "hoja"])
+        self.assertEqual((code, out), (2, ""))
+        self.assertIn("falta la ruta", err)
+
+    def test_help_spanish_40_and_80_columns(self):
+        for cols in (40, 80):
+            code, out, err = run(["personaje", "hoja", "--help"], cols)
+            self.assertEqual((code, err), (0, ""))
+            self.assertIn("--pose", out)
+            self.assertIn("uso:", out)
+            for ingles in ("usage:", "options:", "positional arguments:",
+                           "error:", "the following arguments are required"):
+                self.assertNotIn(ingles, out)
+            for line in out.splitlines():
+                self.assertLessEqual(len(line), cols)
+            code, out, err = run(["personaje", "hoja"], cols)
+            for ingles in ("usage:", "options:", "positional arguments:",
+                           "the following arguments are required"):
+                self.assertNotIn(ingles, err + out)
+
+    def test_personaje_help_lists_hoja(self):
+        code, out, err = run(["personaje", "--help"])
+        self.assertEqual(code, 0)
+        self.assertIn("hoja", out)
+        self.assertIn("validar", out)
+
+
+if __name__ == "__main__":
+    unittest.main()

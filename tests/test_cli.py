@@ -223,3 +223,20 @@ class SpanishOutputTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class HojaInterceptTest(unittest.TestCase):
+    def test_other_commands_still_unknown(self):
+        for argv, word in (
+            (["video", "hoja"], "hoja"),
+            (["personaje", "foo"], "foo"),
+            (["foo"], "foo"),
+        ):
+            code, out, err = run(argv)
+            self.assertEqual((code, out), (2, ""))
+            self.assertEqual(err, f"Comando desconocido: {word}\n")
+
+    def test_hoja_passes_interception_with_valued_option(self):
+        code, out, err = run(["personaje", "hoja", "/no/existe", "--pose", "x"])
+        self.assertEqual(code, 1)
+        self.assertEqual(err, "La carpeta /no/existe no existe\n")
