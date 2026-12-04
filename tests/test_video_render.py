@@ -1,4 +1,5 @@
 import contextlib
+import errno
 import io
 import json
 import os
@@ -35,9 +36,10 @@ def probe_json(ancho=1080, alto=1920, duracion="12.43"):
 class Simulado:
     """Stand-in for subprocess.run: records calls, writes output files."""
 
-    def __init__(self, falla=None, probe=None, excepcion=None):
+    def __init__(self, falla=None, probe=None, excepcion=None, detalle=None):
         self.llamadas = []
         self.falla = falla
+        self.detalle = ("salida rota", "") if detalle is None else detalle
         self.probe = probe if probe is not None else probe_json()
         self.excepcion = excepcion
 
@@ -57,7 +59,7 @@ class Simulado:
         if self.excepcion and etapa == self.excepcion[0]:
             raise self.excepcion[1]
         if etapa == self.falla:
-            return subprocess.CompletedProcess(argv, 3, "salida rota", "")
+            return subprocess.CompletedProcess(argv, 3, *self.detalle)
         if etapa == "render":
             destino = argv[argv.index(video_render.OPCION_SALIDA) + 1]
             with open(destino, "wb") as f:
@@ -242,6 +244,62 @@ class Fallos(Base):
         code, out, err = self.correr(Simulado(falla="check"))
         self.assertIn("salida rota", err)
 
+    def test_check_muestra_salida_multilinea_larga_completa(self):
+        self.armar()
+        error = "Error: clip-7 " + "x" * 280 + " en index.html:42"
+        salida = "".join(f"Revisando clip-{i}: bien\n" for i in range(12))
+        salida += error + "\n"
+        code, out, err = self.correr(
+            Simulado(falla="check", detalle=(salida, "Aviso: 1 error\n"))
+        )
+        self.assertEqual((code, out), (1, ""))
+        self.assertGreater(len(salida), 300)
+        self.assertIn(f"\n  {error}\n", err)
+        self.assertIn("\n  Revisando clip-0: bien\n", err)
+        self.assertIn("\n  Aviso: 1 error\n", err)
+        self.assertNotIn("\\n", err)
+
+    def test_detalle_recortado_por_lineas(self):
+        self.armar()
+        salida = "".join(f"linea {i}\n" for i in range(50))
+        salida += "y" * 900 + "\n"
+        code, _, err = self.correr(Simulado(falla="check", detalle=(salida, "")))
+        self.assertEqual(code, 1)
+        self.assertIn("\n  linea 0\n", err)
+        self.assertIn("\n  linea 19\n", err)
+        self.assertNotIn("linea 20\n", err)
+        self.assertIn("31 líneas más", err)
+        self.assertLess(len(err), 1500)
+
+    def test_detalle_con_caracteres_de_control(self):
+        self.armar()
+        code, _, err = self.correr(
+            Simulado(falla="check", detalle=("mal\x1b[31m rojo\n", ""))
+        )
+        self.assertEqual(code, 1)
+        self.assertNotIn("\x1b", err)
+        self.assertIn("mal", err)
+
+    def test_otras_etapas_muestran_su_salida(self):
+        self.armar()
+        for etapa in ("snapshot", "render", "ffmpeg"):
+            with self.subTest(etapa=etapa):
+                code, _, err = self.correr(
+                    Simulado(falla=etapa, detalle=("", f"fallo de {etapa}\n"))
+                )
+                self.assertEqual(code, 1)
+                self.assertIn(f"\n  fallo de {etapa}\n", err)
+
+    def test_sin_salida_no_agrega_detalle(self):
+        self.armar()
+        code, _, err = self.correr(Simulado(falla="check", detalle=("", "  \n")))
+        self.assertEqual(code, 1)
+        self.assertEqual(
+            err,
+            "hyperframes check falló (código 3);"
+            " revisa la instalación y vuelve a ejecutar\n",
+        )
+
     def test_tiempo_agotado_y_oserror(self):
         self.armar()
         for exc in (
@@ -286,9 +344,30 @@ class Fallos(Base):
         ):
             code, out, err = self.correr(Simulado())
         self.assertEqual((code, out), (1, ""))
-        self.assertIn("Permission denied", err)
+        self.assertIn("permiso denegado", err)
+        self.assertNotIn("Permission denied", err)
         self.assertIn("revisa los permisos", err)
         self.sin_cambios()
+
+    def test_motivos_de_error_en_espanol(self):
+        casos = {
+            errno.EPERM: "operación no permitida",
+            errno.ENOENT: "no existe",
+            errno.EACCES: "permiso denegado",
+            errno.ENOSPC: "no queda espacio en el disco",
+            errno.EROFS: "sistema de archivos de solo lectura",
+        }
+        self.armar()
+        for numero, texto in casos.items():
+            with self.subTest(texto=texto):
+                self.viejo()
+                exc = OSError(numero, "English text")
+                with mock.patch.object(video_render.os, "replace", side_effect=exc):
+                    code, out, err = self.correr(Simulado())
+                self.assertEqual((code, out), (1, ""))
+                self.assertIn(texto, err)
+                self.assertNotIn("English text", err)
+                self.sin_cambios()
 
     def test_out_no_se_puede_crear(self):
         self.armar()

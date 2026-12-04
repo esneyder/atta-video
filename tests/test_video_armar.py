@@ -331,6 +331,88 @@ class Feliz(Base):
         self.assertGreaterEqual(lado, 60)
         self.assertGreaterEqual(inferior, 160)
 
+    def estilos(self, clase):
+        return re.findall(
+            rf'class="clip {clase}"[^>]* style="([^"]*)"', self.html()
+        )
+
+    def test_anclas_siguen_a_la_pose_escalada_en_el_cuadro_vertical(self):
+        # A 540x960 PNG pose is drawn at 2x by object-fit: contain in the
+        # 1080x1920 frame, so its anchors and mouth/eye images double too.
+        png = (
+            b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR"
+            + (540).to_bytes(4, "big") + (960).to_bytes(4, "big")
+            + b"\x08\x06\x00\x00\x00"
+        )
+        with open("personajes/luna/poses/frente.png", "wb") as f:
+            f.write(png)
+        self.pj["poses"][0].update(
+            archivo="poses/frente.png",
+            boca={"x": 100, "y": 200, "escala": 0.5},
+            ojos={"x": 300, "y": 400},
+        )
+        self.guardar_personaje()
+        code, _, err = self.armar()
+        self.assertEqual((code, err), (0, ""))
+        bocas, ojos = self.estilos("boca"), self.estilos("ojos")
+        self.assertTrue(bocas and ojos)
+        for estilo in bocas:
+            self.assertEqual(
+                estilo,
+                "left:200.000px;top:400.000px;"
+                "transform:translate(-50%,-50%) scale(1.000)",
+            )
+        for estilo in ojos:
+            self.assertEqual(
+                estilo,
+                "left:600.000px;top:800.000px;"
+                "transform:translate(-50%,-50%) scale(2.000)",
+            )
+
+    def test_pose_horizontal_centrada_en_el_cuadro_vertical(self):
+        # A 1920x1080 pose shrinks to 1080x607.5 and is centred vertically.
+        escribir(
+            "personajes/luna/poses/frente.svg",
+            '<svg xmlns="http://www.w3.org/2000/svg" width="1920"'
+            ' height="1080"></svg>',
+        )
+        self.pj["poses"][0].update(
+            boca={"x": 960, "y": 540}, ojos={"x": 0, "y": 0}
+        )
+        self.guardar_personaje()
+        code, _, err = self.armar()
+        self.assertEqual((code, err), (0, ""))
+        bocas, ojos = self.estilos("boca"), self.estilos("ojos")
+        self.assertTrue(bocas and ojos)
+        for estilo in bocas:
+            self.assertEqual(
+                estilo,
+                "left:540.000px;top:960.000px;"
+                "transform:translate(-50%,-50%) scale(0.562)",
+            )
+        for estilo in ojos:
+            self.assertEqual(
+                estilo,
+                "left:0.000px;top:656.250px;"
+                "transform:translate(-50%,-50%) scale(0.562)",
+            )
+
+    def test_pose_sin_tamano_legible_usa_las_coordenadas_tal_cual(self):
+        code, _, err = self.armar()
+        self.assertEqual((code, err), (0, ""))
+        bocas, ojos = self.estilos("boca"), self.estilos("ojos")
+        self.assertTrue(bocas and ojos)
+        for estilo in bocas:
+            self.assertEqual(
+                estilo,
+                "left:10.000px;top:20.000px;"
+                "transform:translate(-50%,-50%) scale(1.000)",
+            )
+        for estilo in ojos:
+            self.assertEqual(
+                estilo, "left:30.000px;top:40.000px;transform:translate(-50%,-50%)"
+            )
+
     def test_subtitulo_legible_con_palabra_larga_y_cualquier_acento(self):
         self.escena(1, palabras=[{"palabra": "a" * 40, "inicio": 0.1, "fin": 0.9}])
         self.config(color_acento="#1a1a1a")
