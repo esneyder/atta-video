@@ -122,3 +122,17 @@ la escena y `boca` es una de `r`, `A`, `E`, `I`, `O`, `U`, `mbp`, `FV`, `L`,
   videos/demo` y termina con código 1. Si algún `escena-N.json` no se puede
   usar, no escribe ningún archivo.
 - Volver a ejecutarlo reemplaza los `.bocas.json` con el mismo resultado.
+
+## Recortar una hoja de bocas
+
+```
+atta-video personaje bocas personajes/luna hoja.svg [--color-linea "#1a1918"]
+```
+
+Recorta una hoja SVG con 10 bocas en 2 filas de 5 (`A E I O U` / `mbp FV L S r`)
+en `personajes/luna/bocas/A.svg` … `r.svg`, con el mismo lienzo, centradas en
+horizontal y con el borde superior a la misma altura, y actualiza `bocas` en
+`personaje.json` (la boca `silencio` no se toca). Cada boca son las formas de la
+hoja cuyas cajas se solapan; si no salen exactamente 10, no escribe nada.
+`--color-linea` (`#RGB` o `#RRGGBB`) pinta todos los trazos. Funciona sin red y
+no admite `rotate`/`skew`, `<use>`, imágenes ni `DOCTYPE`.

@@ -367,5 +367,122 @@ class VectorizarCliTest(unittest.TestCase):
                     self.assertNotIn(phrase, err)
 
 
+class PersonajeBocasCliTest(unittest.TestCase):
+    ENGLISH = (
+        "usage:", "options:", "positional arguments:", "error:",
+        "the following arguments are required",
+    )
+
+    def test_passes_interception(self):
+        for argv in (
+            ["personaje", "bocas", "/no/existe", "hoja.svg"],
+            ["personaje", "bocas", "/no/existe", "hoja.svg", "--color-linea", "#1a1918"],
+            ["personaje", "bocas", "--color-linea", "#1a1918", "/no/existe", "hoja.svg"],
+        ):
+            with self.subTest(argv=argv):
+                code, out, err = run(argv)
+                self.assertEqual((code, out), (1, ""))
+                self.assertEqual(err, "La carpeta /no/existe no existe\n")
+
+    def test_unknown_words_still_unknown(self):
+        for argv, word in (
+            (["personaje", "foo"], "foo"),
+            (["video", "foo"], "foo"),
+            (["foo"], "foo"),
+        ):
+            with self.subTest(argv=argv):
+                self.assertEqual(
+                    run(argv), (2, "", f"Comando desconocido: {word}\n")
+                )
+
+    def test_video_bocas_still_dispatches_to_video_bocas(self):
+        code, out, err = run(["video", "bocas", "/no/existe"])
+        self.assertNotIn("10 bocas", out)
+        self.assertNotIn("hoja", err)
+        self.assertIn("/no/existe", err)
+
+    def test_group_help_lists_bocas(self):
+        code, out, err = run(["personaje", "--help"])
+        self.assertEqual(code, 0)
+        self.assertIn("bocas", out)
+        self.assertIn("Recorta una hoja SVG", out)
+
+    def test_help_is_spanish_at_both_widths(self):
+        for columns in ("40", "80"):
+            old = os.environ.get("COLUMNS")
+            os.environ["COLUMNS"] = columns
+            try:
+                code, out, err = run(["personaje", "bocas", "--help"])
+            finally:
+                if old is None:
+                    del os.environ["COLUMNS"]
+                else:
+                    os.environ["COLUMNS"] = old
+            with self.subTest(columns=columns):
+                self.assertEqual((code, err), (0, ""))
+                flat = " ".join(out.split())
+                for texto in ("uso:", "argumentos:", "opciones:", "--color-linea COLOR",
+                              "A E I O U", "mbp FV L S r", "personaje", "hoja"):
+                    self.assertIn(texto, flat)
+                for phrase in self.ENGLISH:
+                    self.assertNotIn(phrase, out)
+
+    def test_usage_errors_in_spanish(self):
+        for argv in (
+            ["personaje", "bocas"],
+            ["personaje", "bocas", "luna"],
+            ["personaje", "bocas", "luna", "hoja.svg", "--color-linea"],
+            ["personaje", "bocas", "luna", "hoja.svg", "--bogus"],
+            ["personaje", "bocas", "luna", "hoja.svg", "extra"],
+        ):
+            with self.subTest(argv=argv):
+                code, out, err = run(argv)
+                self.assertEqual((code, out), (2, ""))
+                self.assertIn("uso: ", err)
+                for phrase in self.ENGLISH[:3] + self.ENGLISH[4:]:
+                    self.assertNotIn(phrase, err)
+                self.assertNotIn("expected one argument", err)
+                self.assertEqual(err.count("error:"), 1)
+
+    def test_group_help_keeps_bocas_words_whole_at_both_widths(self):
+        for columns in ("40", "80"):
+            old = os.environ.get("COLUMNS")
+            os.environ["COLUMNS"] = columns
+            try:
+                code, out, err = run(["personaje", "--help"])
+            finally:
+                if old is None:
+                    del os.environ["COLUMNS"]
+                else:
+                    os.environ["COLUMNS"] = old
+            with self.subTest(columns=columns):
+                self.assertEqual((code, err), (0, ""))
+                flat = " ".join(out.split())
+                self.assertIn("bocas Recorta una hoja SVG de 10 bocas.", flat)
+                self.assertNotIn("perso najes", flat)
+                for phrase in self.ENGLISH:
+                    self.assertNotIn(phrase, out)
+
+    def test_missing_arguments_name_what_is_missing(self):
+        prog = "atta-video personaje bocas"
+        for argv, expected in (
+            (["personaje", "bocas"],
+             f"{prog}: error: faltan la carpeta del personaje y la hoja."
+             f" Escribe: {prog} <personaje> <hoja.svg>\n"),
+            (["personaje", "bocas", "luna"],
+             f"{prog}: error: falta la hoja SVG."
+             f" Escribe: {prog} <personaje> <hoja.svg>\n"),
+        ):
+            with self.subTest(argv=argv):
+                code, out, err = run(argv)
+                self.assertEqual((code, out), (2, ""))
+                self.assertTrue(err.startswith("uso: "))
+                self.assertTrue(err.endswith(expected), err)
+
+    def test_missing_color_value_message(self):
+        code, out, err = run(["personaje", "bocas", "luna", "hoja.svg", "--color-linea"])
+        self.assertIn("falta el valor de --color-linea COLOR", err)
+
+
 if __name__ == "__main__":
     unittest.main()
