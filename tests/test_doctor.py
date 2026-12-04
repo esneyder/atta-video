@@ -104,7 +104,8 @@ class DoctorOutputTest(unittest.TestCase):
             out,
             "✗ node\n  Instalar: brew install node@22\n"
             "✗ ffmpeg\n  Instalar: brew install ffmpeg\n"
-            "✗ whisper\n  Instalar: brew install whisper-cpp\n"
+            "✗ whisper\n  Instalar: brew install whisper-cpp && "
+            + CURL[len("  Instalar: "):] + "\n"
             "✗ hyperframes\n  Instalar: npm install -g hyperframes\n"
             "✗ voz local\n  Instalar: Ajustes del Sistema > Accesibilidad"
             " > Contenido hablado > Voz del sistema\n"
@@ -180,8 +181,19 @@ class WhisperTest(unittest.TestCase):
 
     def test_binary_missing_shows_brew(self):
         present = tuple(n for n in TODOS if n != "whisper-cli")
-        code, out, err = check(present=present, files=())
+        code, out, err = check(present=present, files=(MODELO,))
         self.assertIn("✗ whisper\n  Instalar: brew install whisper-cpp\n", out)
+
+    def test_binary_and_model_missing_one_command_for_both(self):
+        present = tuple(n for n in TODOS if n != "whisper-cli")
+        code, out, err = check(present=present, files=())
+        self.assertEqual(code, 1)
+        self.assertIn(
+            "✗ whisper\n  Instalar: brew install whisper-cpp && "
+            + CURL[len("  Instalar: "):] + "\n",
+            out,
+        )
+        self.assertEqual(out.count("  Instalar:"), 1)
 
     def test_env_model_is_checked(self):
         env = {"ATTA_WHISPER_MODEL": "/otro/modelo.bin"}
@@ -316,7 +328,13 @@ class DoctorCliTest(unittest.TestCase):
         self.assertEqual(code, 1)
 
     def test_real_doctor_runs(self):
-        code, out, err = run_cli(["doctor"])
+        # Real wiring and which, but no external program is executed.
+        done = subprocess.CompletedProcess([], 0, stdout="", stderr="")
+        with mock.patch("atta_video.doctor.subprocess.run",
+                        return_value=done) as fake_run:
+            code, out, err = run_cli(["doctor"])
+        for call in fake_run.call_args_list:
+            self.assertIn("timeout", call.kwargs)
         self.assertIn(code, (0, 1))
         self.assertEqual(err, "")
         self.assertEqual(len(out.splitlines()[0].split(" ", 1)), 2)

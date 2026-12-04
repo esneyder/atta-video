@@ -2,6 +2,7 @@ import os
 import shutil
 import stat
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -226,6 +227,67 @@ class InstallShTest(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertTrue(out.endswith(RED))
         self.assertEqual(self.read("atta.log"), "doctor\ndoctor\n")
+
+    def real_doctor(self):
+        # atta-video runs the real doctor; every tool it looks for is a stub
+        # in self.bin, and the model path is relative to self.cwd.
+        self.stub("uname", "echo Darwin\n")
+        path = os.path.join(self.bin, "atta-video")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(
+                f"#!{sys.executable}\n"
+                "import sys\n"
+                f"sys.path.insert(0, {ROOT!r})\n"
+                "from atta_video.cli import main\n"
+                "sys.exit(main(sys.argv[1:]))\n"
+            )
+        os.chmod(path, 0o755)
+        self.stub("node", "echo v22.3.0\n")
+        self.stub("ffmpeg", "exit 0\n")
+        self.stub("hyperframes", "exit 0\n")
+        self.stub("say", "echo 'Paulina             es_MX    # Hola'\n")
+        whisper = os.path.join(self.bin, "whisper-cli")
+        self.stub("brew", (
+            f'printf "%s\\n" "$*" >> "{self.tmp}/brew.log"\n'
+            f'printf "#!/bin/sh\\n" > "{whisper}"\n'
+            f'chmod 755 "{whisper}"\n'
+        ))
+        self.stub("curl", (
+            f'printf "%s\\n" "$*" >> "{self.tmp}/curl.log"\n'
+            'while [ "$#" -gt 0 ]; do\n'
+            '  if [ "$1" = "-o" ]; then : > "$2"; fi\n'
+            '  shift\n'
+            'done\n'
+        ))
+
+    def test_clean_whisper_install_ends_green(self):
+        self.real_doctor()
+        code, out, err = self.install(stdin="s\n")
+        self.assertEqual(code, 0, out + err)
+        self.assertEqual(self.read("brew.log"), "install whisper-cpp\n")
+        self.assertIn("modelos/ggml-small.bin", self.read("curl.log"))
+        self.assertTrue(out.endswith("✓ whisper\n✓ hyperframes\n✓ voz local\n"
+                                     "✗ ELEVENLABS_API_KEY\n"
+                                     "  Instalar: export ELEVENLABS_API_KEY="
+                                     "<tu clave>\nTodo listo.\n"), out)
+
+    def test_npm_missing(self):
+        if shutil.which("npm", path=SYSTEM_PATH):
+            self.skipTest("npm is installed in the system path")
+        first = (
+            "✗ hyperframes\n  Instalar: npm install -g hyperframes\n"
+            "Faltan dependencias obligatorias: 1.\n"
+        )
+        self.setup_mac(first=first)
+        code, out, err = self.install(stdin="s\n")
+        self.assertEqual(code, 1)
+        self.assertIn(
+            "Falta npm: instala node con «brew install node@22» y vuelve a"
+            " ejecutar install.sh\n",
+            err,
+        )
+        self.assertNotIn("Falló:", err)
+        self.assertEqual(self.read("atta.log"), "doctor\n")
 
     def test_help_outside_macos(self):
         self.setup_mac()
