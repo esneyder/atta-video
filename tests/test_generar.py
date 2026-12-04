@@ -256,6 +256,18 @@ class ExitoTest(GenerarBase):
                   if n.endswith(".tmp")]
         self.assertEqual(restos, [])
 
+    def test_pista_de_recorte_se_puede_copiar_con_espacios(self):
+        os.makedirs("personajes/mi luna")
+        shutil.copy(self.json, "personajes/mi luna/personaje.json")
+        code, out, err = run(["personaje", "generar", "bocas", "personajes/mi luna"])
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(
+            out,
+            "Hoja generada: personajes/mi luna/generado/bocas-1.svg. Recórtala"
+            " con: atta-video personaje bocas 'personajes/mi luna'"
+            " 'personajes/mi luna/generado/bocas-1.svg'\n",
+        )
+
     def test_ruta_con_barra_final_se_muestra_sin_ella(self):
         code, out, err = run(["personaje", "generar", "bocas", "personajes/luna//"])
         self.assertEqual(code, 0)
@@ -414,12 +426,55 @@ class RechazoTest(GenerarBase):
         err = self.assert_error(
             self.ARGV,
             "Recraft rechazó la solicitud: el mensaje de Recraft contenía tu"
-            " clave y no se muestra. Si el estilo se creó con una versión"
-            " anterior, recréalo con: atta-video personaje estilo"
-            " personajes/luna <imágenes> --reemplazar\n",
+            " clave y no se muestra\n",
             1,
         )
         self.assertNotIn(SECRET[:10], err)
+
+    def test_clave_partida_por_caracter_invisible_no_se_muestra(self):
+        # Cleaning removes the invisible character and rebuilds the key.
+        for sep in ("​", "\x00", "\x1b"):
+            with self.subTest(sep=repr(sep)):
+                self.fake = FakeRecraft()
+                partida = SECRET[:8] + sep + SECRET[8:]
+                self.fake.respuestas[0] = http_error(400, json.dumps(
+                    {"message": f"Invalid token {partida}"}
+                ).encode("utf-8"))
+                with mock.patch.object(estilo, "urlopen", self.fake.urlopen):
+                    err = self.assert_error(
+                        self.ARGV,
+                        "Recraft rechazó la solicitud: el mensaje de Recraft"
+                        " contenía tu clave y no se muestra. Si el estilo se"
+                        " creó con una versión anterior, recréalo con:"
+                        " atta-video personaje estilo personajes/luna"
+                        " <imágenes> --reemplazar\n",
+                        1,
+                    )
+                self.assertNotIn(SECRET[:10], err)
+
+    def test_pista_de_estilo_solo_si_aplica(self):
+        # Key or credit problems are not fixed by recreating the style.
+        for code in (401, 402, 403, 429):
+            with self.subTest(code=code):
+                self.fake = FakeRecraft()
+                self.fake.respuestas[0] = http_error(code, json.dumps(
+                    {"message": "Not allowed"}
+                ).encode("utf-8"))
+                with mock.patch.object(estilo, "urlopen", self.fake.urlopen):
+                    self.assert_error(
+                        self.ARGV,
+                        "Recraft rechazó la solicitud: Not allowed\n",
+                        1,
+                    )
+        for code in (400, 404, 422):
+            with self.subTest(code=code):
+                self.fake = FakeRecraft()
+                self.fake.respuestas[0] = http_error(code, json.dumps(
+                    {"message": "Bad style"}
+                ).encode("utf-8"))
+                with mock.patch.object(estilo, "urlopen", self.fake.urlopen):
+                    err = self.assert_error(self.ARGV, mock.ANY, 1)
+                self.assertTrue(err.endswith(" --reemplazar\n"), err)
 
     def test_mensaje_largo_y_con_control_se_acota(self):
         self.rechazo(http_error(400, json.dumps(
@@ -445,8 +500,8 @@ class RechazoTest(GenerarBase):
         self.rechazo(http_error(500, b'{"message": "boom"}'))
         self.assert_error(
             self.ARGV,
-            "Recraft respondió 500: es un fallo de Recraft; espera unos minutos"
-            " y vuelve a ejecutar\n",
+            "Recraft respondió 500: es un fallo de Recraft; la hoja pudo costar"
+            f" créditos; {REVISA}\n",
             1,
         )
 
@@ -637,6 +692,120 @@ class EscrituraTest(GenerarBase):
                 2,
             )
 
+    def assert_publicada(self, out, nombre="bocas-1.svg"):
+        self.assertTrue(out.startswith(
+            f"Hoja generada: personajes/luna/generado/{nombre}."), out)
+        with open(self.generado(nombre), "rb") as f:
+            self.assertEqual(f.read(), HOJA_BOCAS)
+        restos = [n for n in os.listdir(os.path.join(self.luna, "generado"))
+                  if n.endswith(".tmp")]
+        return restos
+
+    def test_fallo_al_borrar_temporal_tras_publicar_no_es_error(self):
+        # The sheet is already published and paid for: report success.
+        def falla(*args, **kwargs):
+            raise OSError(errno.EACCES, "Permission denied")
+
+        with mock.patch.object(generar.os, "remove", falla):
+            code, out, err = run(self.ARGV)
+        self.assertEqual((code, err), (0, ""))
+        self.assert_publicada(out)
+
+    def test_sin_enlaces_duros_publica_sin_sobrescribir(self):
+        # FAT/exFAT and some network mounts have no hard links.
+        os.makedirs(os.path.join(self.luna, "generado"))
+        with open(self.generado("bocas-1.svg"), "wb") as f:
+            f.write(b"previa")
+        real = os.path.lexists
+        for numero in (errno.EPERM, errno.ENOTSUP, errno.EOPNOTSUPP,
+                       errno.ENOSYS):
+            with self.subTest(errno=numero):
+                for n in os.listdir(os.path.join(self.luna, "generado")):
+                    if n != "bocas-1.svg":
+                        os.remove(self.generado(n))
+
+                def falla(*args, numero=numero, **kwargs):
+                    raise OSError(numero, os.strerror(numero))
+
+                # The free-slot check misses bocas-1: the write must not
+                # replace it.
+                with mock.patch.object(generar.os, "link", falla), \
+                        mock.patch.object(
+                            generar.os.path, "lexists",
+                            lambda p: False if p.endswith("bocas-1.svg")
+                            else real(p)):
+                    code, out, err = run(self.ARGV)
+                self.assertEqual((code, err), (0, ""))
+                self.assertEqual(self.assert_publicada(out, "bocas-2.svg"), [])
+                with open(self.generado("bocas-1.svg"), "rb") as f:
+                    self.assertEqual(f.read(), b"previa")
+
+    def test_sin_enlaces_duros_y_fallo_al_escribir_no_deja_restos(self):
+        def sin_link(*args, **kwargs):
+            raise OSError(errno.EPERM, "Operation not permitted")
+
+        real_open = open
+
+        class Roto:
+            def __init__(self, f):
+                self.f = f
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                self.f.close()
+
+            def write(self, datos):
+                self.f.write(datos[:10])
+                raise OSError(errno.ENOSPC, "No space left on device")
+
+        def abrir(ruta, modo="r", *args, **kwargs):
+            f = real_open(ruta, modo, *args, **kwargs)
+            return Roto(f) if modo == "xb" else f
+
+        with mock.patch.object(generar.os, "link", sin_link), \
+                mock.patch("builtins.open", abrir):
+            self.assert_error(
+                self.ARGV,
+                "No se pudo escribir personajes/luna/generado: No space left on"
+                " device; revisa el espacio en disco y vuelve a ejecutar. La"
+                " hoja se generó y pudo costar créditos\n",
+                2,
+            )
+
+    def test_carrera_al_crear_generado(self):
+        # Another run creates generado/ between the check and mkdir.
+        real = os.path.isdir
+        destino = os.path.join(self.luna, "generado")
+
+        def isdir(p):
+            if p == destino and not real(p):
+                os.mkdir(destino)
+                return False
+            return real(p)
+
+        with mock.patch.object(generar.os.path, "isdir", isdir):
+            code, out, err = run(self.ARGV)
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(self.assert_publicada(out), [])
+
+    def test_otra_ejecucion_borra_generado_vacio(self):
+        # Another run removes the empty generado/ before mkstemp.
+        real = tempfile.mkstemp
+        llamadas = []
+
+        def mkstemp(*args, **kwargs):
+            llamadas.append(1)
+            if len(llamadas) == 1:
+                os.rmdir(kwargs["dir"])
+            return real(*args, **kwargs)
+
+        with mock.patch.object(generar.tempfile, "mkstemp", mkstemp):
+            code, out, err = run(self.ARGV)
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(self.assert_publicada(out), [])
+
     def test_generado_es_un_archivo(self):
         with open(os.path.join(self.luna, "generado"), "wb") as f:
             f.write(b"x")
@@ -679,12 +848,12 @@ class ParserTest(unittest.TestCase):
             with self.subTest(columns=columns):
                 code, out, err = con_columnas(columns, ["personaje", "--help"])
                 self.assertEqual((code, err), (0, ""))
-                self.assertIn(
-                    "{crear,listar,validar,hoja,bocas,vectorizar,estilo,generar}",
-                    out,
-                )
+                self.assertIn("<comando>", out)
                 self.assertIn("generar Genera con Recraft", " ".join(out.split()))
                 self.assert_spanish(out)
+                # The command list must not push any line past the width.
+                for line in out.splitlines():
+                    self.assertLessEqual(len(line), int(columns), line)
 
     def test_errores_de_uso(self):
         casos = (
@@ -694,10 +863,13 @@ class ParserTest(unittest.TestCase):
              f"falta la carpeta del personaje. {self.EJEMPLO}"),
             (["personaje", "generar", "pies", "luna"], self.PROG,
              f"tipo de hoja no válido: pies; usa bocas o manos. {self.EJEMPLO}"),
-            # An unknown option's value is read as the sheet type.
+            # An unknown option is named, not its value read as the type.
             (["personaje", "generar", "--bogus", "valor", "bocas", "luna"],
              self.PROG,
-             f"tipo de hoja no válido: valor; usa bocas o manos. {self.EJEMPLO}"),
+             f"opción no reconocida: --bogus. {self.EJEMPLO}"),
+            (["personaje", "generar", "--bogus=valor", "pies", "luna"],
+             self.PROG,
+             f"opción no reconocida: --bogus. {self.EJEMPLO}"),
             # Leftover words are reported by the top-level parser.
             (["personaje", "generar", "bocas", "luna", "extra"], "atta-video",
              "argumentos no reconocidos: extra. Usa --help para ver la ayuda."),
