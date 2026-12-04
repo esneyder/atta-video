@@ -6,13 +6,13 @@ from atta_video import __version__
 from atta_video.bocas import BocasError, recortar_bocas
 from atta_video.doctor import AYUDA as DOCTOR_AYUDA
 from atta_video.doctor import doctor
-from atta_video.estilo import EstiloError, crear_estilo
 from atta_video.ejemplo import (
     YaExiste,
     crear_personaje,
     listar_personajes,
     nombre_valido,
 )
+from atta_video.estilo import EstiloError, crear_estilo
 from atta_video.hoja import generar_hoja
 from atta_video.personaje import validar_personaje
 from atta_video.video_nuevo import EJEMPLO as VIDEO_EJEMPLO

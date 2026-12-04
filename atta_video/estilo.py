@@ -8,6 +8,7 @@ files, output or error messages. Every check runs before the network call.
 import http.client
 import json
 import os
+import stat
 import tempfile
 import uuid
 from urllib.error import HTTPError, URLError
@@ -27,6 +28,7 @@ MAX_IMAGEN = 5 * 1024 * 1024
 MAX_RESPUESTA = 64 * 1024
 MAX_ID = 200
 TIPOS = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg"}
+REVISA = "revísalo en tu cuenta de Recraft antes de volver a ejecutar"
 
 
 class EstiloError(Exception):
@@ -151,24 +153,46 @@ def _recraft(imagenes, clave):
     req = _peticion(imagenes, clave)
     error = None
     try:
-        with urlopen(req, timeout=TIMEOUT) as resp:
-            respuesta = resp.read(MAX_RESPUESTA + 1)
+        resp = urlopen(req, timeout=TIMEOUT)
     except HTTPError as exc:
         # Never echo the body or headers: they may contain the key.
         error = f"Recraft respondió {exc.code}: revisa {CLAVE} y tus créditos"
         exc.close()
     except (URLError, OSError, http.client.HTTPException, ValueError):
-        error = "No se pudo conectar con Recraft: revisa la red y vuelve a ejecutar"
+        error = (
+            "No se pudo conectar con Recraft: revisa la red y vuelve a ejecutar"
+        )
+    if error:
+        raise EstiloError(error)
+    try:
+        with resp:
+            respuesta = resp.read(MAX_RESPUESTA + 1)
+    except (OSError, http.client.HTTPException, ValueError):
+        # The request was sent: the style may exist and may have cost credits.
+        error = (
+            "Se perdió la conexión al leer la respuesta de Recraft: el estilo"
+            f" puede haberse creado y costado créditos; {REVISA}"
+        )
     if error:
         raise EstiloError(error)
     ident = _id_valido(respuesta, clave)
     if ident is None:
         raise EstiloError(
             "Recraft no devolvió un id de estilo válido: el estilo puede"
-            " haberse creado y costado créditos; revísalo en tu cuenta de"
-            " Recraft antes de volver a ejecutar"
+            f" haberse creado y costado créditos; {REVISA}"
         )
     return ident
+
+
+def _sin_guardar(personaje, ident, motivo):
+    """The style exists in Recraft: the error keeps its id visible."""
+    carpeta = personaje.rstrip("/") or personaje
+    pista = json.dumps(ident, ensure_ascii=False)
+    return EstiloError(
+        f"Se creó el estilo de Recraft {ident}, pero no se pudo escribir"
+        f" {_mostrar(carpeta)}/personaje.json: {motivo}; añade"
+        f' "estilo_recraft": {pista} a personaje.json a mano'
+    )
 
 
 def _guardar(personaje, data, ident):
@@ -177,10 +201,11 @@ def _guardar(personaje, data, ident):
     texto = json.dumps(data, indent=2, ensure_ascii=False) + "\n"
     tmp = None
     try:
+        modo = stat.S_IMODE(os.stat(final).st_mode)
         fd, tmp = tempfile.mkstemp(dir=personaje, prefix=".atta-", suffix=".tmp")
         with os.fdopen(fd, "wb") as f:
             f.write(texto.encode("utf-8"))
-        os.chmod(tmp, 0o644)
+        os.chmod(tmp, modo)
         os.replace(tmp, final)
         tmp = None
     except BaseException as exc:
@@ -191,12 +216,16 @@ def _guardar(personaje, data, ident):
                 pass
         if not isinstance(exc, OSError):
             raise
-        carpeta = personaje.rstrip("/") or personaje
-        raise EstiloError(
-            f"Se creó el estilo de Recraft {ident}, pero no se pudo escribir"
-            f" {_mostrar(carpeta)}/personaje.json: {_motivo(exc)}; añade"
-            f' "estilo_recraft": "{ident}" a personaje.json a mano'
-        ) from None
+        raise _sin_guardar(personaje, ident, _motivo(exc)) from None
+
+
+def _clave_valida(clave):
+    """A key with control or non-latin-1 characters cannot be a header."""
+    try:
+        clave.encode("latin-1")
+    except UnicodeEncodeError:
+        return False
+    return clave.isprintable()
 
 
 def crear_estilo(personaje, imagenes):
@@ -209,13 +238,25 @@ def crear_estilo(personaje, imagenes):
             f"Falta {CLAVE}. Créala en tu cuenta de Recraft y expórtala"
             " antes de ejecutar"
         )
+    if not _clave_valida(clave):
+        raise EstiloError(
+            f"{CLAVE} no es válida: tiene saltos de línea u otros caracteres"
+            " no permitidos; cópiala de nuevo de tu cuenta de Recraft y"
+            " expórtala antes de ejecutar"
+        )
     if not _isdir(personaje):
         raise EstiloError(f"La carpeta {_mostrar(personaje)} no existe")
-    data, error = _load(personaje)
+    _, error = _load(personaje)
     if error:
         raise EstiloError(error)
     leidas = [(_extension(ruta), _leer_imagen(ruta)) for ruta in imagenes]
     ident = _recraft(leidas, clave)
+    # Re-read after the upload: keep any edit made while Recraft answered.
+    data, error = _load(personaje)
+    if error:
+        raise _sin_guardar(
+            personaje, ident, "cambió durante la llamada y ya no se puede leer"
+        )
     data["estilo_recraft"] = ident
     _guardar(personaje, data, ident)
     return ident
