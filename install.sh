@@ -124,6 +124,15 @@ for comando in $comandos; do
 done
 
 for comando in $comandos; do
+	case "$comando" in
+	npm\ *)
+		# Checked here, not up front: brew install node@22 may have run above.
+		if ! command -v npm >/dev/null 2>&1; then
+			echo "Falta npm: instala node con «brew install node@22» y vuelve a ejecutar install.sh" >&2
+			exit 1
+		fi
+		;;
+	esac
 	printf 'Ejecutando: %s\n' "$comando"
 	if ! sh -c "$comando"; then
 		printf 'Falló: %s\n' "$comando" >&2

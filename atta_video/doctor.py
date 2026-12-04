@@ -39,8 +39,8 @@ INSTALAR_CLAVE = f"export {CLAVE}=<tu clave>"
 NODE_RE = re.compile(r"v(\d+)\.")
 AYUDA = (
     "Comprueba node >= 22, ffmpeg, whisper, HyperFrames, la voz local y"
-    f" {CLAVE}, y muestra cómo instalar lo que falta. Sale con 0 si está"
-    f" todo lo obligatorio ({CLAVE} es opcional) y con 1 si falta algo."
+    f" {CLAVE}, y muestra cómo instalar lo que falta. Sale con 0 si están"
+    f" todas las obligatorias ({CLAVE} es opcional) y con 1 si falta alguna."
 )
 
 
@@ -73,14 +73,22 @@ def _node(which, run):
 
 
 def _whisper(which, env, isfile):
-    if which("whisper-cli") is None:
-        return INSTALAR_WHISPER
+    """Return one install command covering whatever is missing, or None.
+
+    When both the binary and the model are missing, a single command installs
+    both, so one install.sh pass leaves whisper green.
+    """
     modelo = env.get(MODELO_ENV) or MODELO
     try:
         existe = bool(isfile(modelo))
     except (ValueError, OSError, TypeError):
         existe = False
-    return None if existe else INSTALAR_MODELO
+    pasos = []
+    if which("whisper-cli") is None:
+        pasos.append(INSTALAR_WHISPER)
+    if not existe:
+        pasos.append(INSTALAR_MODELO)
+    return " && ".join(pasos) or None
 
 
 def _voz_local(which, run):

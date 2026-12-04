@@ -14,7 +14,7 @@ imprime una línea por dependencia, en este orden: `✓ <nombre>` si está o
 | --- | --- | --- |
 | `node` | `node` en el PATH y `node --version` 22 o superior | `brew install node@22` |
 | `ffmpeg` | `ffmpeg` en el PATH | `brew install ffmpeg` |
-| `whisper` | `whisper-cli` en el PATH y el modelo small (`ATTA_WHISPER_MODEL` o `modelos/ggml-small.bin`) | `brew install whisper-cpp`; el modelo se descarga con `curl` en `modelos/` |
+| `whisper` | `whisper-cli` en el PATH y el modelo small (`ATTA_WHISPER_MODEL` o `modelos/ggml-small.bin`) | `brew install whisper-cpp`; el modelo se descarga con `curl` en `modelos/`; si faltan los dos, una sola línea `Instalar:` los une con `&&` |
 | `hyperframes` | `hyperframes` en el PATH | `npm install -g hyperframes` (supuesto: comando aún por confirmar) |
 | `voz local` | `say` y la voz Paulina o Mónica en `say -v ?` | Ajustes del Sistema > Accesibilidad > Contenido hablado > Voz del sistema |
 | `ELEVENLABS_API_KEY` | que la variable exista y no esté vacía (opcional) | `export ELEVENLABS_API_KEY=<tu clave>` |
@@ -34,7 +34,14 @@ Ejecuta `atta-video doctor` (debe estar en el PATH: `python3 -m pip install
 -e .`), muestra los comandos de instalación de lo que falta y pide
 confirmación (`¿Instalar? [s/N]`; solo `s` o `S` instala). Luego ejecuta cada
 comando, se detiene en el primero que falle y vuelve a ejecutar `doctor`; sale
-con su código. Los comandos `brew` necesitan Homebrew (https://brew.sh). La
+con su código. Los comandos `brew` necesitan Homebrew (https://brew.sh) y
+`npm install -g hyperframes` necesita `npm` (viene con node); si falta,
+`install.sh` lo dice y sale con 1. `brew install node@22` no siempre deja
+`node` en el PATH: si `doctor` sigue marcando `✗ node`, ejecuta `brew link
+--overwrite --force node@22` o añade su carpeta `bin` al PATH. Ejecútalo
+desde la raíz del repositorio: el modelo de whisper se busca y se descarga en
+`modelos/` relativo a la carpeta actual. Si lo interrumpes, vuelve a
+ejecutarlo: `doctor` retoma lo que siga faltando. La
 voz local y `ELEVENLABS_API_KEY` se muestran como pasos manuales. No usa
 permisos de administrador ni toca la configuración del shell. Fuera de macOS
 termina con «Por ahora solo se soporta macOS». `./install.sh --help` muestra

@@ -374,8 +374,8 @@ class DoctorCliTest(unittest.TestCase):
                     if argv[0] == "doctor":
                         self.assertIn("atta-video doctor", out)
                         self.assertIn("ELEVENLABS_API_KEY", out)
-                        for line in out.splitlines():
-                            self.assertLessEqual(len(line), int(columns))
+                    for line in out.splitlines():
+                        self.assertLessEqual(len(line), int(columns))
 
     def test_other_commands_still_unknown(self):
         code, out, err = run_cli(["doctores"])
