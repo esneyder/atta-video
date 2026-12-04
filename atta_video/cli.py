@@ -6,6 +6,7 @@ from atta_video import __version__
 from atta_video.bocas import BocasError, recortar_bocas
 from atta_video.doctor import AYUDA as DOCTOR_AYUDA
 from atta_video.doctor import doctor
+from atta_video.estilo import EstiloError, crear_estilo
 from atta_video.ejemplo import (
     YaExiste,
     crear_personaje,
@@ -88,6 +89,11 @@ class _SpanishParser(argparse.ArgumentParser):
                     f" Escribe: {self.prog} <personaje> <hoja.svg>"
                     " --color-linea #1a1918"
                 )
+        if self.prog.endswith("personaje estilo") and message == REQUIRED + "personaje":
+            return (
+                "falta la carpeta del personaje."
+                f" Escribe: {self.prog} <personaje> <imagen>..."
+            )
         if message == REQUIRED + "--personaje":
             return f"falta --personaje NOMBRE. Escribe: {VIDEO_EJEMPLO}"
         if message == "argument --personaje: expected one argument":
@@ -136,7 +142,7 @@ def _build_parser():
         prog=f"atta-video {DOCTOR}",
     )
     commands = group_parsers["personaje"].add_subparsers(
-        dest="command", metavar="{crear,listar,validar,hoja}"
+        dest="command", metavar="{crear,listar,validar,hoja,bocas,estilo}"
     )
     crear_help = "Crea un personaje de ejemplo ya válido en personajes/<nombre>."
     crear = commands.add_parser(
@@ -193,6 +199,24 @@ def _build_parser():
         "--color-linea",
         metavar="COLOR",
         help="Pinta todos los trazos con este color: #RGB o #RRGGBB.",
+    )
+    estilo = commands.add_parser(
+        "estilo",
+        help="Crea un estilo de Recraft con imágenes de referencia.",
+        description=(
+            "Crea un estilo de Recraft con 1 a 5 imágenes de referencia"
+            " (PNG o JPG, máximo 5 MB cada una) y guarda su id en"
+            " personaje.json como estilo_recraft. Cuesta créditos de Recraft"
+            " y necesita RECRAFT_API_KEY en el entorno."
+        ),
+        prog="atta-video personaje estilo",
+    )
+    estilo.add_argument("personaje", help="Carpeta del personaje.")
+    estilo.add_argument(
+        "imagenes",
+        nargs="*",
+        metavar="imagen",
+        help="De 1 a 5 imágenes de referencia: .png, .jpg o .jpeg.",
     )
     video_cmds = group_parsers["video"].add_subparsers(
         dest="command", metavar="{nuevo,voz,bocas}"
@@ -262,6 +286,16 @@ def _bocas(personaje, hoja, color_linea):
     return 0
 
 
+def _estilo(personaje, imagenes):
+    try:
+        ident = crear_estilo(personaje, imagenes)
+    except EstiloError as exc:
+        sys.stderr.write(f"{exc}\n")
+        return 1
+    sys.stdout.write(f"Estilo de Recraft creado: {ident}\n")
+    return 0
+
+
 def _hoja(ruta, pose):
     result = generar_hoja(ruta, pose)
     if result.errores:
@@ -324,7 +358,9 @@ def main(argv=None):
             return _unknown(words[0])
         known = (
             words[0] == "personaje"
-            and words[1:2] in (["validar"], ["hoja"], ["crear"], ["listar"], ["bocas"])
+            and words[1:2] in (
+                ["validar"], ["hoja"], ["crear"], ["listar"], ["bocas"], ["estilo"]
+            )
         ) or (words[0] == "video" and words[1:2] in (["nuevo"], ["voz"], ["bocas"]))
         if len(words) > 1 and not known:
             return _unknown(words[1])
@@ -342,6 +378,8 @@ def main(argv=None):
         return video_bocas(args.carpeta)
     elif args.group == "personaje" and getattr(args, "command", None) == "bocas":
         return _bocas(args.personaje, args.hoja, args.color_linea)
+    elif args.group == "personaje" and getattr(args, "command", None) == "estilo":
+        return _estilo(args.personaje, args.imagenes)
     elif getattr(args, "command", None) == "validar":
         return _validar(args.ruta)
     elif getattr(args, "command", None) == "hoja":
