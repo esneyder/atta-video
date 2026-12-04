@@ -9,7 +9,8 @@ import unittest
 from unittest import mock
 
 from atta_video.cli import main
-from tests.test_personaje import crear, datos, pose
+from atta_video.personaje import BOCAS
+from tests.test_personaje import crear, datos, pose, touch
 
 BOCAS = ["r", "A", "E", "I", "O", "U", "mbp", "FV", "L", "S"]
 
@@ -406,6 +407,71 @@ class HojaTest(unittest.TestCase):
         html = leer(self.base)
         self.assertIn("figcaption{overflow-wrap:anywhere}", html)
         self.assertIn('alt="saluda · A"', html)
+
+    def _pose(self, **campos):
+        data = datos([pose("saluda")])
+        data["poses"][0].update(campos)
+        crear(self.base, data)
+        return data
+
+    def test_sin_parpadeo_no_hay_celda_de_ojos_cerrados(self):
+        self._pose(parpadea=False)
+        code, out, err = self.hoja()
+        self.assertEqual((code, err), (0, ""))
+        self.assertTrue(out.endswith("(10 celdas)\n"))
+        self.assertEqual(captions(leer(self.base)), [f"saluda · {b}" for b in BOCAS])
+        self.assertNotIn("ojos_cerrados.svg", leer(self.base))
+
+    def test_con_reposo_agrega_celda_reposo(self):
+        self._pose(reposo="bocas/quieta.svg", parpadea=False)
+        touch(self.base, "bocas/quieta.svg")
+        code, out, err = self.hoja()
+        self.assertEqual((code, err), (0, ""))
+        self.assertTrue(out.endswith("(11 celdas)\n"))
+        caps = captions(leer(self.base))
+        self.assertEqual(len(caps), 11)
+        self.assertEqual(caps[-1], "saluda · reposo")
+        self.assertIn('src="bocas/quieta.svg"', leer(self.base))
+
+    def test_reposo_y_parpadeo_12_celdas(self):
+        self._pose(reposo="bocas/quieta.svg")
+        touch(self.base, "bocas/quieta.svg")
+        self.assertTrue(self.hoja()[1].endswith("(12 celdas)\n"))
+
+    def test_boca_centrada_con_escala_y_tamano_conocido(self):
+        self._pose(boca={"x": 100, "y": 200, "escala": 0.5})
+        with open(os.path.join(self.base, "bocas/A.svg"), "wb") as f:
+            f.write(png(40, 20))
+        self.hoja()
+        self.assertIn(
+            'style="left:90.0px;top:195.0px" width="20.0" height="10.0"',
+            leer(self.base),
+        )
+
+    def test_boca_centrada_sin_tamano_usa_translate_y_scale(self):
+        self._pose(boca={"x": 100, "y": 200, "escala": 0.85})
+        self.hoja()
+        self.assertIn(
+            "left:100px;top:200px;transform:translate(-50%,-50%) scale(0.85)",
+            leer(self.base),
+        )
+
+    def test_ojos_cerrados_no_usan_escala(self):
+        self._pose(boca={"x": 100, "y": 200, "escala": 0.5})
+        self.hoja()
+        self.assertIn('style="left:3px;top:4px"', leer(self.base))
+
+    def test_forma_valida_rechaza_campos_nuevos_mal_tipados(self):
+        from atta_video.hoja import _forma_valida
+        data = self._pose()
+        self.assertTrue(_forma_valida(data))
+        for campo, malo in (("parpadea", "no"), ("reposo", 5)):
+            d = json.loads(json.dumps(data))
+            d["poses"][0][campo] = malo
+            self.assertFalse(_forma_valida(d))
+        d = json.loads(json.dumps(data))
+        d["poses"][0]["boca"]["escala"] = "x"
+        self.assertFalse(_forma_valida(d))
 
 
 if __name__ == "__main__":

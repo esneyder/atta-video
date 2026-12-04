@@ -136,3 +136,39 @@ horizontal y con el borde superior a la misma altura, y actualiza `bocas` en
 hoja cuyas cajas se solapan; si no salen exactamente 10, no escribe nada.
 `--color-linea` (`#RGB` o `#RRGGBB`) pinta todos los trazos. Funciona sin red y
 no admite `rotate`/`skew`, `<use>`, imágenes ni `DOCTYPE`.
+
+## Formato de personaje
+
+Cada pose de `personaje.json` puede traer tres campos opcionales:
+
+```json
+{
+  "nombre": "triste",
+  "archivo": "poses/triste.svg",
+  "boca": {"x": 700, "y": 900, "escala": 0.85},
+  "ojos": {"x": 640, "y": 520},
+  "reposo": "bocas/triste-quieta.svg",
+  "parpadea": false
+}
+```
+
+- `escala` (dentro de `boca`, por defecto `1`): número mayor que 0 que
+  multiplica el tamaño de la boca. `cuadro` lo devuelve como `escala`.
+- `reposo`: imagen SVG o PNG que se muestra en lugar de las bocas `silencio` y
+  `r` de esa pose. Las demás bocas no cambian.
+- `parpadea` (por defecto `true`): con `false` la pose nunca muestra ojos
+  cerrados y `personaje hoja` no incluye su celda de ojos cerrados.
+
+**Anclaje de la boca:** el centro de la imagen de la boca se dibuja en el punto
+`boca` de la pose, multiplicada por su `escala`. Los ojos cerrados siguen
+usando el punto `ojos` sin escala.
+
+`personaje validar` sigue exigiendo `bocas.silencio`, `bocas.r` y
+`ojos_cerrados` aunque todas las poses usen estos campos. Errores (código 1):
+
+- `La escala de la boca de la pose triste debe ser un número mayor que 0`
+- `La boca de reposo de la pose triste apunta a bocas/triste-quieta.svg, que no existe`
+- `La boca de reposo de la pose triste debe ser la ruta de una imagen`
+- `El parpadeo de la pose triste debe ser true o false`
+
+`personaje hoja` añade a las poses con `reposo` una celda `triste · reposo`.
