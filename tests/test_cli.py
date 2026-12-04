@@ -1,9 +1,12 @@
 import contextlib
 import io
 import os
+import shutil
 import subprocess
 import sys
+import tempfile
 import unittest
+from unittest import mock
 
 from atta_video import __version__
 from atta_video.cli import main
@@ -163,7 +166,7 @@ class PersonajeCliTest(unittest.TestCase):
 
     def test_group_help_lists_new_commands(self):
         code, out, err = run(["personaje", "--help"])
-        self.assertIn("{crear,listar,validar,hoja,vectorizar}", out)
+        self.assertIn("{crear,listar,validar,hoja,bocas,vectorizar,estilo}", out)
 
     def test_validar_extra_argument_in_spanish(self):
         code, out, err = run(["personaje", "validar", "a", "b"])
@@ -482,6 +485,111 @@ class PersonajeBocasCliTest(unittest.TestCase):
     def test_missing_color_value_message(self):
         code, out, err = run(["personaje", "bocas", "luna", "hoja.svg", "--color-linea"])
         self.assertIn("falta el valor de --color-linea COLOR", err)
+
+
+def con_columnas(columns, argv):
+    old = os.environ.get("COLUMNS")
+    os.environ["COLUMNS"] = columns
+    try:
+        return run(argv)
+    finally:
+        if old is None:
+            del os.environ["COLUMNS"]
+        else:
+            os.environ["COLUMNS"] = old
+
+
+class PersonajeEstiloCliTest(unittest.TestCase):
+    PROG = "atta-video personaje estilo"
+
+    def assert_spanish(self, text):
+        for phrase in ENGLISH_ARGPARSE + ("options:", "positional arguments:"):
+            self.assertNotIn(phrase, text)
+
+    def test_passes_interception(self):
+        with mock.patch.dict(os.environ, {"RECRAFT_API_KEY": ""}):
+            for argv in (
+                ["personaje", "estilo", "/no/existe", "a.png"],
+                ["personaje", "estilo", "/no/existe"],
+            ):
+                with self.subTest(argv=argv):
+                    code, out, err = run(argv)
+                    self.assertEqual((code, out), (1, ""))
+                    self.assertNotIn("Comando desconocido", err)
+
+    def test_group_help_lists_estilo_and_bocas(self):
+        for columns in ("40", "80"):
+            with self.subTest(columns=columns):
+                code, out, err = con_columnas(columns, ["personaje", "--help"])
+                self.assertEqual((code, err), (0, ""))
+                self.assertIn("{crear,listar,validar,hoja,bocas,vectorizar,estilo}", out)
+                flat = " ".join(out.split())
+                self.assertIn("estilo Crea un estilo de Recraft", flat)
+                self.assert_spanish(out)
+
+    def test_help_is_spanish_at_both_widths(self):
+        for columns in ("40", "80"):
+            with self.subTest(columns=columns):
+                code, out, err = con_columnas(
+                    columns, ["personaje", "estilo", "--help"]
+                )
+                self.assertEqual((code, err), (0, ""))
+                flat = " ".join(out.split())
+                for texto in ("uso:", "argumentos:", "opciones:", "personaje",
+                              "imagen", "créditos de Recraft", "RECRAFT_API_KEY",
+                              "estilo_recraft", "Muestra esta ayuda y sale.",
+                              "[--reemplazar]",
+                              "--reemplazar Crea un estilo nuevo aunque"
+                              " personaje.json ya tenga estilo_recraft"):
+                    self.assertIn(texto, flat)
+                self.assert_spanish(out)
+                width = int(columns)
+                for line in out.splitlines():
+                    self.assertLessEqual(len(line), width, line)
+
+    def test_missing_folder_names_problem_and_next_step(self):
+        code, out, err = run(["personaje", "estilo"])
+        self.assertEqual((code, out), (2, ""))
+        self.assertTrue(err.startswith("uso: "), err)
+        self.assertTrue(err.endswith(
+            f"{self.PROG}: error: falta la carpeta del personaje."
+            f" Escribe: {self.PROG} <personaje> <imagen>...\n"
+        ), err)
+        self.assert_spanish(err)
+
+    def test_usage_errors_in_spanish(self):
+        for argv in (
+            ["personaje", "estilo"],
+            ["personaje", "estilo", "luna", "a.png", "--bogus"],
+            ["personaje", "estilo", "--bogus"],
+        ):
+            with self.subTest(argv=argv):
+                code, out, err = run(argv)
+                self.assertEqual((code, out), (2, ""))
+                self.assertIn("uso: ", err)
+                self.assertEqual(err.count("error:"), 1)
+                self.assert_spanish(err)
+
+    def test_other_personaje_commands_still_work(self):
+        tmp = tempfile.mkdtemp(prefix="atta-cli-")
+        self.addCleanup(shutil.rmtree, tmp, True)
+        old = os.getcwd()
+        os.chdir(tmp)
+        self.addCleanup(os.chdir, old)
+        code, out, err = run(["personaje", "crear", "luna"])
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(out, "Personaje creado en personajes/luna\n")
+        code, out, err = run(["personaje", "validar", "personajes/luna"])
+        self.assertEqual((code, err), (0, ""))
+        self.assertTrue(out.startswith("Personaje válido:"), out)
+        code, out, err = run(["personaje", "bocas", "personajes/luna", "falta.svg"])
+        self.assertEqual((code, out), (1, ""))
+        self.assertEqual(
+            err, "No se encontró la hoja falta.svg: revisa la ruta\n"
+        )
+        code, out, err = run(["personaje", "listar"])
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(out, "luna — 2 poses — válido\n")
 
 
 if __name__ == "__main__":
