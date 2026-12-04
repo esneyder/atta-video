@@ -40,7 +40,7 @@ def _punto(valor, nombre):
     }
 
 
-def _buscar_pose(personaje, nombre):
+def _pose_cruda(personaje, nombre):
     poses = personaje.get("poses")
     if not isinstance(poses, list):
         raise ValueError("Las poses del personaje deben ser una lista; corrige personaje.json")
@@ -54,11 +54,52 @@ def _buscar_pose(personaje, nombre):
             encontrada = pose
     if encontrada is None:
         raise ValueError(f"La pose {nombre} no existe en el personaje")
+    return encontrada
+
+
+def _buscar_pose(encontrada):
     return {
         "archivo": _texto(encontrada.get("archivo"), "El archivo de la pose"),
         "boca": _punto(encontrada.get("boca"), "La boca de la pose"),
         "ojos": _punto(encontrada.get("ojos"), "Los ojos de la pose"),
     }
+
+
+def _escala(encontrada):
+    boca = encontrada.get("boca")
+    if not isinstance(boca, dict) or "escala" not in boca:
+        return 1
+    valor = boca["escala"]
+    if (
+        isinstance(valor, bool)
+        or not isinstance(valor, (int, float))
+        or (isinstance(valor, float) and not math.isfinite(valor))
+        or valor <= 0
+    ):
+        raise ValueError(
+            f"La escala de la boca de la pose {encontrada['nombre']} debe ser "
+            "un número mayor que 0; corrige personaje.json"
+        )
+    return valor
+
+
+def _reposo(encontrada):
+    if "reposo" not in encontrada:
+        return None
+    return _texto(
+        encontrada["reposo"],
+        f"La boca de reposo de la pose {encontrada['nombre']}",
+    )
+
+
+def _parpadea(encontrada):
+    valor = encontrada.get("parpadea", True)
+    if not isinstance(valor, bool):
+        raise ValueError(
+            f"El parpadeo de la pose {encontrada['nombre']} debe ser true o "
+            "false; corrige personaje.json"
+        )
+    return valor
 
 
 def _validar_linea(linea, bocas):
@@ -124,13 +165,25 @@ def cuadro(personaje, escena, t):
     if not isinstance(bocas, dict):
         raise ValueError("Las bocas del personaje deben ser un diccionario; corrige personaje.json")
     if "silencio" not in bocas:
-        raise ValueError("Falta la boca silencio")
+        try:
+            tiene_reposo = "reposo" in _pose_cruda(personaje, nombre_pose)
+        except ValueError:
+            tiene_reposo = False
+        if not tiene_reposo:
+            raise ValueError("Falta la boca silencio")
     if "ojos_cerrados" not in personaje:
         raise ValueError("Falta la imagen de ojos cerrados")
 
-    pose = _buscar_pose(personaje, nombre_pose)
+    cruda = _pose_cruda(personaje, nombre_pose)
+    pose = _buscar_pose(cruda)
+    escala = _escala(cruda)
+    reposo = _reposo(cruda)
+    parpadea = _parpadea(cruda)
     linea = _validar_linea(escena["bocas"], bocas)
-    silencio = _texto(bocas["silencio"], "La boca silencio")
+    if reposo is None:
+        silencio = _texto(bocas["silencio"], "La boca silencio")
+    else:
+        silencio = reposo
     cerrados = _texto(personaje["ojos_cerrados"], "La imagen de ojos cerrados")
 
     local = t - voz_inicio
@@ -139,10 +192,15 @@ def cuadro(personaje, escena, t):
         for inicio, clave in linea:
             if inicio <= local:
                 boca = _texto(bocas[clave], f"La boca {clave}")
+                if reposo is not None and clave in ("r", "silencio"):
+                    boca = reposo
             else:
                 break
     return {
         "pose": pose,
         "boca": boca,
-        "ojos": cerrados if _ojos_cerrados(t, duracion) else None,
+        "escala": escala,
+        "ojos": (
+            cerrados if parpadea and _ojos_cerrados(t, duracion) else None
+        ),
     }

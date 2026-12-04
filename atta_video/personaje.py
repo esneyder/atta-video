@@ -1,6 +1,7 @@
 """Validation of the character folder format (personaje.json + parts)."""
 
 import json
+import math
 import os
 from dataclasses import dataclass, field
 
@@ -19,6 +20,10 @@ class Resultado:
 
 def _is_number(value):
     return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def _is_scale(value):
+    return _is_number(value) and math.isfinite(value) and value > 0
 
 
 def _is_point(value):
@@ -101,10 +106,26 @@ def _check_pose(base, pose, errores):
         error = _check_file(base, archivo, f"La pose {nombre}")
         if error:
             errores.append(error)
-    if not _is_point(pose.get("boca")):
+    boca = pose.get("boca")
+    if not _is_point(boca):
         errores.append(f"La pose {nombre} no indica dónde va la boca")
     if not _is_point(pose.get("ojos")):
         errores.append(f"La pose {nombre} no indica dónde van los ojos")
+    if _is_point(boca) and "escala" in boca and not _is_scale(boca["escala"]):
+        errores.append(
+            f"La escala de la boca de la pose {nombre} debe ser un número mayor que 0"
+        )
+    if "reposo" in pose:
+        reposo = pose["reposo"]
+        sujeto = f"La boca de reposo de la pose {nombre}"
+        if not isinstance(reposo, str) or not reposo:
+            errores.append(f"{sujeto} debe ser la ruta de una imagen")
+        else:
+            error = _check_file(base, reposo, sujeto)
+            if error:
+                errores.append(error)
+    if "parpadea" in pose and not isinstance(pose["parpadea"], bool):
+        errores.append(f"El parpadeo de la pose {nombre} debe ser true o false")
 
 
 def validar_personaje(ruta):
