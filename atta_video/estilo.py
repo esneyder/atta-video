@@ -228,8 +228,24 @@ def _clave_valida(clave):
     return clave.isprintable()
 
 
-def crear_estilo(personaje, imagenes):
-    """Create the Recraft style and save its id; return it or raise EstiloError."""
+def _estilo_actual(data):
+    """The saved style id, or None when the field is missing or empty."""
+    actual = data.get("estilo_recraft")
+    return None if actual in (None, "") else actual
+
+
+def mostrar_id(ident):
+    if isinstance(ident, str):
+        return _mostrar(ident)
+    return json.dumps(ident, ensure_ascii=False)
+
+
+def crear_estilo(personaje, imagenes, reemplazar=False):
+    """Create the Recraft style and save its id.
+
+    Return (new id, replaced id or None) or raise EstiloError. Without
+    `reemplazar`, a saved style stops the command before any network call.
+    """
     if not MIN_IMAGENES <= len(imagenes) <= MAX_IMAGENES:
         raise EstiloError("Usa de 1 a 5 imágenes de referencia")
     clave = os.environ.get(CLAVE, "")
@@ -246,9 +262,16 @@ def crear_estilo(personaje, imagenes):
         )
     if not _isdir(personaje):
         raise EstiloError(f"La carpeta {_mostrar(personaje)} no existe")
-    _, error = _load(personaje)
+    data, error = _load(personaje)
     if error:
         raise EstiloError(error)
+    actual = _estilo_actual(data)
+    if actual is not None and not reemplazar:
+        nombre = os.path.basename(personaje.rstrip("/")) or personaje
+        raise EstiloError(
+            f"El personaje {_mostrar(nombre)} ya tiene estilo de Recraft"
+            f" ({mostrar_id(actual)}). Usa --reemplazar para crear uno nuevo"
+        )
     leidas = [(_extension(ruta), _leer_imagen(ruta)) for ruta in imagenes]
     ident = _recraft(leidas, clave)
     # Re-read after the upload: keep any edit made while Recraft answered.
@@ -257,6 +280,16 @@ def crear_estilo(personaje, imagenes):
         raise _sin_guardar(
             personaje, ident, "cambió durante la llamada y ya no se puede leer"
         )
+    anterior = _estilo_actual(data)
+    if anterior is not None and not reemplazar:
+        # Saved by someone else while Recraft answered: never overwrite it.
+        pista = json.dumps(ident, ensure_ascii=False)
+        raise EstiloError(
+            f"Se creó el estilo de Recraft {ident}, pero personaje.json ya"
+            f" tiene otro estilo de Recraft ({mostrar_id(anterior)}) guardado"
+            " durante la llamada y no se cambió; para usar el nuevo, pon"
+            f' "estilo_recraft": {pista} en personaje.json a mano'
+        )
     data["estilo_recraft"] = ident
     _guardar(personaje, data, ident)
-    return ident
+    return ident, anterior

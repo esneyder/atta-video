@@ -12,7 +12,7 @@ from atta_video.ejemplo import (
     listar_personajes,
     nombre_valido,
 )
-from atta_video.estilo import EstiloError, crear_estilo
+from atta_video.estilo import EstiloError, crear_estilo, mostrar_id
 from atta_video.hoja import generar_hoja
 from atta_video.personaje import validar_personaje
 from atta_video.video_nuevo import EJEMPLO as VIDEO_EJEMPLO
@@ -207,7 +207,9 @@ def _build_parser():
             "Crea un estilo de Recraft con 1 a 5 imágenes de referencia"
             " (PNG o JPG, máximo 5 MB cada una) y guarda su id en"
             " personaje.json como estilo_recraft. Cuesta créditos de Recraft"
-            " y necesita RECRAFT_API_KEY en el entorno."
+            " y necesita RECRAFT_API_KEY en el entorno. Si el personaje ya"
+            " tiene estilo_recraft, se detiene sin llamar a Recraft salvo"
+            " con --reemplazar."
         ),
         prog="atta-video personaje estilo",
     )
@@ -217,6 +219,14 @@ def _build_parser():
         nargs="*",
         metavar="imagen",
         help="De 1 a 5 imágenes de referencia: .png, .jpg o .jpeg.",
+    )
+    estilo.add_argument(
+        "--reemplazar",
+        action="store_true",
+        help=(
+            "Crea un estilo nuevo aunque personaje.json ya tenga"
+            " estilo_recraft y lo reemplaza."
+        ),
     )
     video_cmds = group_parsers["video"].add_subparsers(
         dest="command", metavar="{nuevo,voz,bocas}"
@@ -286,13 +296,14 @@ def _bocas(personaje, hoja, color_linea):
     return 0
 
 
-def _estilo(personaje, imagenes):
+def _estilo(personaje, imagenes, reemplazar):
     try:
-        ident = crear_estilo(personaje, imagenes)
+        ident, anterior = crear_estilo(personaje, imagenes, reemplazar)
     except EstiloError as exc:
         sys.stderr.write(f"{exc}\n")
         return 1
-    sys.stdout.write(f"Estilo de Recraft creado: {ident}\n")
+    aviso = "" if anterior is None else f" (reemplaza a {mostrar_id(anterior)})"
+    sys.stdout.write(f"Estilo de Recraft creado: {ident}{aviso}\n")
     return 0
 
 
@@ -379,7 +390,7 @@ def main(argv=None):
     elif args.group == "personaje" and getattr(args, "command", None) == "bocas":
         return _bocas(args.personaje, args.hoja, args.color_linea)
     elif args.group == "personaje" and getattr(args, "command", None) == "estilo":
-        return _estilo(args.personaje, args.imagenes)
+        return _estilo(args.personaje, args.imagenes, args.reemplazar)
     elif getattr(args, "command", None) == "validar":
         return _validar(args.ruta)
     elif getattr(args, "command", None) == "hoja":
