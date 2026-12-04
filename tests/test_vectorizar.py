@@ -13,13 +13,6 @@ from unittest import mock
 
 from atta_video.vectorizar import asignar_capas, interior_cerrado, vectorizar
 
-try:
-    import PIL  # noqa: F401
-
-    HAS_PIL = True
-except ImportError:
-    HAS_PIL = False
-
 INK = (0x1A, 0x19, 0x18)
 CORAL = (0xFF, 0x6B, 0x4A)
 OPAQUE = 255
@@ -233,7 +226,6 @@ class ValidationTest(unittest.TestCase):
                     err, f"La salida debe ser un archivo .svg: {shown}.\n"
                 )
 
-    @unittest.skipUnless(HAS_PIL, "Pillow no instalado")
     def test_unreadable_drawing(self):
         basura = os.path.join(self.tmp, "basura.png")
         with open(basura, "wb") as handle:
@@ -262,7 +254,6 @@ class ValidationTest(unittest.TestCase):
             )
 
 
-@unittest.skipUnless(HAS_PIL, "Pillow no instalado")
 class VectorizarTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
@@ -410,7 +401,7 @@ class VectorizarTest(unittest.TestCase):
         self.assertIn("No se pudo leer el dibujo:", err)
 
 
-@unittest.skipUnless(HAS_PIL and shutil.which("potrace"), "falta Pillow o potrace")
+@unittest.skipUnless(shutil.which("potrace"), "falta potrace")
 class IntegrationTest(unittest.TestCase):
     def test_real_potrace(self):
         tmp = tempfile.mkdtemp()

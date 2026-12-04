@@ -103,9 +103,7 @@ def _cargar(ruta):
     except ImportError:
         raise VectorizarError("Falta Pillow. Instálalo con: pip install Pillow")
     try:
-        with Image.open(ruta) as img:
-            if img.format not in ("PNG", "JPEG"):
-                raise ValueError("not png/jpeg")
+        with Image.open(ruta, formats=["PNG", "JPEG"]) as img:
             rgba = img.convert("RGBA")
             ancho, alto = rgba.size
             data = rgba.tobytes()
