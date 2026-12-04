@@ -280,7 +280,7 @@ class CamposNuevosTest(unittest.TestCase):
     def test_parpadea_true_o_ausente_igual_que_antes(self):
         for p in (personaje(), self.con(parpadea=True)):
             self.assertEqual(cuadro(p, escena(), 2.05)["ojos"], "ojos/cerrados.svg")
-            self.assertIsNone(cuadro(p, escena(), 3))
+            self.assertIsNone(cuadro(p, escena(), 3)["ojos"])
 
     def test_parpadea_no_booleano(self):
         for malo in ("no", 0, None):
