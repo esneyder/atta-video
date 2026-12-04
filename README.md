@@ -140,9 +140,11 @@ una tras otra y cada una dura hasta el fin de su última palabra más 0,5 s.
 - Música: si hay `videos/demo/musica.*` (varios: el primero por orden
   alfabético), suena con volumen 1.0 y baja a 0.15 mientras habla la voz. Sin
   ese archivo el video se arma sin música.
-- Si falta la voz o la sincronía labial muestra `Falta la sincronía labial.
-  Ejecuta: atta-video video bocas videos/demo` (o el de `video voz`) y termina
-  con código 1. Un `index.html` anterior no se toca si algo falla.
+- Si falta la voz muestra `Falta la voz. Ejecuta: atta-video video voz
+  videos/demo` y termina con código 1.
+- Si falta la sincronía labial muestra `Falta la sincronía labial. Ejecuta:
+  atta-video video bocas videos/demo` y termina con código 1.
+- Si algo falla, un `index.html` anterior no se toca.
 - Éxito: `Video armado en videos/demo/index.html`. Exportar el mp4 no forma
   parte de este comando. Código en `atta_video/video_armar.py`.
 

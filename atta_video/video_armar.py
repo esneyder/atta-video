@@ -34,6 +34,8 @@ ACENTO_DEFECTO = "#FFD400"
 ACENTO_RE = re.compile(r"#(?:[0-9A-Fa-f]{3}|[0-9A-Fa-f]{6})", re.ASCII)
 COLA = 0.5
 MAXIMO = 86400.0
+# Voice volume and music volume outside the voice are separate knobs that
+# happen to share a value; under the voice the music drops to VOLUMEN_BAJO.
 VOLUMEN_VOZ = 1.0
 VOLUMEN_ALTO = 1.0
 VOLUMEN_BAJO = 0.15
@@ -143,6 +145,7 @@ def _imagen(nombre, ruta):
         or not ruta
         or "\0" in ruta
         or os.path.isabs(ruta)
+        or ".." in ruta.replace("\\", "/").split("/")
         or not _isfile(os.path.join(PERSONAJES, nombre, ruta))
     ):
         raise _Error(
@@ -238,7 +241,7 @@ def _etiqueta_img(atributos, inicio, fin, pista):
         return ""
     atributos = atributos.replace('class="', 'class="clip ', 1)
     return (
-        f"    <img {atributos}"
+        f'    <img id="{{id}}" {atributos}'
         f' data-start="{_n(inicio)}" data-duration="{_n(fin - inicio)}"'
         f' data-track-index="{pista}">'
     )
@@ -253,7 +256,7 @@ def _capa_subtitulos(escenas, acento):
             if fin - inicio < 0.001:
                 continue
             lineas.append(
-                '    <div class="clip subtitulo" data-role="subtitulo"'
+                '    <div id="{id}" class="clip subtitulo" data-role="subtitulo"'
                 f' data-start="{_n(inicio)}" data-duration="{_n(fin - inicio)}"'
                 f' data-track-index="3" style="color:{acento}">'
                 f"{_e(p['palabra'])}</div>"
@@ -263,7 +266,7 @@ def _capa_subtitulos(escenas, acento):
 
 def _capa_voz(escenas):
     return [
-        '    <audio data-role="voz"'
+        '    <audio id="{id}" data-role="voz"'
         f' src="voz/escena-{esc["n"]}.mp3"'
         f' data-start="{_n(esc["inicio"])}" data-duration="{_n(esc["vd"])}"'
         f' data-track-index="4" data-volume="{_n(VOLUMEN_VOZ)}"></audio>'
@@ -319,7 +322,7 @@ def _capa_musica(carpeta, escenas, total):
         if b - a < 0.001:
             continue
         salida.append(
-            f'    <audio data-role="musica" src="{_e(src)}"'
+            f'    <audio id="{{id}}" data-role="musica" src="{_e(src)}"'
             f' data-start="{_n(a)}" data-duration="{_n(b - a)}"'
             f' data-media-start="{_n(a)}" data-track-index="5"'
             f' data-volume="{_n(volumen)}"></audio>'
@@ -334,11 +337,17 @@ ESTILO = f"""    html, body {{ margin: 0; background: #000; }}
       object-fit: contain; }}
     .boca, .ojos {{ position: absolute; }}
     .subtitulo {{ position: absolute; left: 0; right: 0; bottom: 80px;
-      text-align: center; font: 700 96px/1.2 sans-serif; }}"""
+      text-align: center; font: 700 96px/1.2 sans-serif;
+      padding: 0 40px; overflow-wrap: anywhere;
+      text-shadow: 0 0 8px #000, 0 0 3px #000; }}"""
 
 
 def _documento(acento, total, capas):
-    cuerpo = "\n".join(capas)
+    # Every timed element needs a unique id: HyperFrames only renders media
+    # it can find by id. Ids follow document order, so output stays stable.
+    cuerpo = "\n".join(
+        c.replace('id="{id}"', f'id="clip-{i}"', 1) for i, c in enumerate(capas)
+    )
     return (
         "<!doctype html>\n"
         '<html lang="es">\n'
@@ -348,7 +357,9 @@ def _documento(acento, total, capas):
         f"  <style>\n{ESTILO}\n  </style>\n"
         "</head>\n"
         "<body>\n"
-        '  <div id="root" data-composition-id="video" data-start="0"'
+        # Clips are timed by data-start alone: no script timeline to wait for.
+        '  <div id="root" data-composition-id="video" data-no-timeline'
+        ' data-start="0"'
         f' data-width="{ANCHO}" data-height="{ALTO}"'
         f' data-duration="{_n(total)}">\n'
         f"{cuerpo}\n"
@@ -429,8 +440,8 @@ def video_armar(carpeta):
         )
     try:
         config = _leer_config(carpeta)
-        escenas, total = _reunir(carpeta, base)
         acento = _acento(config)
+        escenas, total = _reunir(carpeta, base)
         nombre = config["personaje"]
         personaje, pose = _personaje(nombre)
         claves = personaje.get("bocas")
@@ -449,10 +460,12 @@ def video_armar(carpeta):
                 + _capa_voz(escenas)
                 + _capa_musica(carpeta, escenas, total)
             )
-        except (ValueError, TypeError, OverflowError, KeyError) as exc:
+        except (ValueError, TypeError, OverflowError, KeyError):
             raise _Error(
-                f"{_ruta(PERSONAJES, nombre, 'personaje.json')} o una línea de"
-                f" bocas no se puede usar: {exc}"
+                f"{_ruta(PERSONAJES, nombre, 'personaje.json')} no sirve para"
+                " animar al personaje (poses, bocas u ojos cerrados): corrígelo"
+                " o valídalo con atta-video personaje validar"
+                f" {_ruta(PERSONAJES, nombre)}"
             ) from None
     except Fallo as exc:
         return _err(str(exc))
