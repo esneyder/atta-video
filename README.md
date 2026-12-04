@@ -136,3 +136,23 @@ horizontal y con el borde superior a la misma altura, y actualiza `bocas` en
 hoja cuyas cajas se solapan; si no salen exactamente 10, no escribe nada.
 `--color-linea` (`#RGB` o `#RRGGBB`) pinta todos los trazos. Funciona sin red y
 no admite `rotate`/`skew`, `<use>`, imágenes ni `DOCTYPE`.
+
+## Crear un estilo de Recraft
+
+```
+atta-video personaje estilo personajes/luna ref1.png ref2.png ref3.png [--reemplazar]
+```
+
+Crea un estilo de Recraft con 1 a 5 imágenes de referencia (`.png`, `.jpg` o
+`.jpeg`, máximo 5 MB cada una), guarda su id en `personaje.json` como
+`estilo_recraft` e imprime `Estilo de Recraft creado: <id>`. Cuesta créditos de
+Recraft y necesita `RECRAFT_API_KEY` en el entorno; la clave nunca se muestra ni
+se guarda.
+
+- Si el personaje ya tiene `estilo_recraft`, se detiene antes de llamar a
+  Recraft (sin gastar créditos), muestra `El personaje luna ya tiene estilo de
+  Recraft (<id actual>). Usa --reemplazar para crear uno nuevo`, termina con
+  código 1 y no cambia `personaje.json`.
+- Con `--reemplazar` crea el estilo nuevo, guarda su id e imprime
+  `Estilo de Recraft creado: <id nuevo> (reemplaza a <id anterior>)`. El estilo
+  anterior sigue en tu cuenta de Recraft.
