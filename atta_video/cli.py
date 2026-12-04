@@ -13,6 +13,7 @@ from atta_video.hoja import generar_hoja
 from atta_video.personaje import validar_personaje
 from atta_video.video_nuevo import EJEMPLO as VIDEO_EJEMPLO
 from atta_video.video_nuevo import video_nuevo
+from atta_video.video_voz import video_voz
 
 GROUPS = {
     "personaje": "Comandos de personaje.",
@@ -72,6 +73,11 @@ class _SpanishParser(argparse.ArgumentParser):
             return f"falta el valor de --personaje NOMBRE. Escribe: {VIDEO_EJEMPLO}"
         if message == REQUIRED + "nombre" and self.prog.endswith("video nuevo"):
             return f"falta el nombre del video. Escribe: {VIDEO_EJEMPLO}"
+        if message == REQUIRED + "carpeta":
+            return (
+                "falta la carpeta del video."
+                f" Escribe: {self.prog} videos/<nombre>"
+            )
         if message == REQUIRED + "nombre":
             return (
                 "falta el nombre del personaje."
@@ -140,7 +146,7 @@ def _build_parser():
         help="Incluye solo la pose con ese nombre exacto.",
     )
     video_cmds = group_parsers["video"].add_subparsers(
-        dest="command", metavar="{nuevo}"
+        dest="command", metavar="{nuevo,voz}"
     )
     nuevo_help = "Crea videos/<nombre> con un guion de ejemplo de 3 escenas."
     nuevo = video_cmds.add_parser(
@@ -160,6 +166,16 @@ def _build_parser():
         metavar="NOMBRE",
         help="Nombre de la carpeta del personaje en personajes/"
         " (distingue mayúsculas).",
+    )
+    voz_help = "Genera la voz y los tiempos por palabra de cada escena."
+    voz = video_cmds.add_parser(
+        "voz",
+        help=voz_help,
+        description=voz_help,
+        prog="atta-video video voz",
+    )
+    voz.add_argument(
+        "carpeta", help="Carpeta del video, por ejemplo videos/demo."
     )
     return parser, group_parsers
 
@@ -239,7 +255,7 @@ def main(argv=None):
         known = (
             words[0] == "personaje"
             and words[1:2] in (["validar"], ["hoja"], ["crear"], ["listar"])
-        ) or (words[0] == "video" and words[1:2] == ["nuevo"])
+        ) or (words[0] == "video" and words[1:2] in (["nuevo"], ["voz"]))
         if len(words) > 1 and not known:
             return _unknown(words[1])
 
@@ -248,6 +264,8 @@ def main(argv=None):
         parser.print_help()
     elif args.group == "video" and getattr(args, "command", None) == "nuevo":
         return video_nuevo(args.nombre, args.personaje)
+    elif args.group == "video" and getattr(args, "command", None) == "voz":
+        return video_voz(args.carpeta)
     elif getattr(args, "command", None) == "validar":
         return _validar(args.ruta)
     elif getattr(args, "command", None) == "hoja":

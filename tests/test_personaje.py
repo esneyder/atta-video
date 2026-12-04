@@ -46,7 +46,7 @@ def datos(poses=None):
     }
 
 
-def crear(base, data, voz_archivo=False, omitir=()):
+def crear(base, data, omitir=()):
     """Write personaje.json and every referenced file except `omitir`."""
     with open(os.path.join(base, "personaje.json"), "w", encoding="utf-8") as f:
         json.dump(data, f)
@@ -58,8 +58,6 @@ def crear(base, data, voz_archivo=False, omitir=()):
         refs += [v for v in data["bocas"].values() if isinstance(v, str)]
     if isinstance(data.get("ojos_cerrados"), str):
         refs.append(data["ojos_cerrados"])
-    if voz_archivo and isinstance(data.get("voz"), str):
-        refs.append(data["voz"])
     for r in refs:
         if r not in omitir and not os.path.isabs(r) and ".." not in r:
             touch(base, r)
@@ -95,33 +93,37 @@ class PersonajeTest(unittest.TestCase):
         self.assertEqual(out, "Personaje válido: Luna (1 pose, 10 bocas)\n")
 
     def test_voz_optional_absent_and_present(self):
+        crear(self.base, datos())
+        self.assertEqual(self.validar()[0], 0)
         d = datos()
-        d["voz"] = "voz/voz.wav"
-        crear(self.base, d, voz_archivo=True)
+        d["voz"] = "abc123"
+        crear(self.base, d)
         self.assertEqual(self.validar()[0], 0)
 
-    def test_voz_missing_file(self):
-        d = datos()
-        d["voz"] = "voz/voz.wav"
-        crear(self.base, d)
-        self.assertEqual(
-            self.errores(), ["La voz apunta a voz/voz.wav, que no existe"]
-        )
+    def test_voz_is_an_id_not_a_path(self):
+        for voz in ("voz/voz.wav", "../voz.wav", "/etc/passwd", "v\u0000oz"):
+            with self.subTest(voz=voz):
+                d = datos()
+                d["voz"] = voz
+                crear(self.base, d)
+                code, out, err = self.validar()
+                self.assertEqual((code, err), (0, ""))
 
-    def test_voz_outside_folder(self):
-        d = datos()
-        d["voz"] = "../voz.wav"
-        crear(self.base, d)
-        self.assertEqual(
-            self.errores(),
-            ["La voz apunta a ../voz.wav, que está fuera de la carpeta del personaje"],
-        )
+    def test_voz_empty_or_wrong_type(self):
+        for voz in ("", 5, None, ["abc"], {"id": "abc"}, True):
+            with self.subTest(voz=voz):
+                d = datos()
+                d["voz"] = voz
+                crear(self.base, d)
+                self.assertEqual(
+                    self.errores(),
+                    ["La voz debe ser un id de ElevenLabs (texto no vacío)"],
+                )
 
     def test_nul_in_paths_reported_without_traceback(self):
         d = datos([pose("saluda", "poses/sa\u0000luda.svg")])
         d["bocas"]["FV"] = "bocas/F\u0000V.svg"
         d["ojos_cerrados"] = "partes/oj\u0000os.svg"
-        d["voz"] = "voz/v\u0000oz.wav"
         # The helper cannot create files whose names contain NUL.
         nul_paths = [d["poses"][0]["archivo"], d["bocas"]["FV"], d["ojos_cerrados"]]
         crear(self.base, d, omitir=nul_paths)
@@ -131,7 +133,6 @@ class PersonajeTest(unittest.TestCase):
                 "La pose saluda apunta a poses/sa\u0000luda.svg, que no existe",
                 "La boca FV apunta a bocas/F\u0000V.svg, que no existe",
                 "Los ojos cerrados apuntan a partes/oj\u0000os.svg, que no existe",
-                "La voz apunta a voz/v\u0000oz.wav, que no existe",
             ],
         )
 
@@ -172,7 +173,7 @@ class PersonajeTest(unittest.TestCase):
         del d["bocas"]["FV"]
         del d["bocas"]["silencio"]
         del d["ojos_cerrados"]
-        d["voz"] = "voz/v.wav"
+        d["voz"] = ""
         crear(self.base, d, omitir=("poses/saluda.svg", "bocas/A.svg"))
         self.assertEqual(self.errores(), [
             "El personaje no tiene nombre",
@@ -181,7 +182,7 @@ class PersonajeTest(unittest.TestCase):
             "Falta la boca FV",
             "Falta la boca silencio",
             "Falta la imagen de ojos cerrados",
-            "La voz apunta a voz/v.wav, que no existe",
+            "La voz debe ser un id de ElevenLabs (texto no vacío)",
         ])
 
     def test_pose_missing_ojos_and_boca_bad_types(self):

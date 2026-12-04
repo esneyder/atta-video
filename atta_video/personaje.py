@@ -153,9 +153,7 @@ def validar_personaje(ruta):
         if error:
             errores.append(error)
 
-    voz = data.get("voz")
-    if isinstance(voz, str):
-        error = _check_file(ruta, voz, "La voz", image=False)
-        if error:
-            errores.append(error)
+    # `voz` is an ElevenLabs voice id, not a file path.
+    if "voz" in data and (not isinstance(data["voz"], str) or not data["voz"]):
+        errores.append("La voz debe ser un id de ElevenLabs (texto no vacío)")
     return res
