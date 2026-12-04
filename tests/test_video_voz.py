@@ -866,7 +866,7 @@ class CliVozTest(unittest.TestCase):
     def test_grupo_lista_voz(self):
         code, out, _ = run(["video", "--help"])
         self.assertEqual(code, 0)
-        self.assertIn("{nuevo,voz,bocas,armar}", out)
+        self.assertIn("{nuevo,voz,bocas,armar,render}", out)
 
     def test_sin_carpeta(self):
         code, out, err = run(["video", "voz"])

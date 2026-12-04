@@ -497,7 +497,7 @@ class Cli(unittest.TestCase):
     def test_help_del_grupo(self):
         code, out, err = run(["video", "--help"])
         self.assertEqual(code, 0)
-        self.assertIn("{nuevo,voz,bocas,armar}", out)
+        self.assertIn("{nuevo,voz,bocas,armar,render}", out)
 
     def test_help_en_espanol_a_40_y_80(self):
         for cols in ("40", "80"):

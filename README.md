@@ -153,6 +153,30 @@ una tras otra y cada una dura hasta el fin de su última palabra más 0,5 s.
 - Éxito: `Video armado en videos/demo/index.html`. Exportar el mp4 no forma
   parte de este comando. Código en `atta_video/video_armar.py`.
 
+## Exportar el mp4 final
+
+```
+atta-video video render videos/demo
+```
+
+Deja `videos/demo/out/demo.mp4` en 1080×1920 con el audio normalizado
+(`loudnorm`, el video se copia sin recodificar). Hay que ejecutar antes
+`video armar`. Pasos, en este orden, y se detiene en el primero que falle:
+
+1. `hyperframes check` (si falla, muestra su salida).
+2. `hyperframes snapshot`.
+3. `hyperframes render` a 1080×1920, a un archivo temporal en `out/`.
+4. `ffmpeg` normaliza el audio.
+5. `ffprobe` comprueba que mide 1080×1920 y lee la duración.
+6. El resultado reemplaza `out/demo.mp4`.
+
+- Éxito: `Video listo: videos/demo/out/demo.mp4 (12.4 s)`.
+- Si el video no está armado (no hay `index.html`) muestra `Falta armar el
+  video. Ejecuta: atta-video video armar videos/demo` y termina con código 1.
+- Si falta `hyperframes`, `ffmpeg` o `ffprobe`, indica cómo instalarlo.
+- Si algo falla, un `demo.mp4` anterior no se toca y no quedan temporales.
+  Código en `atta_video/video_render.py`.
+
 ## Recortar una hoja de bocas
 
 ```
