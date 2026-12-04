@@ -345,6 +345,92 @@ class PersonajeTest(unittest.TestCase):
         self.assertEqual((res.nombre, res.poses), ("Luna", 2))
         self.assertEqual(len(BOCAS), 10)
 
+    def _con_pose(self, **campos):
+        data = datos([pose("piensa")])
+        data["poses"][0].update(campos)
+        crear(self.base, data)
+        return data
+
+    def test_escala_valida_pasa(self):
+        self._con_pose(boca={"x": 700, "y": 900, "escala": 0.85})
+        code, out, err = self.validar()
+        self.assertEqual((code, err), (0, ""))
+
+    def test_escala_invalida_mensaje_y_codigo_1(self):
+        for malo in (0, -1, "0.85", True, None, float("nan"), float("inf")):
+            with self.subTest(malo=malo):
+                self._con_pose(boca={"x": 7, "y": 9, "escala": malo})
+                self.assertEqual(self.errores(), [
+                    "La escala de la boca de la pose piensa debe ser un número mayor que 0"
+                ])
+
+    def test_reposo_existente_pasa(self):
+        self._con_pose(reposo="bocas/triste-quieta.svg")
+        touch(self.base, "bocas/triste-quieta.svg")
+        self.assertEqual(self.validar()[0], 0)
+
+    def test_reposo_inexistente(self):
+        self._con_pose(reposo="bocas/triste-quieta.svg")
+        self.assertEqual(self.errores(), [
+            "La boca de reposo de la pose piensa apunta a bocas/triste-quieta.svg,"
+            " que no existe"
+        ])
+
+    def test_reposo_fuera_y_extension(self):
+        self._con_pose(reposo="../x.svg")
+        self.assertEqual(self.errores(), [
+            "La boca de reposo de la pose piensa apunta a ../x.svg,"
+            " que está fuera de la carpeta del personaje"
+        ])
+        self._con_pose(reposo="bocas/q.gif")
+        self.assertEqual(self.errores(), [
+            "La boca de reposo de la pose piensa usa bocas/q.gif, que no es SVG ni PNG"
+        ])
+
+    def test_reposo_tipo_equivocado_vacio_o_nul(self):
+        for malo in (5, None, ""):
+            with self.subTest(malo=malo):
+                self._con_pose(reposo=malo)
+                self.assertEqual(self.errores(), [
+                    "La boca de reposo de la pose piensa debe ser la ruta de una imagen"
+                ])
+        self._con_pose(reposo="bocas/a\0.svg")
+        self.assertEqual(self.errores(), [
+            "La boca de reposo de la pose piensa apunta a bocas/a\0.svg,"
+            " que no existe"
+        ])
+
+    def test_parpadea_booleano_pasa_y_otro_falla(self):
+        for bueno in (True, False):
+            self._con_pose(parpadea=bueno)
+            self.assertEqual(self.validar()[0], 0)
+        for malo in ("no", 0, None):
+            with self.subTest(malo=malo):
+                self._con_pose(parpadea=malo)
+                self.assertEqual(self.errores(), [
+                    "El parpadeo de la pose piensa debe ser true o false"
+                ])
+
+    def test_varios_errores_en_orden_estable(self):
+        self._con_pose(
+            boca={"x": 1, "y": 2, "escala": 0}, reposo=5, parpadea="no"
+        )
+        self.assertEqual(self.errores(), [
+            "La escala de la boca de la pose piensa debe ser un número mayor que 0",
+            "La boca de reposo de la pose piensa debe ser la ruta de una imagen",
+            "El parpadeo de la pose piensa debe ser true o false",
+        ])
+
+    def test_se_sigue_exigiendo_silencio_y_ojos_cerrados(self):
+        data = self._con_pose(parpadea=False, reposo="bocas/q.svg")
+        touch(self.base, "bocas/q.svg")
+        del data["bocas"]["silencio"]
+        del data["ojos_cerrados"]
+        crear(self.base, data)
+        self.assertEqual(self.errores(), [
+            "Falta la boca silencio", "Falta la imagen de ojos cerrados"
+        ])
+
 
 if __name__ == "__main__":
     unittest.main()
