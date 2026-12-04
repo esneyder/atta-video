@@ -21,6 +21,7 @@ from atta_video.video_nuevo import EJEMPLO as VIDEO_EJEMPLO
 from atta_video.video_nuevo import _mostrar, video_nuevo
 from atta_video.video_armar import video_armar
 from atta_video.video_bocas import video_bocas
+from atta_video.video_render import video_render
 from atta_video.video_voz import video_voz
 
 GROUPS = {
@@ -358,7 +359,7 @@ def _build_parser():
     )
     generar.add_argument("personaje", help="Carpeta del personaje.")
     video_cmds = group_parsers["video"].add_subparsers(
-        dest="command", metavar="{nuevo,voz,bocas,armar}"
+        dest="command", metavar="{nuevo,voz,bocas,armar,render}"
     )
     nuevo_help = "Crea videos/<nombre> con un guion de ejemplo de 3 escenas."
     nuevo = video_cmds.add_parser(
@@ -407,6 +408,16 @@ def _build_parser():
         prog="atta-video video armar",
     )
     armar.add_argument(
+        "carpeta", help="Carpeta del video, por ejemplo videos/demo."
+    )
+    render_help = "Exporta out/<nombre>.mp4 en 1080×1920 con audio normalizado."
+    render = video_cmds.add_parser(
+        "render",
+        help=render_help,
+        description=render_help,
+        prog="atta-video video render",
+    )
+    render.add_argument(
         "carpeta", help="Carpeta del video, por ejemplo videos/demo."
     )
     return parser, group_parsers
@@ -522,7 +533,7 @@ def main(argv=None):
                 ["validar"], ["hoja"], ["crear"], ["listar"], ["bocas"],
                 ["vectorizar"], ["estilo"], ["generar"],
             )
-        ) or (words[0] == "video" and words[1:2] in (["nuevo"], ["voz"], ["bocas"], ["armar"]))
+        ) or (words[0] == "video" and words[1:2] in (["nuevo"], ["voz"], ["bocas"], ["armar"], ["render"]))
         if len(words) > 1 and not known:
             return _unknown(words[1])
 
@@ -539,6 +550,8 @@ def main(argv=None):
         return video_bocas(args.carpeta)
     elif args.group == "video" and getattr(args, "command", None) == "armar":
         return video_armar(args.carpeta)
+    elif args.group == "video" and getattr(args, "command", None) == "render":
+        return video_render(args.carpeta)
     elif args.group == "personaje" and getattr(args, "command", None) == "bocas":
         return _bocas(args.personaje, args.hoja, args.color_linea)
     elif args.group == "personaje" and getattr(args, "command", None) == "estilo":
