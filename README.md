@@ -187,6 +187,35 @@ se guarda.
   `Estilo de Recraft creado: <id nuevo> (reemplaza a <id anterior>)`. El estilo
   anterior sigue en tu cuenta de Recraft.
 
+## Generar hojas de bocas y manos con Recraft
+
+```
+atta-video personaje generar bocas personajes/luna
+atta-video personaje generar manos personajes/luna
+```
+
+Genera con Recraft una hoja SVG con el estilo guardado en `estilo_recraft`:
+`bocas` pide 10 bocas en 2 filas de 5 (`A E I O U` / `mbp FV L S r`) y `manos`
+una hoja de manos. La guarda en `personajes/luna/generado/bocas-1.svg` (o
+`manos-1.svg`) e imprime:
+
+```
+Hoja generada: personajes/luna/generado/bocas-1.svg. Recórtala con: atta-video personaje bocas personajes/luna personajes/luna/generado/bocas-1.svg
+```
+
+Cada generación usa el primer número libre (`bocas-2.svg`, `manos-2.svg`…) y
+nunca sobrescribe una hoja anterior. Cuesta créditos de Recraft y necesita
+`RECRAFT_API_KEY` en el entorno; la clave nunca se muestra ni se guarda.
+`personaje.json` no cambia. Antes de guardarla comprueba que la hoja es un SVG
+que `personaje bocas` acepta; si algo falla no deja ningún archivo a medias.
+Errores (código 1):
+
+- `El personaje luna no tiene estilo de Recraft. Créalo con: atta-video
+  personaje estilo personajes/luna <imágenes>` (no llama a Recraft).
+- `Recraft rechazó la solicitud: <mensaje de Recraft>`.
+- `Recraft no devolvió una hoja SVG válida: <motivo>; la hoja pudo costar
+  créditos; revísalo en tu cuenta de Recraft antes de volver a ejecutar`.
+
 ## Formato de personaje
 
 Cada pose de `personaje.json` puede traer tres campos opcionales:

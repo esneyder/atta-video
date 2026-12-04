@@ -1,0 +1,350 @@
+"""`personaje generar`: generate a mouth or hand sheet with the saved style.
+
+The API key is only read from RECRAFT_API_KEY and only sent in the
+unredirected `Authorization` header of the generation request; the download
+of the resulting SVG carries no key. Every local check runs before the
+network, and the sheet is published without overwriting any existing file.
+"""
+
+import http.client
+import json
+import os
+import socket
+import tempfile
+from urllib.error import HTTPError, URLError
+from urllib.parse import urlsplit
+from urllib.request import Request
+
+from atta_video import bocas, estilo
+from atta_video.personaje import _load
+from atta_video.video_nuevo import _consejo, _mostrar, _motivo
+
+TIPOS = ("bocas", "manos")
+# https://www.recraft.ai/docs/api-reference/endpoints#generate-image: JSON
+# body with `prompt`, `style_id`, `model` and `response_format`; the answer
+# is {"data": [{"url": ...}]}. Models ending in `_vector` return SVG and the
+# V4 Styles line (https://www.recraft.ai/docs/api-reference/styles) requires
+# a `style_id`.
+URL = "https://external.api.recraft.ai/v1/images/generations"
+MODELO = "recraftv4_styles_vector"
+MAX_HOJA = bocas.MAX_BYTES
+MAX_MENSAJE = 300
+REVISA = estilo.REVISA
+CREDITOS = f"la hoja pudo costar créditos; {REVISA}"
+PROMPTS = {
+    "bocas": (
+        "Lip sync mouth sheet for a cartoon character: exactly 10 separate"
+        " mouth shapes arranged in 2 rows of 5, evenly spaced, not touching"
+        " each other, flat vector art on a transparent background. Top row,"
+        " left to right: A, E, I, O, U. Bottom row, left to right:"
+        " MBP, FV, L, S, R. Mouths only, no face, no text, no labels."
+    ),
+    "manos": (
+        "Hand sheet for a cartoon character: separate hand poses (open palm,"
+        " fist, pointing, thumbs up, waving, holding) arranged in a grid,"
+        " evenly spaced, not touching each other, flat vector art on a"
+        " transparent background. Hands only, no text, no labels."
+    ),
+}
+
+
+class GenerarError(Exception):
+    """A user-facing error line; the command exits with code 1."""
+
+
+def _carpeta(personaje):
+    carpeta = personaje.rstrip("/") or personaje
+    return _mostrar(carpeta.replace(os.sep, "/"))
+
+
+def _comprobar(tipo, personaje):
+    """Run every local check; return (style id, key)."""
+    if tipo not in TIPOS:
+        raise GenerarError("Usa bocas o manos")
+    if not estilo._isdir(personaje):
+        raise GenerarError(
+            f"La carpeta {_mostrar(personaje)} no existe: revisa la ruta y"
+            " vuelve a ejecutar"
+        )
+    data, error = _load(personaje)
+    if error:
+        raise GenerarError(error)
+    ident = estilo._estilo_actual(data)
+    if not isinstance(ident, str) or not ident:
+        nombre = os.path.basename(personaje.rstrip("/")) or personaje
+        carpeta = _carpeta(personaje)
+        raise GenerarError(
+            f"El personaje {_mostrar(nombre)} no tiene estilo de Recraft."
+            f" Créalo con: atta-video personaje estilo {carpeta} <imágenes>"
+        )
+    clave = os.environ.get(estilo.CLAVE, "")
+    if not clave:
+        raise GenerarError(
+            f"Falta {estilo.CLAVE}. Créala en tu cuenta de Recraft y"
+            " expórtala antes de ejecutar"
+        )
+    if not estilo._clave_valida(clave):
+        raise GenerarError(
+            f"{estilo.CLAVE} no es válida: tiene saltos de línea u otros"
+            " caracteres no permitidos; cópiala de nuevo de tu cuenta de"
+            " Recraft y expórtala antes de ejecutar"
+        )
+    return ident, clave
+
+
+def _peticion(tipo, ident, clave):
+    cuerpo = json.dumps({
+        "prompt": PROMPTS[tipo],
+        "style_id": ident,
+        "model": MODELO,
+        "n": 1,
+        "response_format": "url",
+    }).encode("utf-8")
+    req = Request(
+        URL,
+        data=cuerpo,
+        headers={"Content-Type": "application/json", "Accept": "application/json"},
+        method="POST",
+    )
+    # Unredirected: urllib never copies it to a redirect target.
+    req.add_unredirected_header("Authorization", f"Bearer {clave}")
+    return req
+
+
+def _es_timeout(exc):
+    return isinstance(exc, socket.timeout) or isinstance(
+        getattr(exc, "reason", None), socket.timeout
+    )
+
+
+def _mensaje_recraft(cuerpo, clave):
+    """The text message of a Recraft error body, or None."""
+    try:
+        data = json.loads(cuerpo.decode("utf-8"))
+    except (ValueError, RecursionError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    mensaje = data.get("message")
+    error = data.get("error")
+    if not isinstance(mensaje, str) and isinstance(error, dict):
+        mensaje = error.get("message")
+    if not isinstance(mensaje, str) and isinstance(error, str):
+        mensaje = error
+    if not isinstance(mensaje, str) or not mensaje.strip():
+        return None
+    if clave in mensaje:
+        return "el mensaje de Recraft contenía tu clave y no se muestra"
+    mensaje = " ".join(mensaje.split())
+    mensaje = "".join(c for c in mensaje if c.isprintable())
+    if len(mensaje) > MAX_MENSAJE:
+        mensaje = mensaje[:MAX_MENSAJE] + "…"
+    return _mostrar(mensaje)
+
+
+def _error_http(exc, clave):
+    try:
+        cuerpo = exc.read(estilo.MAX_RESPUESTA + 1) if exc.fp else b""
+    except (OSError, http.client.HTTPException, ValueError):
+        cuerpo = b""
+    finally:
+        exc.close()
+    if 500 <= exc.code < 600:
+        return (
+            f"Recraft respondió {exc.code}: es un fallo de Recraft; espera"
+            " unos minutos y vuelve a ejecutar"
+        )
+    mensaje = None
+    if 400 <= exc.code < 500 and len(cuerpo) <= estilo.MAX_RESPUESTA:
+        mensaje = _mensaje_recraft(cuerpo, clave)
+    if mensaje is None:
+        return (
+            f"Recraft respondió {exc.code}: revisa {estilo.CLAVE} y tus"
+            " créditos"
+        )
+    return f"Recraft rechazó la solicitud: {mensaje}"
+
+
+def _generar(tipo, ident, clave):
+    """Ask Recraft for the sheet; return the download URL."""
+    error = None
+    try:
+        resp = estilo.urlopen(_peticion(tipo, ident, clave), timeout=estilo.TIMEOUT)
+    except HTTPError as exc:
+        # Only a bounded, sanitized message of the body is ever shown.
+        error = _error_http(exc, clave)
+    except (URLError, OSError, http.client.HTTPException, ValueError) as exc:
+        if _es_timeout(exc):
+            error = (
+                "Recraft no respondió a tiempo: la hoja puede haberse"
+                f" generado y costado créditos; {REVISA}"
+            )
+        else:
+            error = (
+                "No se pudo conectar con Recraft: revisa la red y vuelve a"
+                " ejecutar"
+            )
+    if error:
+        raise GenerarError(error)
+    try:
+        with resp:
+            respuesta = resp.read(estilo.MAX_RESPUESTA + 1)
+    except (OSError, http.client.HTTPException, ValueError):
+        error = (
+            "Se perdió la conexión al leer la respuesta de Recraft: la hoja"
+            f" puede haberse generado y costado créditos; {REVISA}"
+        )
+    if error:
+        raise GenerarError(error)
+    url = _url_valida(respuesta, clave)
+    if url is None:
+        raise GenerarError(
+            "Recraft no devolvió la hoja: la respuesta no trae una URL https"
+            f" válida; la hoja puede haber costado créditos; {REVISA}"
+        )
+    return url
+
+
+def _url_valida(respuesta, clave):
+    if len(respuesta) > estilo.MAX_RESPUESTA:
+        return None
+    try:
+        data = json.loads(respuesta.decode("utf-8"))
+    except (ValueError, RecursionError):
+        return None
+    lista = data.get("data") if isinstance(data, dict) else None
+    primera = lista[0] if isinstance(lista, list) and lista else None
+    url = primera.get("url") if isinstance(primera, dict) else None
+    if not isinstance(url, str) or not url.isprintable() or clave in url:
+        return None
+    try:
+        partes = urlsplit(url)
+    except ValueError:
+        return None
+    if partes.scheme != "https" or not partes.hostname:
+        return None
+    return url
+
+
+def _descargar(url):
+    """Download the SVG without the key and without redirects."""
+    req = Request(url, headers={"Accept": "image/svg+xml"}, method="GET")
+    fallo = GenerarError(
+        "No se pudo descargar la hoja de Recraft: la hoja se generó y pudo"
+        f" costar créditos; {REVISA}"
+    )
+    try:
+        resp = estilo.urlopen(req, timeout=estilo.TIMEOUT)
+    except HTTPError as exc:
+        exc.close()
+        raise fallo from None
+    except (URLError, OSError, http.client.HTTPException, ValueError):
+        raise fallo from None
+    try:
+        with resp:
+            return resp.read(MAX_HOJA + 1)
+    except (OSError, http.client.HTTPException, ValueError):
+        raise fallo from None
+
+
+def _validar(tipo, datos, clave):
+    """Run the same chain as `personaje bocas`; return an error reason."""
+    if clave.encode("latin-1") in datos:
+        return "contiene tu clave"
+    try:
+        try:
+            raiz = bocas.parsear_hoja(datos)
+            formas = bocas.listar_formas(raiz)
+            if tipo == "bocas":
+                asignadas = bocas.asignar_nombres(bocas.agrupar(formas))
+                bocas.construir_svgs(raiz, asignadas)
+            elif not formas:
+                return "no tiene formas dibujables"
+        except bocas.BocasError as exc:
+            return str(exc)
+        except bocas._Unsupported as exc:
+            return f"usa {exc} no soportado"
+    except RecursionError:
+        return "demasiado anidada"
+    return None
+
+
+def _umask():
+    actual = os.umask(0)
+    os.umask(actual)
+    return actual
+
+
+def _publicar(personaje, tipo, datos):
+    """Write a temp file in generado/ and link it to the first free N."""
+    destino = os.path.join(personaje, "generado")
+    creada = False
+    tmp = None
+    try:
+        if not os.path.isdir(destino):
+            os.mkdir(destino)
+            creada = True
+        fd, tmp = tempfile.mkstemp(dir=destino, prefix=".atta-", suffix=".tmp")
+        with os.fdopen(fd, "wb") as f:
+            f.write(datos)
+        os.chmod(tmp, 0o666 & ~_umask())
+        n = 1
+        while True:
+            final = os.path.join(destino, f"{tipo}-{n}.svg")
+            if not os.path.lexists(final):
+                try:
+                    # link never replaces: a file created meanwhile wins.
+                    os.link(tmp, final)
+                    break
+                except FileExistsError:
+                    pass
+            n += 1
+        os.remove(tmp)
+        tmp = None
+        return n
+    except BaseException as exc:
+        if tmp is not None:
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+        if creada:
+            try:
+                if not os.listdir(destino):
+                    os.rmdir(destino)
+            except OSError:
+                pass
+        if not isinstance(exc, OSError):
+            raise
+        raise GenerarError(
+            f"No se pudo escribir {_carpeta(personaje)}/generado:"
+            f" {_motivo(exc)}; {_consejo(exc)} y vuelve a ejecutar. La hoja"
+            " se generó y pudo costar créditos"
+        ) from None
+
+
+def generar_parte(tipo, personaje):
+    """Generate the sheet; return the shown path or raise GenerarError."""
+    ident, clave = _comprobar(tipo, personaje)
+    url = _generar(tipo, ident, clave)
+    datos = _descargar(url)
+    if len(datos) > MAX_HOJA:
+        motivo = "pesa más de 10 MB"
+    else:
+        motivo = _validar(tipo, datos, clave)
+    if motivo is not None:
+        if clave in motivo:
+            motivo = "contiene tu clave"
+        raise GenerarError(
+            f"Recraft no devolvió una hoja SVG válida: {_mostrar(motivo)};"
+            f" {CREDITOS}"
+        )
+    n = _publicar(personaje, tipo, datos)
+    return f"{_carpeta(personaje)}/generado/{tipo}-{n}.svg"
+
+
+def mensaje_exito(personaje, ruta):
+    return (
+        f"Hoja generada: {ruta}. Recórtala con: atta-video personaje bocas"
+        f" {_carpeta(personaje)} {ruta}"
+    )

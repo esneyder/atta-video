@@ -13,6 +13,7 @@ from atta_video.ejemplo import (
     nombre_valido,
 )
 from atta_video.estilo import EstiloError, crear_estilo, mostrar_id
+from atta_video.generar import GenerarError, generar_parte, mensaje_exito
 from atta_video.hoja import generar_hoja
 from atta_video.personaje import validar_personaje
 from atta_video.vectorizar import vectorizar
@@ -95,6 +96,10 @@ class _SpanishParser(argparse.ArgumentParser):
                     f" Escribe: {self.prog} <personaje> <hoja.svg>"
                     " --color-linea #1a1918"
                 )
+        if self.prog.endswith("personaje generar"):
+            translated = self._translate_generar(message)
+            if translated:
+                return translated
         if self.prog.endswith("personaje estilo") and message == REQUIRED + "personaje":
             return (
                 "falta la carpeta del personaje."
@@ -123,6 +128,23 @@ class _SpanishParser(argparse.ArgumentParser):
             rest = message[len(UNRECOGNIZED):]
             return f"argumentos no reconocidos: {rest}. {HELP_HINT}"
         return f"argumentos no válidos. {HELP_HINT}"
+
+    def _translate_generar(self, message):
+        ejemplo = "Escribe: atta-video personaje generar bocas <personaje>"
+        if message.startswith(REQUIRED):
+            first = message[len(REQUIRED):].split(", ")[0]
+            if first == "tipo":
+                return f"falta bocas o manos. {ejemplo}"
+            if first == "personaje":
+                return f"falta la carpeta del personaje. {ejemplo}"
+        invalida = "argument tipo: invalid choice: "
+        if message.startswith(invalida):
+            valor = message[len(invalida):].split(" (choose from", 1)[0]
+            return (
+                f"tipo de hoja no válido: {valor.strip(chr(39))};"
+                f" usa bocas o manos. {ejemplo}"
+            )
+        return None
 
     def _translate_vectorizar(self, message):
         ejemplo = (
@@ -171,7 +193,7 @@ def _build_parser():
     )
     commands = group_parsers["personaje"].add_subparsers(
         dest="command",
-        metavar="{crear,listar,validar,hoja,bocas,vectorizar,estilo}",
+        metavar="{crear,listar,validar,hoja,bocas,vectorizar,estilo,generar}",
     )
     crear_help = "Crea un personaje de ejemplo ya válido en personajes/<nombre>."
     crear = commands.add_parser(
@@ -286,6 +308,25 @@ def _build_parser():
             " estilo_recraft y lo reemplaza."
         ),
     )
+    generar = commands.add_parser(
+        "generar",
+        help="Genera con Recraft una hoja SVG de bocas o de manos.",
+        description=(
+            "Genera con Recraft una hoja SVG de bocas (10 bocas en 2 filas"
+            " de 5: A E I O U / mbp FV L S r) o de manos, con el estilo"
+            " guardado en estilo_recraft de personaje.json, y la guarda en"
+            " generado/ dentro de la carpeta del personaje sin sobrescribir"
+            " hojas anteriores. Cuesta créditos de Recraft y necesita"
+            " RECRAFT_API_KEY en el entorno."
+        ),
+        prog="atta-video personaje generar",
+    )
+    generar.add_argument(
+        "tipo",
+        choices=("bocas", "manos"),
+        help="Hoja que se genera: bocas o manos.",
+    )
+    generar.add_argument("personaje", help="Carpeta del personaje.")
     video_cmds = group_parsers["video"].add_subparsers(
         dest="command", metavar="{nuevo,voz,bocas,armar}"
     )
@@ -375,6 +416,16 @@ def _estilo(personaje, imagenes, reemplazar):
     return 0
 
 
+def _generar(tipo, personaje):
+    try:
+        ruta = generar_parte(tipo, personaje)
+    except GenerarError as exc:
+        sys.stderr.write(f"{exc}\n")
+        return 1
+    sys.stdout.write(mensaje_exito(personaje, ruta) + "\n")
+    return 0
+
+
 def _hoja(ruta, pose):
     result = generar_hoja(ruta, pose)
     if result.errores:
@@ -439,7 +490,7 @@ def main(argv=None):
             words[0] == "personaje"
             and words[1:2] in (
                 ["validar"], ["hoja"], ["crear"], ["listar"], ["bocas"],
-                ["vectorizar"], ["estilo"],
+                ["vectorizar"], ["estilo"], ["generar"],
             )
         ) or (words[0] == "video" and words[1:2] in (["nuevo"], ["voz"], ["bocas"], ["armar"]))
         if len(words) > 1 and not known:
@@ -462,6 +513,8 @@ def main(argv=None):
         return _bocas(args.personaje, args.hoja, args.color_linea)
     elif args.group == "personaje" and getattr(args, "command", None) == "estilo":
         return _estilo(args.personaje, args.imagenes, args.reemplazar)
+    elif args.group == "personaje" and getattr(args, "command", None) == "generar":
+        return _generar(args.tipo, args.personaje)
     elif getattr(args, "command", None) == "validar":
         return _validar(args.ruta)
     elif getattr(args, "command", None) == "hoja":
