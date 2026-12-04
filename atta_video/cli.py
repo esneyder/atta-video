@@ -15,6 +15,7 @@ from atta_video.hoja import generar_hoja
 from atta_video.personaje import validar_personaje
 from atta_video.video_nuevo import EJEMPLO as VIDEO_EJEMPLO
 from atta_video.video_nuevo import video_nuevo
+from atta_video.video_bocas import video_bocas
 from atta_video.video_voz import video_voz
 
 GROUPS = {
@@ -160,7 +161,7 @@ def _build_parser():
         help="Incluye solo la pose con ese nombre exacto.",
     )
     video_cmds = group_parsers["video"].add_subparsers(
-        dest="command", metavar="{nuevo,voz}"
+        dest="command", metavar="{nuevo,voz,bocas}"
     )
     nuevo_help = "Crea videos/<nombre> con un guion de ejemplo de 3 escenas."
     nuevo = video_cmds.add_parser(
@@ -189,6 +190,16 @@ def _build_parser():
         prog="atta-video video voz",
     )
     voz.add_argument(
+        "carpeta", help="Carpeta del video, por ejemplo videos/demo."
+    )
+    bocas_help = "Genera la línea de tiempo de bocas de cada escena."
+    bocas = video_cmds.add_parser(
+        "bocas",
+        help=bocas_help,
+        description=bocas_help,
+        prog="atta-video video bocas",
+    )
+    bocas.add_argument(
         "carpeta", help="Carpeta del video, por ejemplo videos/demo."
     )
     return parser, group_parsers
@@ -269,7 +280,7 @@ def main(argv=None):
         known = (
             words[0] == "personaje"
             and words[1:2] in (["validar"], ["hoja"], ["crear"], ["listar"])
-        ) or (words[0] == "video" and words[1:2] in (["nuevo"], ["voz"]))
+        ) or (words[0] == "video" and words[1:2] in (["nuevo"], ["voz"], ["bocas"]))
         if len(words) > 1 and not known:
             return _unknown(words[1])
 
@@ -282,6 +293,8 @@ def main(argv=None):
         return video_nuevo(args.nombre, args.personaje)
     elif args.group == "video" and getattr(args, "command", None) == "voz":
         return video_voz(args.carpeta)
+    elif args.group == "video" and getattr(args, "command", None) == "bocas":
+        return video_bocas(args.carpeta)
     elif getattr(args, "command", None) == "validar":
         return _validar(args.ruta)
     elif getattr(args, "command", None) == "hoja":

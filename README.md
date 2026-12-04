@@ -98,3 +98,27 @@ Cada herramienta tiene un tiempo máximo (5 minutos para `say` y `ffmpeg`,
 de la herramienta. Volver a ejecutar reemplaza `escena-N.mp3` y
 `escena-N.json` (con ElevenLabs vuelve a gastar cuota); si una escena falla,
 se conserva su par anterior.
+
+## Generar las bocas de un video
+
+```
+atta-video video bocas videos/demo
+```
+
+Lee los tiempos por palabra de `videos/demo/voz/escena-N.json` (hay que
+ejecutar antes `atta-video video voz videos/demo`) y escribe, para cada
+escena, `videos/demo/voz/escena-N.bocas.json` con
+`{"bocas": [[t, "boca"], ...]}`: `t` son segundos desde el inicio de la voz de
+la escena y `boca` es una de `r`, `A`, `E`, `I`, `O`, `U`, `mbp`, `FV`, `L`,
+`S` o `silencio`. Imprime `Bocas: 12 escenas`.
+
+- Solo usa el texto y los tiempos de cada palabra, en español; no depende del
+  personaje. El mapa de letras a bocas está documentado en
+  `atta_video/video_bocas.py`.
+- Cada palabra tiene como máximo `floor(12 · duración)` cambios de boca,
+  contando el `silencio` con que termina. Una palabra de menos de 1/6 s no
+  produce bocas y queda en `silencio`.
+- Si falta la voz muestra `Falta la voz. Ejecuta: atta-video video voz
+  videos/demo` y termina con código 1. Si algún `escena-N.json` no se puede
+  usar, no escribe ningún archivo.
+- Volver a ejecutarlo reemplaza los `.bocas.json` con el mismo resultado.
