@@ -132,7 +132,7 @@ def _coordenada_no_finita(poses):
         for parte in ("boca", "ojos"):
             for eje in ("x", "y"):
                 valor = pose[parte][eje]
-                if not math.isfinite(valor):
+                if isinstance(valor, float) and not math.isfinite(valor):
                     return (
                         f"La pose {pose['nombre']} tiene una coordenada no"
                         f" válida en {parte}.{eje}: {valor!r}."
