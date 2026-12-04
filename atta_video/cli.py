@@ -13,6 +13,7 @@ from atta_video.ejemplo import (
 )
 from atta_video.hoja import generar_hoja
 from atta_video.personaje import validar_personaje
+from atta_video.vectorizar import vectorizar
 from atta_video.video_nuevo import EJEMPLO as VIDEO_EJEMPLO
 from atta_video.video_nuevo import video_nuevo
 from atta_video.video_bocas import video_bocas
@@ -64,6 +65,10 @@ class _SpanishParser(argparse.ArgumentParser):
         self.exit(2, f"{self.prog}: error: {self._translate(message)}\n")
 
     def _translate(self, message):
+        if self.prog.endswith("personaje vectorizar"):
+            translated = self._translate_vectorizar(message)
+            if translated:
+                return translated
         if message == REQUIRED + "ruta":
             return (
                 "falta la ruta de la carpeta del personaje."
@@ -99,6 +104,29 @@ class _SpanishParser(argparse.ArgumentParser):
         return f"argumentos no válidos. {HELP_HINT}"
 
 
+    def _translate_vectorizar(self, message):
+        ejemplo = (
+            "atta-video personaje vectorizar <dibujo>"
+            ' --colores "#1a1918,#ff6b4a" --salida <archivo.svg>'
+        )
+        if message.startswith(REQUIRED):
+            first = message[len(REQUIRED):].split(", ")[0]
+            if first == "dibujo":
+                return f"falta el dibujo. Escribe: {ejemplo}"
+            if first == "--colores":
+                return f'falta --colores "#rrggbb,#rrggbb". Escribe: {ejemplo}'
+            if first == "--salida":
+                return f"falta --salida <archivo.svg>. Escribe: {ejemplo}"
+        for opcion, forma in (
+            ("--colores", '--colores "#rrggbb,#rrggbb"'),
+            ("--salida", "--salida <archivo.svg>"),
+            ("--relleno", '--relleno "#rrggbb"'),
+        ):
+            if message == f"argument {opcion}: expected one argument":
+                return f"falta el valor de {forma}. Escribe: {ejemplo}"
+        return None
+
+
 def _build_parser():
     parser = _SpanishParser(prog="atta-video")
     parser.add_argument(
@@ -122,7 +150,7 @@ def _build_parser():
         prog=f"atta-video {DOCTOR}",
     )
     commands = group_parsers["personaje"].add_subparsers(
-        dest="command", metavar="{crear,listar,validar,hoja}"
+        dest="command", metavar="{crear,listar,validar,hoja,vectorizar}"
     )
     crear_help = "Crea un personaje de ejemplo ya válido en personajes/<nombre>."
     crear = commands.add_parser(
@@ -159,6 +187,35 @@ def _build_parser():
         "--pose",
         metavar="NOMBRE",
         help="Incluye solo la pose con ese nombre exacto.",
+    )
+    vectorizar_help = (
+        "Traza un dibujo PNG o JPG con potrace en un SVG con una capa por color."
+    )
+    vec = commands.add_parser(
+        "vectorizar",
+        help=vectorizar_help,
+        description=vectorizar_help,
+        prog="atta-video personaje vectorizar",
+    )
+    vec.add_argument("dibujo", help="Dibujo PNG o JPG que se traza.")
+    vec.add_argument(
+        "--colores",
+        required=True,
+        metavar="HEX,HEX",
+        help="Colores de la marca en #rrggbb separados por comas;"
+        " una capa por color.",
+    )
+    vec.add_argument(
+        "--salida",
+        required=True,
+        metavar="SVG",
+        help="Archivo .svg que se escribe.",
+    )
+    vec.add_argument(
+        "--relleno",
+        metavar="HEX",
+        help="Color #rrggbb del interior cerrado por el contorno;"
+        " sin él queda transparente.",
     )
     video_cmds = group_parsers["video"].add_subparsers(
         dest="command", metavar="{nuevo,voz,bocas}"
@@ -279,7 +336,8 @@ def main(argv=None):
             return _unknown(words[0])
         known = (
             words[0] == "personaje"
-            and words[1:2] in (["validar"], ["hoja"], ["crear"], ["listar"])
+            and words[1:2]
+            in (["validar"], ["hoja"], ["crear"], ["listar"], ["vectorizar"])
         ) or (words[0] == "video" and words[1:2] in (["nuevo"], ["voz"], ["bocas"]))
         if len(words) > 1 and not known:
             return _unknown(words[1])
@@ -299,6 +357,8 @@ def main(argv=None):
         return _validar(args.ruta)
     elif getattr(args, "command", None) == "hoja":
         return _hoja(args.ruta, args.pose)
+    elif getattr(args, "command", None) == "vectorizar":
+        return vectorizar(args.dibujo, args.colores, args.salida, args.relleno)
     elif getattr(args, "command", None) == "crear":
         return _crear(args.nombre)
     elif getattr(args, "command", None) == "listar":
