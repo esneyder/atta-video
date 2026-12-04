@@ -4,6 +4,7 @@ import json
 import math
 import os
 import re
+import statistics
 import tempfile
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
@@ -398,15 +399,81 @@ def agrupar(formas):
     return resultado
 
 
+def _area(caja):
+    return (caja[2] - caja[0]) * (caja[3] - caja[1])
+
+
+def _distancia(a, b):
+    dx = max(a[0] - b[2], b[0] - a[2], 0)
+    dy = max(a[1] - b[3], b[1] - a[3], 0)
+    return math.hypot(dx, dy)
+
+
+def unir_trazos_pequenos(grupos):
+    """Merge groups under 25 % of the median area into the nearest figure.
+
+    Distance is measured to each figure's original box, so a small stroke
+    always joins the nearest non-small figure, never another small stroke,
+    and earlier merges do not pull later strokes toward the same figure.
+    """
+    if not grupos:
+        return grupos
+    umbral = statistics.median(_area(c) for c, _ in grupos) * 0.25
+    if umbral <= 0:
+        return grupos
+    pequenos = [i for i, (c, _) in enumerate(grupos) if _area(c) < umbral]
+    if not pequenos or len(pequenos) == len(grupos):
+        return grupos
+    grandes = [i for i in range(len(grupos)) if i not in pequenos]
+    cajas = {i: grupos[i][0] for i in grandes}
+    miembros = {i: list(grupos[i][1]) for i in grandes}
+    for i in pequenos:
+        caja, forms = grupos[i]
+        destino = min(grandes, key=lambda k: _distancia(caja, grupos[k][0]))
+        d = cajas[destino]
+        cajas[destino] = (
+            min(d[0], caja[0]), min(d[1], caja[1]),
+            max(d[2], caja[2]), max(d[3], caja[3]),
+        )
+        miembros[destino].extend(forms)
+    return [(cajas[i], miembros[i]) for i in grandes]
+
+
+def agrupar_filas(grupos):
+    """Rows by vertical position, top to bottom."""
+    filas = []
+    for g in sorted(grupos, key=lambda g: (g[0][1] + g[0][3]) / 2):
+        cy = (g[0][1] + g[0][3]) / 2
+        if filas and cy <= filas[-1]["y1"]:
+            fila = filas[-1]
+            fila["y0"] = min(fila["y0"], g[0][1])
+            fila["y1"] = max(fila["y1"], g[0][3])
+            fila["grupos"].append(g)
+        else:
+            filas.append({"y0": g[0][1], "y1": g[0][3], "grupos": [g]})
+    return [f["grupos"] for f in filas]
+
+
 def asignar_nombres(grupos):
     """Map the 10 groups to mouth names: two rows of 5, left to right."""
-    if len(grupos) != ESPERADAS:
+    filas = agrupar_filas(unir_trazos_pequenos(grupos))
+    tamanos = [len(f) for f in filas]
+    total = sum(tamanos)
+    if filas and len(set(tamanos)) == 1:
+        if (len(filas), tamanos[0]) != (2, POR_FILA):
+            raise BocasError(
+                "La hoja no tiene 2 filas de 5 bocas: se detectaron "
+                f"{len(filas)} filas de {tamanos[0]}"
+            )
+    elif total != ESPERADAS:
+        raise BocasError(f"La hoja tiene {total} bocas; se esperan {ESPERADAS}")
+    else:
         raise BocasError(
-            f"La hoja tiene {len(grupos)} bocas; se esperan {ESPERADAS}"
+            "La hoja no tiene 2 filas de 5 bocas: se detectaron "
+            f"{len(filas)} filas de " + ", ".join(str(t) for t in tamanos)
         )
-    por_y = sorted(grupos, key=lambda g: (g[0][1] + g[0][3]) / 2)
     ordenados = []
-    for fila in (por_y[:POR_FILA], por_y[POR_FILA:]):
+    for fila in filas:
         ordenados.extend(sorted(fila, key=lambda g: (g[0][0] + g[0][2]) / 2))
     return dict(zip(NOMBRES, ordenados))
 
