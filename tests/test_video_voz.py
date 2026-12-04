@@ -568,6 +568,9 @@ class ElevenLabsTest(VideoVozBase):
         self.assertEqual(len(temporales), 12)
         self.assertEqual(len(temporales), len(set(temporales)))
         self.assertEqual(len(self.voz()), 6)
+        for nombre in self.voz():
+            modo = os.stat(os.path.join("videos/demo/voz", nombre)).st_mode & 0o777
+            self.assertEqual(modo, 0o644, nombre)
 
     def test_redireccion_no_lleva_la_clave(self):
         vistos = []

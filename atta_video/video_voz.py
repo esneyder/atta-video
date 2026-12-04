@@ -425,6 +425,8 @@ def _temporal(carpeta_voz, n, extension):
         dir=carpeta_voz, prefix=f".escena-{n}.", suffix=f".{extension}.tmp"
     )
     os.close(fd)
+    # mkstemp makes 0600 files; the final mp3/json keep the usual 0644.
+    os.chmod(ruta, 0o644)
     return ruta
 
 
