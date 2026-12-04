@@ -1,5 +1,6 @@
 """Cut a sheet of 10 mouths (SVG) into individual, normalized mouth files."""
 
+import html
 import json
 import math
 import os
@@ -40,6 +41,8 @@ SEP_RE = re.compile(r"[\s,]*")
 TRANSFORM_RE = re.compile(r"\s*([A-Za-z]+)\s*\(([^()]*)\)[\s,]*")
 STROKE_STYLE_RE = re.compile(r"(^|;)(\s*stroke\s*:\s*)([^;]*)", re.IGNORECASE)
 URL_RE = re.compile(r"url\(\s*['\"]?#([^)'\"\s]+)")
+# A url(...) whose target does not start with "#" (external or odd).
+URL_EXTERNA_RE = re.compile(r"url\(\s*(?:['\"]\s*)?(?!#)", re.IGNORECASE)
 
 
 class BocasError(Exception):
@@ -454,9 +457,20 @@ def agrupar_filas(grupos):
     return [f["grupos"] for f in filas]
 
 
+def _filas_ordenadas(grupos):
+    """Rows (top to bottom) of merged figures, each sorted left to right."""
+    filas = agrupar_filas(unir_trazos_pequenos(grupos))
+    return [sorted(f, key=lambda g: (g[0][0] + g[0][2]) / 2) for f in filas]
+
+
+def ordenar_figuras(grupos):
+    """Figures in reading order: rows top to bottom, left to right."""
+    return [g for fila in _filas_ordenadas(grupos) for g in fila]
+
+
 def asignar_nombres(grupos):
     """Map the 10 groups to mouth names: two rows of 5, left to right."""
-    filas = agrupar_filas(unir_trazos_pequenos(grupos))
+    filas = _filas_ordenadas(grupos)
     tamanos = [len(f) for f in filas]
     total = sum(tamanos)
     if filas and len(set(tamanos)) == 1:
@@ -472,9 +486,7 @@ def asignar_nombres(grupos):
             "La hoja no tiene 2 filas de 5 bocas: se detectaron "
             f"{len(filas)} filas de " + ", ".join(str(t) for t in tamanos)
         )
-    ordenados = []
-    for fila in filas:
-        ordenados.extend(sorted(fila, key=lambda g: (g[0][0] + g[0][2]) / 2))
+    ordenados = [g for fila in filas for g in fila]
     return dict(zip(NOMBRES, ordenados))
 
 
@@ -486,9 +498,11 @@ def _fmt(valor):
     return "0" if texto in ("", "-0") else texto
 
 
-def _atributos_limpios(el, quitar=()):
+def _atributos_limpios(el, quitar=(), revision=False):
     limpios = {}
     for clave, valor in el.attrib.items():
+        if revision and URL_EXTERNA_RE.search(valor):
+            continue
         if clave.startswith("{"):
             if clave == f"{{{XLINK_NS}}}href" and valor.startswith("#"):
                 limpios[clave] = valor
@@ -503,30 +517,36 @@ def _atributos_limpios(el, quitar=()):
     return limpios
 
 
-def _copiar_profundo(el):
+def _copiar_profundo(el, revision=False):
     """Sanitized deep copy (used for referenced definitions)."""
     tag = _local(el.tag)
     if tag in SKIP_TAGS:
         return None
-    nuevo = ET.Element(tag, _atributos_limpios(el))
+    nuevo = ET.Element(tag, _atributos_limpios(el, revision=revision))
     for hijo in el:
-        c = _copiar_profundo(hijo)
+        c = _copiar_profundo(hijo, revision)
         if c is not None:
             nuevo.append(c)
     return nuevo
 
 
-def _copiar_boca(el, conservar):
+def _copiar_boca(el, conservar, revision=False):
     tag = _local(el.tag)
     if tag in SHAPES:
         if id(el) in conservar:
-            return ET.Element(tag, _atributos_limpios(el))
+            return ET.Element(tag, _atributos_limpios(el, revision=revision))
         return None
     if tag in CONTAINERS:
-        hijos = [c for c in (_copiar_boca(h, conservar) for h in el) if c is not None]
+        hijos = [
+            c for c in (_copiar_boca(h, conservar, revision) for h in el)
+            if c is not None
+        ]
         if not hijos:
             return None
-        g = ET.Element("g", _atributos_limpios(el, ROOT_ATTRS if tag == "svg" else ()))
+        g = ET.Element(
+            "g",
+            _atributos_limpios(el, ROOT_ATTRS if tag == "svg" else (), revision),
+        )
         for h in hijos:
             g.append(h)
         return g
@@ -589,16 +609,25 @@ def colorear(el, color):
 
 
 def construir_svgs(raiz, asignadas, color=None):
-    """Return {name: svg text} with identical canvas for all 10 mouths."""
+    """Return {name: svg text} with identical canvas for all 10 mouths.
+
+    Each value is (box, members) taken from `raiz`, or (box, members, root)
+    when that mouth comes from another sheet.
+    """
     cajas = [g[0] for g in asignadas.values()]
     W = max(c[2] - c[0] for c in cajas)
     H = max(c[3] - c[1] for c in cajas)
     ancho, alto = _fmt(W + 2 * MARGEN), _fmt(H + 2 * MARGEN)
-    indice = _definiciones(raiz)
+    indices = {}
     salida = {}
-    for nombre, (caja, miembros) in asignadas.items():
+    for nombre, valor in asignadas.items():
+        caja, miembros = valor[0], valor[1]
+        origen = valor[2] if len(valor) > 2 else raiz
+        if id(origen) not in indices:
+            indices[id(origen)] = _definiciones(origen)
+        indice = indices[id(origen)]
         conservar = {id(f.elemento) for f in miembros}
-        contenido = _copiar_boca(raiz, conservar)
+        contenido = _copiar_boca(origen, conservar)
         if color is not None:
             colorear(contenido, color)
         dx = MARGEN + (W - (caja[2] - caja[0])) / 2 - caja[0]
@@ -741,4 +770,186 @@ def recortar_bocas(personaje, hoja, color_linea=None):
         raise BocasError(
             f"La hoja {_mostrar(hoja)} no es un SVG válido: demasiado anidada"
         )
+    escribir_atomico(personaje, svgs, actualizar_personaje(data))
+
+
+# --- reviewing sheets and choosing mouths ---------------------------------
+
+FORMA_ASIGNAR = "NOMBRE=hoja:figura, por ejemplo A=bocas-1:3"
+HOJA_ILEGAL = ("", ".", "..")
+CARACTERES_ILEGALES = "/\\\x00"
+CSS_REVISION = (
+    "body{font-family:sans-serif;margin:16px}"
+    ".fig{display:inline-block;margin:8px;text-align:center}"
+    ".fig svg{width:160px;height:120px;background:#fff;border:1px solid #888}"
+    ".fig b{display:block;font-size:20px}"
+)
+
+
+def _analizar(datos, ruta):
+    """Parse sheet bytes into (root, figures in reading order)."""
+    try:
+        try:
+            raiz = parsear_hoja(datos)
+        except BocasError as exc:
+            raise BocasError(
+                f"La hoja {_mostrar(ruta)} no es un SVG válido: {exc}"
+            )
+        try:
+            formas = listar_formas(raiz)
+        except _Unsupported as exc:
+            raise BocasError(f"La hoja usa {exc} no soportado")
+        return raiz, ordenar_figuras(agrupar(formas))
+    except RecursionError:
+        raise BocasError(
+            f"La hoja {_mostrar(ruta)} no es un SVG válido: demasiado anidada"
+        )
+
+
+def _ruta_html(hoja):
+    base = hoja[:-4] if hoja.endswith(".svg") else hoja
+    return base + ".ver.html"
+
+
+def _pagina_revision(hoja, raiz, figuras):
+    indice = _definiciones(raiz)
+    celdas = []
+    for n, (caja, miembros) in enumerate(figuras, 1):
+        conservar = {id(f.elemento) for f in miembros}
+        contenido = _copiar_boca(raiz, conservar, revision=True)
+        vista = (
+            caja[0] - MARGEN, caja[1] - MARGEN,
+            caja[2] - caja[0] + 2 * MARGEN, caja[3] - caja[1] + 2 * MARGEN,
+        )
+        svg = ET.Element("svg", {"viewBox": " ".join(_fmt(v) for v in vista)})
+        defs = [
+            _copiar_profundo(d, revision=True)
+            for d in _defs_necesarias(contenido, indice)
+        ]
+        defs = [d for d in defs if d is not None]
+        if defs:
+            nodo = ET.SubElement(svg, "defs")
+            for d in defs:
+                nodo.append(d)
+        svg.append(contenido)
+        celdas.append(
+            f'<div class="fig"><b>{n}</b>'
+            + ET.tostring(svg, encoding="unicode")
+            + "</div>"
+        )
+    titulo = html.escape(os.path.basename(hoja))
+    return (
+        '<!DOCTYPE html>\n<html lang="es"><head><meta charset="utf-8">'
+        f"<title>{titulo}</title><style>{CSS_REVISION}</style></head>"
+        f"<body><h1>{titulo}</h1>\n" + "\n".join(celdas) + "\n</body></html>\n"
+    )
+
+
+def _escribir_html(ruta, texto):
+    carpeta = os.path.dirname(ruta) or "."
+    tmp = None
+    try:
+        fd, tmp = tempfile.mkstemp(dir=carpeta, prefix=".atta-", suffix=".tmp")
+        with os.fdopen(fd, "wb") as f:
+            f.write(texto.encode("utf-8"))
+        os.replace(tmp, ruta)
+        tmp = None
+    except OSError as exc:
+        raise BocasError(
+            f"No se pudo escribir {_mostrar(ruta)}: {exc.strerror or exc}"
+        )
+    finally:
+        if tmp is not None:
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+
+
+def ver_hoja(hoja):
+    """Write the numbered review page next to `hoja`; return (path, count)."""
+    raiz, figuras = _analizar(_leer_hoja(hoja), hoja)
+    if not figuras:
+        raise BocasError(
+            f"La hoja {_mostrar(hoja)} no tiene figuras: revisa que dibuje formas"
+        )
+    ruta = _ruta_html(hoja)
+    _escribir_html(ruta, _pagina_revision(hoja, raiz, figuras))
+    return ruta, len(figuras)
+
+
+def _parsear_asignar(lista):
+    """List of (name, sheet, figure number) from NAME=sheet:figure,..."""
+    pares = []
+    for elemento in lista.split(","):
+        nombre, igual, resto = elemento.partition("=")
+        hoja, dos_puntos, figura = resto.rpartition(":")
+        ok = (
+            igual and dos_puntos and nombre
+            and hoja not in HOJA_ILEGAL
+            and not any(c in hoja for c in CARACTERES_ILEGALES)
+            and re.fullmatch(r"[0-9]{1,9}", figura)
+            and int(figura) >= 1
+        )
+        if not ok:
+            raise BocasError(
+                f"Elemento no válido en --asignar: '{_mostrar(elemento)}'."
+                f" Usa {FORMA_ASIGNAR}"
+            )
+        pares.append((nombre, hoja, int(figura)))
+    return pares
+
+
+def _validar_asignar(pares):
+    vistos = set()
+    for nombre, _hoja, _figura in pares:
+        if nombre not in NOMBRES:
+            raise BocasError(
+                f"La boca {_mostrar(nombre)} no existe en --asignar:"
+                f" usa {', '.join(NOMBRES)}"
+            )
+        if nombre in vistos:
+            raise BocasError(f"La boca {nombre} aparece más de una vez en --asignar")
+        vistos.add(nombre)
+    faltan = [n for n in NOMBRES if n not in vistos]
+    if faltan:
+        raise BocasError(f"Faltan bocas en --asignar: {', '.join(faltan)}")
+
+
+def asignar_bocas(personaje, lista, color_linea=None):
+    """Build the 10 mouths from NAME=sheet:figure pairs; raise BocasError."""
+    if color_linea is not None:
+        validar_color(color_linea)
+    pares = _parsear_asignar(lista)
+    _validar_asignar(pares)
+    data, error = _load(personaje)
+    if error:
+        raise BocasError(error)
+    carpeta = personaje.rstrip("/") or personaje
+    hojas = {}
+    for _nombre, hoja, _figura in pares:
+        if hoja in hojas:
+            continue
+        ruta = os.path.join(personaje, "generado", f"{hoja}.svg")
+        if not os.path.isfile(ruta):
+            raise BocasError(
+                f"No se encontró la hoja {_mostrar(hoja)} en {_mostrar(carpeta)}"
+                "/generado: revisa el nombre"
+            )
+        hojas[hoja] = _analizar(_leer_hoja(ruta), ruta)
+    elegidas = {}
+    for nombre, hoja, figura in pares:
+        raiz, figuras = hojas[hoja]
+        if figura > len(figuras):
+            raise BocasError(
+                f"La hoja {_mostrar(hoja)} no tiene la figura {figura}"
+                f" (tiene {len(figuras)})"
+            )
+        caja, miembros = figuras[figura - 1]
+        elegidas[nombre] = (caja, miembros, raiz)
+    asignadas = {n: elegidas[n] for n in NOMBRES}
+    try:
+        svgs = construir_svgs(None, asignadas, color_linea)
+    except RecursionError:
+        raise BocasError("Una hoja no es un SVG válido: demasiado anidada")
     escribir_atomico(personaje, svgs, actualizar_personaje(data))

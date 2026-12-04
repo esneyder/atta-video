@@ -835,7 +835,7 @@ class AsignarTest(GeneradoBase):
         self.escribe_hoja(hoja(10))
         self.assertEqual(self.corre()[0], 0)
         self.pon("h", hoja(10))
-        shutil.copytree(self.generado, os.path.join(otro, "generado"))
+        shutil.copy(os.path.join(self.generado, "h.svg"), os.path.join(otro, "generado"))
         code, _o, err = run(["personaje", "bocas", otro, "--asignar", LISTA_ORDEN])
         self.assertEqual((code, err), (0, ""))
         for nombre in NOMBRES:
@@ -926,7 +926,7 @@ class AsignarTest(GeneradoBase):
             f"La hoja {os.path.join(self.generado, 'roto.svg')} no es un SVG válido",
         )
         self.assert_falla(
-            self.asigna(lista, "--color-linea", "rojo"), "El color 'rojo' no es válido"
+            self.asigna(lista, "--color-linea", "rojo"), "El color rojo no es válido"
         )
         code, out, err = run(
             ["personaje", "bocas", os.path.join(self.dir, "nadie"), "--asignar", lista]

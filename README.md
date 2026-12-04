@@ -196,6 +196,30 @@ escribe nada.
 `--color-linea` (`#RGB` o `#RRGGBB`) pinta todos los trazos. Funciona sin red y
 no admite `rotate`/`skew`, `<use>`, imágenes ni `DOCTYPE`.
 
+### Elegir cada boca entre varias hojas
+
+Una sola hoja rara vez trae las 10 bocas bien. Genera varias hojas, revisa cada
+una y elige la mejor figura para cada sonido:
+
+```
+atta-video personaje bocas personajes/luna --ver personajes/luna/generado/bocas-1.svg
+atta-video personaje bocas personajes/luna --asignar A=bocas-1:3,E=bocas-1:2,I=bocas-2:1,O=bocas-2:5,U=bocas-1:5,mbp=bocas-1:6,FV=bocas-2:7,L=bocas-2:8,S=bocas-1:9,r=bocas-1:10
+```
+
+- `--ver HOJA` escribe `bocas-1.ver.html` junto a la hoja (cambia `.svg` por
+  `.ver.html`) con cada figura numerada desde 1, en orden de lectura (filas de
+  arriba abajo, de izquierda a derecha). Imprime
+  `7 figuras numeradas en personajes/luna/generado/bocas-1.ver.html`. No toca el
+  personaje ni sus bocas; el HTML no lleva scripts ni enlaces externos.
+- `--asignar NOMBRE=hoja:figura,...` necesita las 10 bocas (`A,E,I,O,U,mbp,FV,L,S,r`);
+  `hoja` es el nombre del SVG en `personajes/luna/generado/` sin `.svg`. La misma
+  figura puede servir a varias bocas. Guarda las bocas normalizadas como la forma
+  anterior e imprime `10 bocas guardadas en personajes/luna/bocas`. `--color-linea`
+  también funciona aquí.
+- Si falta una boca, la hoja no existe o la figura no existe, termina con código 1
+  y no cambia ningún archivo. Las tres formas (`<hoja>`, `--ver`, `--asignar`) son
+  excluyentes.
+
 ## Crear un estilo de Recraft
 
 ```
