@@ -3,14 +3,24 @@
 import json
 import math
 import os
+import re
+import struct
 import tempfile
 from dataclasses import dataclass, field
 from html import escape
 
-from atta_video.personaje import BOCAS, validar_personaje
+from atta_video.personaje import BOCAS, FIX, validar_personaje
 
 NOMBRE_ARCHIVO = "hoja.html"
 OJOS_CERRADOS = "ojos cerrados"
+CAMBIADO = (
+    "personaje.json cambió mientras se generaba la hoja:"
+    " vuelve a ejecutar el comando"
+)
+# Bytes read from each image to find its natural size (PNG IHDR, <svg> tag).
+_CABECERA = 64 * 1024
+_MEDIDA = re.compile(r"(\d{1,9}(?:\.\d{1,9})?)(?:px)?")
+_ATRIBUTO = re.compile(r"""(?<![\w:-])([\w:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')""")
 
 STYLE = (
     "body{font-family:sans-serif}"
@@ -34,6 +44,68 @@ def _num(value):
     return repr(value) if isinstance(value, float) else str(value)
 
 
+def _medida(texto):
+    """Parse an SVG length in px (or unitless); None for other units."""
+    m = _MEDIDA.fullmatch(texto.strip())
+    if not m:
+        return None
+    valor = float(m.group(1))
+    return valor if math.isfinite(valor) and valor > 0 else None
+
+
+def _tamano_png(cabecera):
+    if cabecera[:8] != b"\x89PNG\r\n\x1a\n" or cabecera[12:16] != b"IHDR":
+        return None
+    if len(cabecera) < 24:
+        return None
+    ancho, alto = struct.unpack(">II", cabecera[16:24])
+    return (ancho, alto) if ancho and alto else None
+
+
+def _tamano_svg(cabecera):
+    texto = cabecera.decode("utf-8", "replace")
+    etiqueta = re.search(r"<svg\b[^>]*>", texto)
+    if not etiqueta:
+        return None
+    attrs = {
+        m.group(1): m.group(2) if m.group(2) is not None else m.group(3)
+        for m in _ATRIBUTO.finditer(etiqueta.group(0))
+    }
+    ancho = _medida(attrs.get("width", ""))
+    alto = _medida(attrs.get("height", ""))
+    if ancho and alto:
+        return ancho, alto
+    partes = re.split(r"[\s,]+", attrs.get("viewBox", "").strip())
+    if len(partes) == 4:
+        ancho, alto = _medida(partes[2]), _medida(partes[3])
+        if ancho and alto:
+            return ancho, alto
+    return None
+
+
+def _tamano(ruta, rel, cache):
+    """Natural (width, height) of an image, or None if it can't be read."""
+    if rel in cache:
+        return cache[rel]
+    tamano = None
+    if not os.path.isabs(rel):
+        try:
+            with open(os.path.join(ruta, rel), "rb") as f:
+                cabecera = f.read(_CABECERA)
+        except (OSError, ValueError):
+            cabecera = b""
+        tamano = _tamano_png(cabecera) or _tamano_svg(cabecera)
+    cache[rel] = tamano
+    return tamano
+
+
+def _dims(tamano):
+    if not tamano:
+        return ""
+    ancho, alto = (int(v) if float(v).is_integer() else v for v in tamano)
+    return f' width="{_num(ancho)}" height="{_num(alto)}"'
+
+
 def _img(src, alt="", extra=""):
     return (
         f'<img src="{escape(src, quote=True)}"'
@@ -41,11 +113,11 @@ def _img(src, alt="", extra=""):
     )
 
 
-def _celda(pose, etiqueta, parte, punto):
+def _celda(pose, etiqueta, parte, punto, tamano):
     estilo = f"left:{_num(punto['x'])}px;top:{_num(punto['y'])}px"
     rotulo = f"{pose['nombre']} · {etiqueta}"
-    lienzo = _img(pose["archivo"]) + _img(
-        parte, rotulo, f' class="encima" style="{estilo}"'
+    lienzo = _img(pose["archivo"], extra=tamano(pose["archivo"])) + _img(
+        parte, rotulo, f' class="encima" style="{estilo}"{tamano(parte)}'
     )
     return (
         '<figure class="celda"><div class="lienzo">'
@@ -54,13 +126,22 @@ def _celda(pose, etiqueta, parte, punto):
     )
 
 
-def _celdas(data, poses):
+def _celdas(ruta, data, poses):
+    cache = {}
+
+    def tamano(rel):
+        return _dims(_tamano(ruta, rel, cache))
+
     celdas = []
     for pose in poses:
         for boca in BOCAS:
-            celdas.append(_celda(pose, boca, data["bocas"][boca], pose["boca"]))
+            celdas.append(
+                _celda(pose, boca, data["bocas"][boca], pose["boca"], tamano)
+            )
         celdas.append(
-            _celda(pose, OJOS_CERRADOS, data["ojos_cerrados"], pose["ojos"])
+            _celda(
+                pose, OJOS_CERRADOS, data["ojos_cerrados"], pose["ojos"], tamano
+            )
         )
     return celdas
 
@@ -96,12 +177,13 @@ def _escribir(ruta, contenido):
     try:
         fd, tmp = tempfile.mkstemp(prefix=".hoja-", suffix=".tmp", dir=ruta)
         try:
-            os.fchmod(fd, _modo_por_umask())
             vista = memoryview(datos)
             while vista:
                 vista = vista[os.write(fd, vista):]
         finally:
             os.close(fd)
+        # os.chmod on the path is portable; os.fchmod is Unix-only.
+        os.chmod(tmp, _modo_por_umask())
         os.replace(tmp, destino)
         tmp = None
         return None
@@ -123,8 +205,41 @@ def _leer(ruta):
             return json.loads(f.read().decode("utf-8")), None
     except OSError as exc:
         return None, f"No se pudo leer {archivo}: {exc.strerror or exc}"
-    except (ValueError, RecursionError) as exc:
-        return None, f"No se pudo leer {archivo}: {exc}"
+    except (ValueError, RecursionError):
+        return None, f"personaje.json no es JSON válido: {FIX}"
+
+
+def _es_numero(valor):
+    return isinstance(valor, (int, float)) and not isinstance(valor, bool)
+
+
+def _es_punto(valor):
+    return (
+        isinstance(valor, dict)
+        and _es_numero(valor.get("x"))
+        and _es_numero(valor.get("y"))
+    )
+
+
+def _forma_valida(data):
+    """True if the re-read data still has every key the sheet uses."""
+    if not isinstance(data, dict) or not isinstance(data.get("nombre"), str):
+        return False
+    bocas, poses = data.get("bocas"), data.get("poses")
+    if not isinstance(bocas, dict) or not isinstance(poses, list) or not poses:
+        return False
+    if not all(isinstance(bocas.get(b), str) for b in BOCAS):
+        return False
+    if not isinstance(data.get("ojos_cerrados"), str):
+        return False
+    return all(
+        isinstance(p, dict)
+        and isinstance(p.get("nombre"), str)
+        and isinstance(p.get("archivo"), str)
+        and _es_punto(p.get("boca"))
+        and _es_punto(p.get("ojos"))
+        for p in poses
+    )
 
 
 def _coordenada_no_finita(poses):
@@ -136,7 +251,7 @@ def _coordenada_no_finita(poses):
                     return (
                         f"La pose {pose['nombre']} tiene una coordenada no"
                         f" válida en {parte}.{eje}: {valor!r}."
-                        " Usa un número finito"
+                        " Usa un número finito en personaje.json"
                     )
     return None
 
@@ -156,6 +271,9 @@ def generar_hoja(ruta, pose=None):
     if error:
         res.errores.append(error)
         return res
+    if not _forma_valida(data):
+        res.errores.append(CAMBIADO)
+        return res
     poses = data["poses"]
     if pose is not None:
         elegidas = [p for p in poses if p["nombre"] == pose]
@@ -170,7 +288,7 @@ def generar_hoja(ruta, pose=None):
     if error:
         res.errores.append(error)
         return res
-    celdas = _celdas(data, poses)
+    celdas = _celdas(ruta, data, poses)
     error = _escribir(ruta, _documento(data, celdas))
     if error:
         res.errores.append(error)
