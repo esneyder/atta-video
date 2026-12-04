@@ -198,6 +198,107 @@ class HojaTest(unittest.TestCase):
         self.assertIn("hoja", out)
         self.assertIn("validar", out)
 
+    def test_pose_without_value_names_option(self):
+        code, out, err = run(["personaje", "hoja", self.base, "--pose"])
+        self.assertEqual((code, out), (2, ""))
+        self.assertTrue(err.endswith(
+            "atta-video personaje hoja: error: falta el valor de --pose"
+            " NOMBRE. Escribe: atta-video personaje hoja <ruta>"
+            " --pose NOMBRE\n"
+        ), err)
+
+    def assert_clean_failure(self, code, out, err):
+        self.assertEqual((code, out), (1, ""))
+        self.assertNotIn("Traceback", err)
+        self.assertEqual(err.count("\n"), 1, err)
+        self.assertEqual(
+            [n for n in os.listdir(self.base)
+             if n == "hoja.html" or n.startswith(".hoja")],
+            [],
+        )
+
+    def test_lone_surrogate_in_pose_name_no_traceback(self):
+        crear(self.base, datos([pose("\ud800", "poses/a.svg")]))
+        code, out, err = self.hoja()
+        self.assert_clean_failure(code, out, err)
+        destino = os.path.join(self.base, "hoja.html")
+        self.assertEqual(
+            err,
+            f"No se pudo escribir {destino}: personaje.json tiene texto que"
+            " no se puede guardar en UTF-8. Corrige los nombres y rutas"
+            " de personaje.json\n",
+        )
+
+    def test_lone_surrogate_in_character_name_no_traceback(self):
+        data = datos()
+        data["nombre"] = "Lu\ud800na"
+        crear(self.base, data)
+        code, out, err = self.hoja()
+        self.assert_clean_failure(code, out, err)
+        self.assertIn("UTF-8", err)
+
+    def test_non_finite_coordinate_is_error(self):
+        for valor, texto in ((float("inf"), "inf"), (float("nan"), "nan")):
+            data = datos()
+            data["poses"][0]["boca"]["x"] = valor
+            crear(self.base, data)
+            code, out, err = self.hoja()
+            self.assert_clean_failure(code, out, err)
+            self.assertEqual(
+                err,
+                f"La pose saluda tiene una coordenada no válida en boca.x:"
+                f" {texto}. Usa un número finito\n",
+            )
+
+    def test_non_finite_coordinate_in_other_pose_with_filter_is_ignored(self):
+        data = datos()
+        data["poses"][1]["ojos"]["y"] = float("inf")
+        crear(self.base, data)
+        code, out, err = self.hoja("--pose", "saluda")
+        self.assertEqual((code, err), (0, ""))
+
+    def test_reread_failure_is_error_not_traceback(self):
+        real_open = open
+        archivo = os.path.join(self.base, "personaje.json")
+        llamadas = []
+
+        def falla_segunda(path, *args, **kwargs):
+            if path == archivo:
+                llamadas.append(path)
+                if len(llamadas) == 2:
+                    raise PermissionError(13, "Permission denied")
+            return real_open(path, *args, **kwargs)
+
+        with mock.patch("builtins.open", falla_segunda):
+            code, out, err = self.hoja()
+        self.assert_clean_failure(code, out, err)
+        self.assertEqual(
+            err, f"No se pudo leer {archivo}: Permission denied\n"
+        )
+
+    def test_reread_invalid_json_is_error_not_traceback(self):
+        archivo = os.path.join(self.base, "personaje.json")
+        with mock.patch("atta_video.hoja.json.loads",
+                        side_effect=ValueError("roto")):
+            code, out, err = self.hoja()
+        self.assert_clean_failure(code, out, err)
+        self.assertTrue(err.startswith(f"No se pudo leer {archivo}: "), err)
+
+    def test_sheet_mode_follows_umask(self):
+        previo = os.umask(0o022)
+        try:
+            self.hoja()
+        finally:
+            os.umask(previo)
+        modo = os.stat(os.path.join(self.base, "hoja.html")).st_mode & 0o777
+        self.assertEqual(modo, 0o644)
+
+    def test_long_caption_wraps_and_mouth_has_alt(self):
+        self.hoja("--pose", "saluda")
+        html = leer(self.base)
+        self.assertIn("figcaption{overflow-wrap:anywhere}", html)
+        self.assertIn('alt="saluda · A"', html)
+
 
 if __name__ == "__main__":
     unittest.main()
