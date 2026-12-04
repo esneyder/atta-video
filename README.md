@@ -44,7 +44,9 @@ ejecutarlo: `doctor` retoma lo que siga faltando. La
 voz local y `ELEVENLABS_API_KEY` se muestran como pasos manuales. No usa
 permisos de administrador ni toca la configuración del shell. Fuera de macOS
 termina con «Por ahora solo se soporta macOS». `./install.sh --help` muestra
-la ayuda.
+la ayuda. También copia `skill/SKILL.md` a `~/.claude/skills/atta-video/`
+antes de ejecutar `doctor` (sobrescribe el archivo si ya existe), de modo que
+la skill queda instalada aunque rechaces la instalación de dependencias.
 
 ## Crear un video nuevo
 

@@ -380,7 +380,8 @@ class InstallShTest(unittest.TestCase):
         self.stub("uname", "echo Linux\n")
         self.install(stdin="s\n")
         self.assertEqual(os.listdir(self.home), [])
-        self.setup_mac(atta=False)
+        os.remove(os.path.join(self.bin, "atta-video"))
+        self.stub("uname", "echo Darwin\n")
         self.install(stdin="s\n")
         self.assertEqual(os.listdir(self.home), [])
 
