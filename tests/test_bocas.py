@@ -366,19 +366,38 @@ class FalloTest(BocasBase):
 
     def test_unsupported_transform_and_geometry(self):
         casos = {
-            "rotate": hoja(10, '<g transform="rotate(10)">' + rect(1, 1, 5, 5) + "</g>"),
-            "skew": hoja(10, '<rect width="5" height="5" transform="skewX(5)"/>'),
-            "d": hoja(10, '<path d="M 0 0 L 1 x"/>'),
-            "d comando": hoja(10, '<path d="L 1 1"/>'),
-            "numero": hoja(10, '<rect width="abc" height="5"/>'),
+            "rotate": (
+                hoja(10, '<g transform="rotate(10)">' + rect(1, 1, 5, 5) + "</g>"),
+                "rotate en transform",
+            ),
+            "skew": (
+                hoja(10, '<rect width="5" height="5" transform="skewX(5)"/>'),
+                "skewX en transform",
+            ),
+            "transform ilegible": (
+                hoja(10, '<rect width="5" height="5" transform="girar"/>'),
+                "transform en <rect>",
+            ),
+            "translate mal formado": (
+                hoja(10, '<rect width="5" height="5" transform="translate(1 x)"/>'),
+                "translate en transform",
+            ),
+            "d": (hoja(10, '<path d="M 0 0 L 1 x"/>'), "d en <path>"),
+            "d comando": (hoja(10, '<path d="L 1 1"/>'), "d en <path>"),
+            "numero": (hoja(10, '<rect width="abc" height="5"/>'), "width en <rect>"),
+            "points": (hoja(10, '<polygon points="0 0 1 x"/>'), "points en <polygon>"),
+            "points impar": (hoja(10, '<polyline points="0 0 1"/>'), "points en <polyline>"),
         }
-        for nombre, texto in casos.items():
+        for nombre, (texto, sujeto) in casos.items():
             with self.subTest(caso=nombre):
                 self.escribe_hoja(texto)
                 antes = snapshot(self.dir)
                 code, out, err = self.corre()
-                self.assertEqual((code, out), (1, ""))
-                self.assertTrue(err.startswith("La hoja usa ") and err.endswith(" no soportado\n"), err)
+                self.assertEqual(
+                    (code, out, err), (1, "", f"La hoja usa {sujeto} no soportado\n")
+                )
+                for frase in ("ilegible", "no numérico"):
+                    self.assertNotIn(frase, err)
                 self.assertNotIn("Traceback", err)
                 self.assert_sin_cambios(antes)
 
