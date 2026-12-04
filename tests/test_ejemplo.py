@@ -158,7 +158,8 @@ def leer(path):
 class DibujoTest(InTempDir):
     def setUp(self):
         super().setUp()
-        run(["personaje", "crear", "luna"])
+        code, out, err = run(["personaje", "crear", "luna"])
+        self.assertEqual(code, 0, err)
         self.dir = "personajes/luna"
         self.claves = BOCAS + (SILENCIO,)
 
@@ -214,6 +215,7 @@ class DibujoTest(InTempDir):
         self.assertEqual(err, "")
         html = leer("personajes/luna/hoja.html")
         caras = {"frente": ejemplo.CARA_FRENTE, "perfil": ejemplo.CARA_PERFIL}
+        bocas = {"frente": ejemplo.BOCA_FRENTE, "perfil": ejemplo.BOCA_PERFIL}
         patron = r'<img src="boca_[^"]*" alt="(\w+) · ([^"]*)"([^>]*)>'
         vistas = 0
         for m in re.finditer(patron, html):
@@ -226,14 +228,42 @@ class DibujoTest(InTempDir):
             dim = re.search(r'width="([\d.]+)" height="([\d.]+)"', attrs)
             self.assertIsNotNone(dim, attrs)
             left, top = float(est.group(1)), float(est.group(2))
-            right, bottom = left + float(dim.group(1)), top + float(dim.group(2))
+            ancho, alto = float(dim.group(1)), float(dim.group(2))
+            right, bottom = left + ancho, top + alto
             x0, y0, x1, y1 = caras[pose]
             self.assertTrue(
                 x0 <= left and y0 <= top and right <= x1 and bottom <= y1,
                 (pose, clave, left, top, right, bottom),
             )
+            punto = bocas[pose]
+            self.assertEqual(left + ancho / 2, punto["x"], (pose, clave))
+            self.assertEqual(top + alto / 2, punto["y"], (pose, clave))
             vistas += 1
         self.assertEqual(vistas, 20)
+
+    def test_poses_ojos_abiertos_sin_boca(self):
+        ojos = {"frente": ejemplo.OJOS_FRENTE, "perfil": ejemplo.OJOS_PERFIL}
+        for pose, punto in ojos.items():
+            with self.subTest(pose=pose):
+                texto = leer(os.path.join(self.dir, f"pose_{pose}.svg"))
+                etiquetas = set(re.findall(r"<(\w+)", texto))
+                # Only the body (rect) and the open eyes (circle): no mouth
+                # shape (path, ellipse, line, polygon...) is drawn.
+                self.assertEqual(etiquetas, {"svg", "rect", "circle"}, texto)
+                centros = re.findall(
+                    r'<circle cx="([\d.]+)" cy="([\d.]+)"', texto
+                )
+                esperados = {
+                    (punto["x"] + 4, punto["y"] + 4),
+                    (punto["x"] + 12, punto["y"] + 4),
+                }
+                self.assertEqual(
+                    {(float(x), float(y)) for x, y in centros}, esperados
+                )
+
+    def test_dibujos_de_boca_cubren_bocas(self):
+        self.assertEqual(set(ejemplo._BOCAS), set(BOCAS))
+        self.assertNotIn(SILENCIO, ejemplo._BOCAS)
 
     def test_validar_ejemplo_dibujado(self):
         code, out, err = run(["personaje", "validar", "personajes/luna"])
