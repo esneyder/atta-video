@@ -145,12 +145,14 @@ class ExitoTest(BocasBase):
         for nombre in NOMBRES:
             if nombre != "U":
                 self.assertNotIn("#123456", self.lee(nombre))
-        # The canvas of the joined mouth grows to contain the stroke.
+        # The canvas of the joined mouth grows to contain the stroke: mouth
+        # "U" spans x 416..448, the stroke reaches x 504.
         ancho_con = float(ET.fromstring(self.lee("U")).get("viewBox").split()[2])
         self.escribe_hoja(hoja())
         self.corre()
         ancho_sin = float(ET.fromstring(self.lee("U")).get("viewBox").split()[2])
-        self.assertGreaterEqual(ancho_con, ancho_sin)
+        self.assertGreater(ancho_con, ancho_sin)
+        self.assertGreaterEqual(ancho_con, 504 - 416)
 
     def test_writes_ten_mouths_in_reading_order(self):
         self.escribe_hoja(hoja())
@@ -553,6 +555,77 @@ class PurasTest(unittest.TestCase):
         self.assertEqual(bocas._fmt(12.0), "12")
         self.assertEqual(bocas._fmt(1.23456), "1.235")
         self.assertEqual(bocas._fmt(1e20).count("e"), 0)
+
+    @staticmethod
+    def _figuras(area_pequena):
+        """Ten 20x20 figures (median area 400, threshold 100) + one small."""
+        grupos = [
+            ((k * 100, 0, k * 100 + 20, 20), [f"f{k}"]) for k in range(10)
+        ]
+        # 1 unit wide, `area_pequena` tall, 5 units right of figure 2.
+        grupos.append(((225, 0, 226, area_pequena), ["trazo"]))
+        return grupos
+
+    def test_small_stroke_threshold_boundary(self):
+        # Median of [400]*10 + [a] is 400, threshold 100: strictly below joins.
+        for area, unido in ((99, True), (100, False), (101, False)):
+            with self.subTest(area=area):
+                resultado = bocas.unir_trazos_pequenos(self._figuras(area))
+                if unido:
+                    self.assertEqual(len(resultado), 10)
+                    caja, miembros = resultado[2]
+                    self.assertEqual(miembros, ["f2", "trazo"])
+                    self.assertEqual(caja, (200, 0, 226, 99))
+                else:
+                    self.assertEqual(len(resultado), 11)
+                    self.assertEqual(resultado, self._figuras(area))
+
+    def test_small_stroke_at_threshold_counts_as_extra_mouth(self):
+        # Through the public path: a stroke of exactly 25 % is an 11th group.
+        grupos = self._figuras(100)
+        with self.assertRaises(bocas.BocasError) as ctx:
+            bocas.asignar_nombres(grupos)
+        self.assertEqual(
+            str(ctx.exception), "La hoja tiene 11 bocas; se esperan 10"
+        )
+
+    def test_zero_median_merges_nothing(self):
+        # Five zero-area strokes out of nine groups: median 0, no merging.
+        lineas = [((k * 10, 50, k * 10 + 5, 50), [f"l{k}"]) for k in range(5)]
+        figuras = [((k * 100, 0, k * 100 + 20, 20), [f"f{k}"]) for k in range(4)]
+        grupos = lineas + figuras
+        self.assertEqual(bocas.unir_trazos_pequenos(grupos), grupos)
+
+    def test_no_small_groups_merges_nothing(self):
+        # All areas equal: none is under 25 % of the median.
+        grupos = [((k * 100, 0, k * 100 + 20, 20), [f"f{k}"]) for k in range(3)]
+        self.assertEqual(bocas.unir_trazos_pequenos(grupos), grupos)
+        self.assertEqual(bocas.unir_trazos_pequenos([]), [])
+
+    def test_small_stroke_joins_original_nearest_figure(self):
+        # Two strokes: the second is closer to the first stroke than to any
+        # figure, but still joins the nearest figure, never another stroke.
+        grupos = [
+            ((0, 0, 20, 20), ["a"]),
+            ((200, 0, 220, 20), ["b"]),
+            ((30, 0, 32, 2), ["s1"]),
+            ((35, 0, 37, 2), ["s2"]),
+        ]
+        resultado = bocas.unir_trazos_pequenos(grupos)
+        self.assertEqual(
+            resultado,
+            [((0, 0, 37, 20), ["a", "s1", "s2"]), ((200, 0, 220, 20), ["b"])],
+        )
+
+    def test_validation_path_used_by_generar_rejects_two_rows_of_three(self):
+        # generar._validar runs asignar_nombres(agrupar(listar_formas(...))).
+        raiz = bocas.parsear_hoja(hoja_filas([3, 3]).encode())
+        with self.assertRaises(bocas.BocasError) as ctx:
+            bocas.asignar_nombres(bocas.agrupar(bocas.listar_formas(raiz)))
+        self.assertEqual(
+            str(ctx.exception),
+            "La hoja no tiene 2 filas de 5 bocas: se detectaron 2 filas de 3",
+        )
 
 
 if __name__ == "__main__":

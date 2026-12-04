@@ -410,7 +410,12 @@ def _distancia(a, b):
 
 
 def unir_trazos_pequenos(grupos):
-    """Merge groups under 25 % of the median area into the nearest figure."""
+    """Merge groups under 25 % of the median area into the nearest figure.
+
+    Distance is measured to each figure's original box, so a small stroke
+    always joins the nearest non-small figure, never another small stroke,
+    and earlier merges do not pull later strokes toward the same figure.
+    """
     if not grupos:
         return grupos
     umbral = statistics.median(_area(c) for c, _ in grupos) * 0.25
