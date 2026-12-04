@@ -83,7 +83,7 @@ def _atributo(el, nombre, defecto=0.0):
     crudo = el.get(nombre)
     if crudo is None:
         return defecto
-    return _numero(crudo, f"{nombre} no numérico en <{_local(el.tag)}>")
+    return _numero(crudo, f"{nombre} en <{_local(el.tag)}>")
 
 
 def _numeros(texto, donde):
@@ -113,7 +113,7 @@ def _componer(p, c):
     )
 
 
-def _transform(texto):
+def _transform(texto, tag="g"):
     if texto is None or not texto.strip():
         return IDENTIDAD
     resultado = IDENTIDAD
@@ -123,7 +123,7 @@ def _transform(texto):
         if not m:
             if not texto[pos:].strip():
                 break
-            raise _Unsupported("transform ilegible")
+            raise _Unsupported(f"transform en <{tag}>")
         pos = m.end()
         nombre = m.group(1)
         donde = f"{nombre} en transform"
@@ -153,7 +153,7 @@ def _puntos_path(d):
     (a safe over-estimate). Supports M L H V C S Q T A Z, absolute and
     relative.
     """
-    donde = "d ilegible en <path>"
+    donde = "d en <path>"
     n = len(d)
     arity = {"M": 2, "L": 2, "H": 1, "V": 1, "C": 6, "S": 4, "Q": 4, "T": 2, "A": 7}
     pts = []
@@ -307,9 +307,10 @@ def _puntos_forma(el):
     texto = el.get("points")
     if texto is None or not texto.strip():
         return []
-    valores = _numeros(texto, f"points ilegible en <{tag}>")
+    donde = f"points en <{tag}>"
+    valores = _numeros(texto, donde)
     if len(valores) % 2:
-        raise _Unsupported(f"points ilegible en <{tag}>")
+        raise _Unsupported(donde)
     return list(zip(valores[0::2], valores[1::2]))
 
 
@@ -352,7 +353,7 @@ def listar_formas(raiz):
             # Ignored elements (defs, title, text...) never affect geometry,
             # so their transform is not evaluated.
             continue
-        m = _componer(padre, _transform(el.get("transform")))
+        m = _componer(padre, _transform(el.get("transform"), tag))
         if tag in SHAPES:
             puntos = _puntos_forma(el)
             if puntos:
