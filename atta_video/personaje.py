@@ -32,12 +32,28 @@ def _is_point(value):
 def _is_outside(base, rel):
     if os.path.isabs(rel):
         return True
-    real_base = os.path.realpath(base)
-    real = os.path.realpath(os.path.join(base, rel))
-    return os.path.commonpath([real_base, real]) != real_base
+    try:
+        real_base = os.path.realpath(base)
+        real = os.path.realpath(os.path.join(base, rel))
+    except (ValueError, OSError):
+        # Unresolvable path (e.g. embedded NUL): cannot name a file, so the
+        # existence check reports it as missing.
+        return False
+    try:
+        return os.path.commonpath([real_base, real]) != real_base
+    except ValueError:
+        # Different drives on Windows: the path is outside the folder.
+        return True
 
 
-def _check_file(base, rel, subject, plural, image):
+def _exists(base, rel):
+    try:
+        return os.path.isfile(os.path.join(base, rel))
+    except (ValueError, OSError):
+        return False
+
+
+def _check_file(base, rel, subject, *, plural=False, image=True):
     """Return the error line for a referenced file, or None when it is fine.
 
     `subject` is the part ("La pose X"); `plural` picks the verb form.
@@ -49,7 +65,7 @@ def _check_file(base, rel, subject, plural, image):
         )
     if image and not rel.lower().endswith(IMAGE_EXTENSIONS):
         return f"{subject} usa {rel}, que no es SVG ni PNG"
-    if not os.path.isfile(os.path.join(base, rel)):
+    if not _exists(base, rel):
         return f"{subject} {verb} a {rel}, que no existe"
     return None
 
@@ -82,7 +98,7 @@ def _check_pose(base, pose, errores):
     if not isinstance(archivo, str):
         errores.append(f"La pose {nombre} no indica su archivo")
     else:
-        error = _check_file(base, archivo, f"La pose {nombre}", False, True)
+        error = _check_file(base, archivo, f"La pose {nombre}")
         if error:
             errores.append(error)
     if not _is_point(pose.get("boca")):
@@ -125,7 +141,7 @@ def validar_personaje(ruta):
         if not isinstance(rel, str):
             errores.append(f"Falta la boca {clave}")
             continue
-        error = _check_file(ruta, rel, f"La boca {clave}", False, True)
+        error = _check_file(ruta, rel, f"La boca {clave}")
         if error:
             errores.append(error)
 
@@ -133,13 +149,13 @@ def validar_personaje(ruta):
     if not isinstance(ojos, str):
         errores.append("Falta la imagen de ojos cerrados")
     else:
-        error = _check_file(ruta, ojos, "Los ojos cerrados", True, True)
+        error = _check_file(ruta, ojos, "Los ojos cerrados", plural=True)
         if error:
             errores.append(error)
 
     voz = data.get("voz")
     if isinstance(voz, str):
-        error = _check_file(ruta, voz, "La voz", False, False)
+        error = _check_file(ruta, voz, "La voz", image=False)
         if error:
             errores.append(error)
     return res
