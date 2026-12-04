@@ -52,7 +52,8 @@ PROMPTS = {
         " mouth shapes arranged in 2 rows of 5, evenly spaced, not touching"
         " each other, flat vector art on a transparent background. Top row,"
         " left to right: A, E, I, O, U. Bottom row, left to right:"
-        " MBP, FV, L, S, R. Mouths only, no face, no text, no labels."
+        " MBP, FV, L, S, R. The 10 mouths are separate shapes, never joined."
+        " Mouths only, no face, no text, no labels, no numbers."
     ),
     "manos": (
         "Hand sheet for a cartoon character: separate hand poses (open palm,"
