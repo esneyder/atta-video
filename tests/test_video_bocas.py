@@ -179,8 +179,9 @@ class LineaTest(unittest.TestCase):
                         r = linea([palabra(texto, inicio, fin)])
                         tope = math.floor(12 * (fin - inicio))
                         dentro = [e for e in r if inicio <= e[0] <= fin]
-                        if inicio > 0:
-                            dentro = [e for e in dentro if e[0] != 0.0]
+                        if r[0] == [0.0, SILENCIO]:
+                            # Leading silence of the scene, not part of the word.
+                            dentro = [e for e in dentro if e is not r[0]]
                         self.assertLessEqual(len(dentro), tope)
                         for t, b in r:
                             self.assertIn(b, BOCAS + (SILENCIO,))
@@ -423,7 +424,7 @@ class ComandoTest(Base):
         code, out, err = run(["video", "voz", "/no/existe"])
         self.assertEqual((code, out), (1, ""))
         self.assertIn("No existe la carpeta de video", err)
-        code, out, err = run(["video", "nuevo"])
+        code, out, err = run(["video", "nuevo", "--personaje", "luna"])
         self.assertEqual(code, 2)
         self.assertIn("falta el nombre del video", err)
 
