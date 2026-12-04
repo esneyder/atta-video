@@ -206,6 +206,7 @@ class SpanishOutputTest(unittest.TestCase):
                 ["personaje", "listar", "--help"],
                 ["video", "--help"],
                 ["video", "voz", "--help"],
+                ["video", "bocas", "--help"],
             ):
                 with self.subTest(argv=argv, columns=columns):
                     old = os.environ.get("COLUMNS")
@@ -241,6 +242,9 @@ class SpanishOutputTest(unittest.TestCase):
             ["--version=x"],
             ["video", "voz"],
             ["video", "voz", "videos/demo", "--bogus"],
+            ["video", "bocas"],
+            ["video", "bocas", "videos/demo", "--bogus"],
+            ["video", "bocas", "videos/demo", "extra"],
         ):
             with self.subTest(argv=argv):
                 code, out, err = run(argv)
@@ -275,6 +279,32 @@ class HojaInterceptTest(unittest.TestCase):
         self.assertEqual((code, out), (1, ""))
         self.assertNotIn("Comando desconocido", err)
         self.assertIn("No existe la carpeta de video", err)
+
+    def test_video_bocas_passes_interception(self):
+        code, out, err = run(["video", "bocas", "/no/existe"])
+        self.assertEqual((code, out), (1, ""))
+        self.assertNotIn("Comando desconocido", err)
+        self.assertIn("No existe la carpeta de video", err)
+
+    def test_video_help_lists_bocas(self):
+        code, out, err = run(["video", "--help"])
+        self.assertIn("{nuevo,voz,bocas}", out)
+
+    def test_video_bocas_help_and_usage(self):
+        code, out, err = run(["video", "bocas", "--help"])
+        self.assertEqual(code, 0)
+        self.assertIn("Genera la línea de tiempo de bocas de cada escena.", out)
+        self.assertIn("carpeta", out)
+        code, out, err = run(["video", "bocas"])
+        self.assertEqual((code, out), (2, ""))
+        self.assertIn(
+            "falta la carpeta del video."
+            " Escribe: atta-video video bocas videos/<nombre>",
+            err,
+        )
+        code, out, err = run(["video", "bocas", "videos/demo", "extra"])
+        self.assertEqual(code, 2)
+        self.assertIn("argumentos no reconocidos", err)
 
     def test_hoja_passes_interception_with_valued_option(self):
         code, out, err = run(["personaje", "hoja", "/no/existe", "--pose", "x"])
