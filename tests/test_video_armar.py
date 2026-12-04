@@ -189,6 +189,16 @@ class Orden(Base):
                 err = self.assertFalla("personaje.json")
                 self.assertIn("no se encuentra la imagen".lower(), err.lower())
 
+    def test_imagen_enlazada_fuera_del_personaje(self):
+        self.escena(1)
+        escribir("secreto/clave.txt", "no copiar")
+        os.remove("personajes/luna/poses/frente.svg")
+        os.symlink(os.path.abspath("secreto/clave.txt"),
+                   "personajes/luna/poses/frente.svg")
+        err = self.assertFalla("frente.svg")
+        self.assertIn("personajes/luna/personaje.json", err)
+        self.assertFalse(os.path.exists("videos/demo/personaje"))
+
     def test_acento_invalido_se_reporta_antes_que_la_voz(self):
         self.config(color_acento="red")
         err = self.assertFalla("color_acento")
@@ -207,22 +217,81 @@ class Feliz(Base):
         self.escena(1)
         self.escena(2, palabras=[{"palabra": "adiós", "inicio": 0.2, "fin": 0.9}])
 
-    def test_genera_y_prefijo_de_rutas(self):
+    def test_genera_y_copia_las_imagenes_dentro_del_video(self):
         code, out, err = self.armar()
         self.assertEqual((code, err), (0, ""))
         self.assertEqual(out, "Video armado en videos/demo/index.html\n")
         html = self.html()
+        self.assertNotIn("../", html)
         srcs = re.findall(r'<img[^>]* src="([^"]*)"', html)
         self.assertTrue(srcs)
         for s in srcs:
-            self.assertTrue(s.startswith("../../personajes/luna/"), s)
-            self.assertTrue(os.path.isfile(os.path.join("videos/demo", s)), s)
-        self.assertIn("../../personajes/luna/poses/frente.svg", html)
-        self.assertIn("../../personajes/luna/bocas/A.svg", html)
-        self.assertIn("../../personajes/luna/bocas/U.svg", html)
-        self.assertIn("../../personajes/luna/ojos/cerrados.svg", html)
+            self.assertTrue(s.startswith("personaje/"), s)
+            copia = os.path.join("videos/demo", s)
+            self.assertTrue(os.path.isfile(copia), s)
+            origen = os.path.join("personajes/luna", s[len("personaje/"):])
+            with open(copia, "rb") as a, open(origen, "rb") as b:
+                self.assertEqual(a.read(), b.read(), s)
+        for ruta in ("poses/frente.svg", "bocas/A.svg", "bocas/U.svg",
+                     "ojos/cerrados.svg"):
+            self.assertIn(f'src="personaje/{ruta}"', html)
         self.assertNotIn("poses/lado.svg", html)
         self.assertNotIn("ClonAI", html)
+        # Only the images the video uses are copied.
+        self.assertFalse(os.path.exists("videos/demo/personaje/bocas/E.svg"))
+        self.assertFalse(os.path.exists("videos/demo/personaje/personaje.json"))
+        self.assertEqual(
+            [n for n in os.listdir("videos/demo") if n.startswith(".")], [])
+
+    def test_rearmar_reemplaza_la_copia_anterior(self):
+        escribir("videos/demo/personaje/viejo.svg")
+        self.armar()
+        escribir("personajes/luna/bocas/A.svg", "nueva")
+        code, _, _ = self.armar()
+        self.assertEqual(code, 0)
+        self.assertFalse(os.path.exists("videos/demo/personaje/viejo.svg"))
+        with open("videos/demo/personaje/bocas/A.svg", encoding="utf-8") as f:
+            self.assertEqual(f.read(), "nueva")
+        self.assertEqual(
+            [n for n in os.listdir("videos/demo") if n.startswith(".")], [])
+
+    def test_copia_fallida_conserva_index_y_copia_anteriores(self):
+        escribir("videos/demo/index.html", "viejo")
+        escribir("videos/demo/personaje/viejo.svg", "v")
+        with mock.patch("shutil.copyfile",
+                        side_effect=PermissionError(13, "Permission denied")):
+            code, out, err = self.armar()
+        self.assertEqual((code, out), (1, ""))
+        self.assertIn("videos/demo/personaje", err)
+        self.assertIn("Permission denied", err)
+        self.assertIn("revisa los permisos", err)
+        self.assertNotIn("Traceback", err)
+        self.assertEqual(self.html(), "viejo")
+        self.assertEqual(os.listdir("videos/demo/personaje"), ["viejo.svg"])
+        self.assertEqual(sorted(os.listdir("videos/demo")),
+                         ["config.json", "index.html", "personaje", "voz"])
+
+    def test_escritura_fallida_restaura_la_copia_anterior(self):
+        escribir("videos/demo/index.html", "viejo")
+        escribir("videos/demo/personaje/viejo.svg", "v")
+        with mock.patch("os.replace",
+                        side_effect=PermissionError(13, "Permission denied")):
+            code, _, err = self.armar()
+        self.assertEqual(code, 1)
+        self.assertIn("index.html", err)
+        self.assertEqual(self.html(), "viejo")
+        self.assertEqual(os.listdir("videos/demo/personaje"), ["viejo.svg"])
+        self.assertEqual(sorted(os.listdir("videos/demo")),
+                         ["config.json", "index.html", "personaje", "voz"])
+
+    def test_copia_anterior_que_es_un_enlace(self):
+        escribir("fuera/conservar.svg", "c")
+        os.symlink(os.path.abspath("fuera"), "videos/demo/personaje")
+        code, _, _ = self.armar()
+        self.assertEqual(code, 0)
+        self.assertFalse(os.path.islink("videos/demo/personaje"))
+        self.assertTrue(os.path.isfile("videos/demo/personaje/poses/frente.svg"))
+        self.assertEqual(os.listdir("fuera"), ["conservar.svg"])
 
     def test_contrato_de_hyperframes(self):
         # `hyperframes check` fails on a root without a timeline registration
