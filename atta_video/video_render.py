@@ -1,0 +1,206 @@
+"""`video render`: export the final 1080x1920 mp4 of an assembled video.
+
+Pipeline, stopping at the first stage that fails:
+
+1. `hyperframes check`
+2. `hyperframes snapshot`
+3. `hyperframes render` to a temporary file inside `out/`; the resolution comes
+   from the composition (`data-width`/`data-height`), never from CLI flags
+4. `ffmpeg` with `loudnorm` (video copied, not re-encoded) to a second temporary
+5. `ffprobe` verifies 1080x1920 and reads the duration
+6. `os.replace` moves the result to `out/<nombre>.mp4`
+
+Temporaries are always removed, and a previous mp4 is never touched on error.
+The `hyperframes` subcommands and flags live in the constants below; they were
+checked against HyperFrames 0.10.15 (`render` takes no size flags).
+"""
+
+import errno
+import json
+import math
+import os
+import shutil
+import subprocess
+
+from atta_video.doctor import INSTALAR_HYPERFRAMES
+from atta_video.video_nuevo import _consejo, _corto, _err, _motivo, _mostrar
+from atta_video.video_voz import INSTALAR, _isdir, _isfile
+
+ANCHO = 1080
+ALTO = 1920
+HYPERFRAMES_CHECK = ("hyperframes", "check")
+HYPERFRAMES_SNAPSHOT = ("hyperframes", "snapshot")
+HYPERFRAMES_RENDER = ("hyperframes", "render")
+OPCION_SALIDA = "--output"
+FILTRO_AUDIO = "loudnorm=I=-16:TP=-1.5:LRA=11"
+TIMEOUT_ETAPA = 1800
+TIMEOUT_PROBE = 60
+# How much of a failing tool's output reaches stderr.
+MAX_LINEAS = 20
+MAX_LINEA = 500
+MOTIVOS = {
+    errno.EPERM: "operación no permitida",
+    errno.ENOENT: "no existe",
+    errno.EACCES: "permiso denegado",
+    errno.ENOSPC: "no queda espacio en el disco",
+    errno.EROFS: "sistema de archivos de solo lectura",
+}
+HERRAMIENTAS = (
+    ("hyperframes", INSTALAR_HYPERFRAMES),
+    ("ffmpeg", INSTALAR["ffmpeg"]),
+    ("ffprobe", INSTALAR["ffmpeg"]),
+)
+
+
+class Fallo(Exception):
+    """A user-facing error message; the command exits with code 1."""
+
+
+def _ejecutar(argv, nombre, timeout, salida=None):
+    try:
+        res = subprocess.run(
+            argv, capture_output=True, text=True, errors="replace", timeout=timeout
+        )
+    except subprocess.TimeoutExpired:
+        raise Fallo(
+            f"{nombre} no terminó en {timeout} s;"
+            " revisa la instalación y vuelve a ejecutar"
+        ) from None
+    except OSError as exc:
+        raise Fallo(
+            f"no se pudo ejecutar {nombre}: {_motivo_es(exc)};"
+            " revisa la instalación y vuelve a ejecutar"
+        ) from None
+    if res.returncode != 0 or (salida is not None and not _isfile(salida)):
+        raise Fallo(
+            f"{nombre} falló (código {res.returncode});"
+            " revisa la instalación y vuelve a ejecutar"
+            + _detalle((res.stdout or "") + "\n" + (res.stderr or ""))
+        )
+    return res.stdout or ""
+
+
+def _detalle(texto):
+    """The tool's own output, one indented line each, so the user sees why."""
+    lineas = [linea for linea in texto.splitlines() if linea.strip()]
+    if not lineas:
+        return ""
+    mostradas = [
+        "  " + _corto(linea.rstrip(), MAX_LINEA) for linea in lineas[:MAX_LINEAS]
+    ]
+    if len(lineas) > MAX_LINEAS:
+        mostradas.append(f"  … ({len(lineas) - MAX_LINEAS} líneas más)")
+    return "\n" + "\n".join(mostradas)
+
+
+def _motivo_es(exc):
+    return MOTIVOS.get(exc.errno) or _motivo(exc)
+
+
+def _medir(ruta):
+    """Return the duration in seconds after checking the video is 1080x1920."""
+    argv = [
+        "ffprobe", "-v", "error", "-select_streams", "v:0",
+        "-show_entries", "stream=width,height:format=duration",
+        "-of", "json", ruta,
+    ]
+    texto = _ejecutar(argv, "ffprobe", TIMEOUT_PROBE)
+    malo = Fallo(
+        "ffprobe no devolvió datos válidos del video;"
+        " revisa la instalación y vuelve a ejecutar"
+    )
+    try:
+        datos = json.loads(texto)
+        flujo = datos["streams"][0]
+        ancho, alto = flujo["width"], flujo["height"]
+        duracion = float(datos["format"]["duration"])
+    except (ValueError, KeyError, IndexError, TypeError, RecursionError):
+        raise malo from None
+    if not math.isfinite(duracion) or duracion < 0:
+        raise malo
+    if (ancho, alto) != (ANCHO, ALTO):
+        raise Fallo(
+            f"El video exportado mide {_corto(str(ancho))}×{_corto(str(alto))}"
+            f" y se esperaba {ANCHO}×{ALTO}; no se publicó el mp4."
+            " Revisa la composición y vuelve a ejecutar"
+        )
+    return duracion
+
+
+def _quitar(*rutas):
+    for ruta in rutas:
+        try:
+            os.remove(ruta)
+        except OSError:
+            pass
+
+
+def _exportar(carpeta, nombre, mostrada):
+    salida = os.path.join(carpeta, "out")
+    try:
+        os.makedirs(salida, exist_ok=True)
+    except OSError as exc:
+        raise Fallo(
+            f"No se pudo crear {mostrada}/out: {_motivo_es(exc)};"
+            f" {_consejo(exc)} y vuelve a ejecutar"
+        ) from None
+    pid = os.getpid()
+    bruto = os.path.join(salida, f".{nombre}.{pid}.render.mp4")
+    final = os.path.join(salida, f".{nombre}.{pid}.final.mp4")
+    destino = os.path.join(salida, f"{nombre}.mp4")
+    try:
+        _ejecutar([*HYPERFRAMES_CHECK, carpeta], "hyperframes check", TIMEOUT_ETAPA)
+        _ejecutar(
+            [*HYPERFRAMES_SNAPSHOT, carpeta], "hyperframes snapshot", TIMEOUT_ETAPA
+        )
+        _ejecutar(
+            [*HYPERFRAMES_RENDER, carpeta, OPCION_SALIDA, bruto],
+            "hyperframes render", TIMEOUT_ETAPA, bruto,
+        )
+        _ejecutar(
+            [
+                "ffmpeg", "-y", "-i", bruto, "-c:v", "copy",
+                "-af", FILTRO_AUDIO, "-c:a", "aac", final,
+            ],
+            "ffmpeg", TIMEOUT_ETAPA, final,
+        )
+        duracion = _medir(final)
+        try:
+            os.replace(final, destino)
+        except OSError as exc:
+            raise Fallo(
+                f"No se pudo escribir {mostrada}/out/{_mostrar(nombre)}.mp4:"
+                f" {_motivo_es(exc)}; {_consejo(exc)} y vuelve a ejecutar"
+            ) from None
+        return duracion
+    finally:
+        _quitar(bruto, final)
+
+
+def video_render(carpeta):
+    base = carpeta.rstrip("/") or carpeta
+    mostrada = _mostrar(base)
+    if not _isdir(carpeta):
+        return _err(
+            f"No existe la carpeta de video {_mostrar(carpeta)}. Créala con:"
+            " atta-video video nuevo <nombre> --personaje <personaje>"
+        )
+    if not _isfile(os.path.join(carpeta, "index.html")):
+        return _err(
+            f"Falta armar el video. Ejecuta: atta-video video armar {mostrada}"
+        )
+    faltan = [
+        f"Falta {nombre}. Instálalo con: {instalar} y vuelve a ejecutar"
+        for nombre, instalar in HERRAMIENTAS
+        if shutil.which(nombre) is None
+    ]
+    if faltan:
+        return _err("\n".join(faltan))
+    nombre = os.path.basename(base)
+    try:
+        duracion = _exportar(carpeta, nombre, mostrada)
+    except Fallo as exc:
+        return _err(str(exc))
+    ruta = "/".join([mostrada, "out", f"{_mostrar(nombre)}.mp4"])
+    print(f"Video listo: {ruta} ({duracion:.1f} s)")
+    return 0

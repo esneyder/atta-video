@@ -2,12 +2,14 @@ import contextlib
 import io
 import json
 import os
+import re
 import tempfile
 import unittest
 from unittest import mock
 
+from atta_video import ejemplo
 from atta_video.cli import main
-from atta_video.personaje import validar_personaje
+from atta_video.personaje import BOCAS, SILENCIO, validar_personaje
 
 
 def run(argv):
@@ -146,6 +148,128 @@ class CrearTest(InTempDir):
             code, out, err = run(["personaje", "crear", "luna"])
         self.assertEqual(code, 1)
         self.assertEqual(os.listdir("personajes"), ["otro"])
+
+
+def leer(path):
+    with open(path, encoding="utf-8") as f:
+        return f.read()
+
+
+class DibujoTest(InTempDir):
+    def setUp(self):
+        super().setUp()
+        code, out, err = run(["personaje", "crear", "luna"])
+        self.assertEqual(code, 0, err)
+        self.dir = "personajes/luna"
+        self.claves = BOCAS + (SILENCIO,)
+
+    def svgs(self):
+        return sorted(n for n in os.listdir(self.dir) if n.endswith(".svg"))
+
+    def test_ejemplo_svg_sin_texto(self):
+        esperados = sorted(
+            ["pose_frente.svg", "pose_perfil.svg", "ojos_cerrados.svg"]
+            + [f"boca_{c}.svg" for c in self.claves]
+        )
+        self.assertEqual(self.svgs(), esperados)
+        for nombre in esperados:
+            with self.subTest(nombre=nombre):
+                texto = leer(os.path.join(self.dir, nombre))
+                self.assertTrue(texto.startswith("<svg"), texto)
+                self.assertIsNone(re.search(r"<(text|tspan)", texto, re.I))
+
+    def test_bocas_distintas_y_silencio(self):
+        self.assertEqual(len(self.claves), 11)
+        contenidos = [
+            leer(os.path.join(self.dir, f"boca_{c}.svg")) for c in self.claves
+        ]
+        self.assertEqual(len(set(contenidos)), 11)
+
+    def test_bocas_mismo_lienzo_y_poses_64(self):
+        for c in self.claves:
+            with self.subTest(boca=c):
+                texto = leer(os.path.join(self.dir, f"boca_{c}.svg"))
+                self.assertIn('width="16" height="16"', texto)
+                self.assertIn('viewBox="0 0 16 16"', texto)
+        for pose in ("frente", "perfil"):
+            with self.subTest(pose=pose):
+                texto = leer(os.path.join(self.dir, f"pose_{pose}.svg"))
+                self.assertIn('width="64" height="64"', texto)
+
+    def test_geometria_fija(self):
+        self.assertEqual(ejemplo.BOCA_FRENTE, {"x": 32, "y": 44})
+        self.assertEqual(ejemplo.BOCA_PERFIL, {"x": 38, "y": 44})
+        self.assertEqual(ejemplo.OJOS_FRENTE, {"x": 24, "y": 24})
+        self.assertEqual(ejemplo.OJOS_PERFIL, {"x": 30, "y": 24})
+        with open(os.path.join(self.dir, "personaje.json"), encoding="utf-8") as f:
+            poses = {p["nombre"]: p for p in json.load(f)["poses"]}
+        self.assertEqual(poses["frente"]["boca"], ejemplo.BOCA_FRENTE)
+        self.assertEqual(poses["perfil"]["boca"], ejemplo.BOCA_PERFIL)
+        self.assertEqual(poses["frente"]["ojos"], ejemplo.OJOS_FRENTE)
+        self.assertEqual(poses["perfil"]["ojos"], ejemplo.OJOS_PERFIL)
+
+    def test_hoja_bocas_dentro_de_la_cara(self):
+        code, out, err = run(["personaje", "hoja", "personajes/luna"])
+        self.assertEqual(code, 0)
+        self.assertRegex(out, r"Hoja escrita: .* \(22 celdas\)")
+        self.assertEqual(err, "")
+        html = leer("personajes/luna/hoja.html")
+        caras = {"frente": ejemplo.CARA_FRENTE, "perfil": ejemplo.CARA_PERFIL}
+        bocas = {"frente": ejemplo.BOCA_FRENTE, "perfil": ejemplo.BOCA_PERFIL}
+        patron = r'<img src="boca_[^"]*" alt="(\w+) · ([^"]*)"([^>]*)>'
+        vistas = 0
+        for m in re.finditer(patron, html):
+            pose, clave, attrs = m.groups()
+            if clave not in BOCAS:
+                continue
+            est = re.search(r"left:([\d.]+)px;top:([\d.]+)px", attrs)
+            self.assertIsNotNone(est, attrs)
+            self.assertNotIn("translate", attrs)
+            dim = re.search(r'width="([\d.]+)" height="([\d.]+)"', attrs)
+            self.assertIsNotNone(dim, attrs)
+            left, top = float(est.group(1)), float(est.group(2))
+            ancho, alto = float(dim.group(1)), float(dim.group(2))
+            right, bottom = left + ancho, top + alto
+            x0, y0, x1, y1 = caras[pose]
+            self.assertTrue(
+                x0 <= left and y0 <= top and right <= x1 and bottom <= y1,
+                (pose, clave, left, top, right, bottom),
+            )
+            punto = bocas[pose]
+            self.assertEqual(left + ancho / 2, punto["x"], (pose, clave))
+            self.assertEqual(top + alto / 2, punto["y"], (pose, clave))
+            vistas += 1
+        self.assertEqual(vistas, 20)
+
+    def test_poses_ojos_abiertos_sin_boca(self):
+        ojos = {"frente": ejemplo.OJOS_FRENTE, "perfil": ejemplo.OJOS_PERFIL}
+        for pose, punto in ojos.items():
+            with self.subTest(pose=pose):
+                texto = leer(os.path.join(self.dir, f"pose_{pose}.svg"))
+                etiquetas = set(re.findall(r"<(\w+)", texto))
+                # Only the body (rect) and the open eyes (circle): no mouth
+                # shape (path, ellipse, line, polygon...) is drawn.
+                self.assertEqual(etiquetas, {"svg", "rect", "circle"}, texto)
+                centros = re.findall(
+                    r'<circle cx="([\d.]+)" cy="([\d.]+)"', texto
+                )
+                esperados = {
+                    (punto["x"] + 4, punto["y"] + 4),
+                    (punto["x"] + 12, punto["y"] + 4),
+                }
+                self.assertEqual(
+                    {(float(x), float(y)) for x, y in centros}, esperados
+                )
+
+    def test_dibujos_de_boca_cubren_bocas(self):
+        self.assertEqual(set(ejemplo._BOCAS), set(BOCAS))
+        self.assertNotIn(SILENCIO, ejemplo._BOCAS)
+
+    def test_validar_ejemplo_dibujado(self):
+        code, out, err = run(["personaje", "validar", "personajes/luna"])
+        self.assertEqual(code, 0)
+        self.assertEqual(err, "")
+        self.assertEqual(out, "Personaje válido: luna (2 poses, 10 bocas)\n")
 
 
 class ListarTest(InTempDir):

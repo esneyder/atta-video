@@ -153,6 +153,33 @@ una tras otra y cada una dura hasta el fin de su última palabra más 0,5 s.
 - Éxito: `Video armado en videos/demo/index.html`. Exportar el mp4 no forma
   parte de este comando. Código en `atta_video/video_armar.py`.
 
+## Exportar el mp4 final
+
+```
+atta-video video render videos/demo
+```
+
+Deja `videos/demo/out/demo.mp4` en 1080×1920 con el audio normalizado
+(`loudnorm`, el video se copia sin recodificar). Hay que ejecutar antes
+`video armar`. Pasos, en este orden, y se detiene en el primero que falle:
+
+1. `hyperframes check`.
+2. `hyperframes snapshot`.
+3. `hyperframes render` a un archivo temporal en `out/`; la resolución
+   1080×1920 la fija la composición que arma `video armar`.
+4. `ffmpeg` normaliza el audio.
+5. `ffprobe` comprueba que mide 1080×1920 y lee la duración.
+6. El resultado reemplaza `out/demo.mp4`.
+
+- Éxito: `Video listo: videos/demo/out/demo.mp4 (12.4 s)`.
+- Si el video no está armado (no hay `index.html`) muestra `Falta armar el
+  video. Ejecuta: atta-video video armar videos/demo` y termina con código 1.
+- Si falta `hyperframes`, `ffmpeg` o `ffprobe`, indica cómo instalarlo.
+- Si una etapa falla, muestra la salida de la herramienta debajo del error,
+  una línea por renglón (hasta 20 líneas de 500 caracteres).
+- Si algo falla, un `demo.mp4` anterior no se toca y no quedan temporales.
+  Código en `atta_video/video_render.py`.
+
 ## Recortar una hoja de bocas
 
 ```
@@ -177,7 +204,8 @@ Crea un estilo de Recraft con 1 a 5 imágenes de referencia (`.png`, `.jpg` o
 `.jpeg`, máximo 5 MB cada una), guarda su id en `personaje.json` como
 `estilo_recraft` e imprime `Estilo de Recraft creado: <id>`. Cuesta créditos de
 Recraft y necesita `RECRAFT_API_KEY` en el entorno; la clave nunca se muestra ni
-se guarda.
+se guarda. El estilo se crea con el modelo vectorial `recraftv4_styles_vector`,
+el mismo que usa `personaje generar`.
 
 - Si el personaje ya tiene `estilo_recraft`, se detiene antes de llamar a
   Recraft (sin gastar créditos), muestra `El personaje luna ya tiene estilo de
@@ -186,6 +214,46 @@ se guarda.
 - Con `--reemplazar` crea el estilo nuevo, guarda su id e imprime
   `Estilo de Recraft creado: <id nuevo> (reemplaza a <id anterior>)`. El estilo
   anterior sigue en tu cuenta de Recraft.
+
+## Generar hojas de bocas y manos con Recraft
+
+```
+atta-video personaje generar bocas personajes/luna
+atta-video personaje generar manos personajes/luna
+```
+
+Genera con Recraft una hoja SVG con el estilo guardado en `estilo_recraft`:
+`bocas` pide 10 bocas en 2 filas de 5 (`A E I O U` / `mbp FV L S r`) y `manos`
+una hoja de manos. La guarda en `personajes/luna/generado/bocas-1.svg` (o
+`manos-1.svg`) e imprime:
+
+```
+Hoja generada: personajes/luna/generado/bocas-1.svg. Recórtala con: atta-video personaje bocas personajes/luna personajes/luna/generado/bocas-1.svg
+```
+
+Cada generación usa el primer número libre (`bocas-2.svg`, `manos-2.svg`…) y
+nunca sobrescribe una hoja anterior. Si la carpeta tiene espacios, las rutas de
+la pista «Recórtala con» salen entre comillas para copiarlas tal cual. Cuesta créditos de Recraft y necesita
+`RECRAFT_API_KEY` en el entorno; la clave nunca se muestra ni se guarda.
+`personaje.json` no cambia. Antes de guardarla comprueba que la hoja es un SVG
+que `personaje bocas` acepta; si algo falla no deja ningún archivo a medias.
+Errores (código 1):
+
+- `El personaje luna no tiene estilo de Recraft. Créalo con: atta-video
+  personaje estilo personajes/luna <imágenes>` (no llama a Recraft).
+- `Recraft rechazó la solicitud: <mensaje de Recraft>. Si el estilo se creó con
+  una versión anterior, recréalo con: atta-video personaje estilo
+  personajes/luna <imágenes> --reemplazar` (un estilo creado antes de usar el
+  modelo vectorial puede no servir para generar). La pista de `--reemplazar`
+  solo aparece con los códigos 400, 404 y 422; con otros (clave, créditos,
+  límites) el mensaje termina en `<mensaje de Recraft>`.
+- `Recraft respondió <código>: es un fallo de Recraft; la hoja pudo costar
+  créditos; revísalo en tu cuenta de Recraft antes de volver a ejecutar` (5xx).
+- `Recraft no devolvió una hoja SVG válida: <motivo>; la hoja pudo costar
+  créditos; revísalo en tu cuenta de Recraft antes de volver a ejecutar`.
+- `No se pudo descargar la hoja de Recraft: la hoja se generó y pudo costar
+  créditos; revísalo en tu cuenta de Recraft antes de volver a ejecutar` (la
+  descarga falla, redirige o tarda más de 2 minutos en total).
 
 ## Formato de personaje
 
@@ -212,6 +280,13 @@ Cada pose de `personaje.json` puede traer tres campos opcionales:
 **Anclaje de la boca:** el centro de la imagen de la boca se dibuja en el punto
 `boca` de la pose, multiplicada por su `escala`. Los ojos cerrados siguen
 usando el punto `ojos` sin escala.
+
+Los puntos `boca` y `ojos` son píxeles de la imagen de la pose. `video armar`
+dibuja la pose entera y centrada en el cuadro vertical de 1080×1920, y aplica
+la misma escala y el mismo desplazamiento a esos puntos y a las imágenes de
+boca y ojos, así que no hay que recalibrarlos al cambiar de formato. Si no
+puede leer el tamaño de la pose (PNG o SVG con `width`/`height` o `viewBox`),
+usa los puntos tal cual, como píxeles del cuadro.
 
 `personaje validar` sigue exigiendo `bocas.silencio`, `bocas.r` y
 `ojos_cerrados` aunque todas las poses usen estos campos. Errores (código 1):
