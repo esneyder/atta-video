@@ -84,5 +84,48 @@ class CliTest(unittest.TestCase):
         self.assertEqual(err, "Comando desconocido: foo\n")
 
 
+class PersonajeCliTest(unittest.TestCase):
+    def test_validar_passes_interception(self):
+        code, out, err = run(["personaje", "validar", "a/b/c"])
+        self.assertEqual(code, 1)
+        self.assertNotIn("Comando desconocido", err)
+        self.assertEqual(err, "La carpeta a/b/c no existe\n")
+
+    def test_validar_help(self):
+        code, out, err = run(["personaje", "validar", "--help"])
+        self.assertEqual(code, 0)
+        self.assertIn("ruta", out)
+        self.assertEqual(err, "")
+
+    def test_group_help_lists_validar(self):
+        code, out, err = run(["personaje", "--help"])
+        self.assertEqual(code, 0)
+        self.assertIn("validar", out)
+
+    def test_group_alone_prints_help(self):
+        code, out, err = run(["personaje"])
+        self.assertEqual(code, 0)
+        self.assertIn("validar", out)
+        self.assertEqual(err, "")
+
+    def test_other_second_words_still_unknown(self):
+        for argv, word in (
+            (["personaje", "foo"], "foo"),
+            (["video", "validar"], "validar"),
+            (["video", "foo"], "foo"),
+        ):
+            with self.subTest(argv=argv):
+                code, out, err = run(argv)
+                self.assertEqual(code, 2)
+                self.assertEqual(out, "")
+                self.assertEqual(err, f"Comando desconocido: {word}\n")
+
+    def test_validar_without_ruta(self):
+        code, out, err = run(["personaje", "validar"])
+        self.assertEqual(code, 2)
+        self.assertEqual(out, "")
+        self.assertNotIn("Comando desconocido", err)
+
+
 if __name__ == "__main__":
     unittest.main()

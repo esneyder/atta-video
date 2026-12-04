@@ -1,0 +1,331 @@
+import contextlib
+import io
+import json
+import os
+import tempfile
+import unittest
+
+from atta_video.cli import main
+from atta_video.personaje import BOCAS, validar_personaje
+
+VOCALES = ["r", "A", "E", "I", "O", "U", "mbp", "FV", "L", "S"]
+
+
+def run(argv):
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        try:
+            code = main(argv)
+        except SystemExit as exc:
+            code = exc.code
+    return code, out.getvalue(), err.getvalue()
+
+
+def touch(base, rel):
+    path = os.path.join(base, rel)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "wb") as f:
+        f.write(b"x")
+
+
+def pose(nombre, archivo=None):
+    return {
+        "nombre": nombre,
+        "archivo": archivo or f"poses/{nombre}.svg",
+        "boca": {"x": 1, "y": 2},
+        "ojos": {"x": 3, "y": 4},
+    }
+
+
+def datos(poses=None):
+    return {
+        "nombre": "Luna",
+        "poses": [pose("saluda"), pose("camina")] if poses is None else poses,
+        "bocas": {k: f"bocas/{k}.svg" for k in VOCALES + ["silencio"]},
+        "ojos_cerrados": "partes/ojos_cerrados.svg",
+    }
+
+
+def crear(base, data, voz_archivo=False, omitir=()):
+    """Write personaje.json and every referenced file except `omitir`."""
+    with open(os.path.join(base, "personaje.json"), "w", encoding="utf-8") as f:
+        json.dump(data, f)
+    refs = []
+    for p in data.get("poses", []) if isinstance(data.get("poses"), list) else []:
+        if isinstance(p, dict) and isinstance(p.get("archivo"), str):
+            refs.append(p["archivo"])
+    if isinstance(data.get("bocas"), dict):
+        refs += [v for v in data["bocas"].values() if isinstance(v, str)]
+    if isinstance(data.get("ojos_cerrados"), str):
+        refs.append(data["ojos_cerrados"])
+    if voz_archivo and isinstance(data.get("voz"), str):
+        refs.append(data["voz"])
+    for r in refs:
+        if r not in omitir and not os.path.isabs(r) and ".." not in r:
+            touch(base, r)
+
+
+class PersonajeTest(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.base = os.path.join(self._tmp.name, "luna")
+        os.makedirs(self.base)
+
+    def validar(self):
+        return run(["personaje", "validar", self.base])
+
+    def errores(self, code_expected=1):
+        code, out, err = self.validar()
+        self.assertEqual(code, code_expected)
+        self.assertEqual(out, "")
+        return err.splitlines()
+
+    def test_valid_two_poses(self):
+        crear(self.base, datos())
+        code, out, err = self.validar()
+        self.assertEqual(code, 0)
+        self.assertEqual(out, "Personaje válido: Luna (2 poses, 10 bocas)\n")
+        self.assertEqual(err, "")
+
+    def test_valid_one_pose_singular(self):
+        crear(self.base, datos([pose("saluda")]))
+        code, out, err = self.validar()
+        self.assertEqual(code, 0)
+        self.assertEqual(out, "Personaje válido: Luna (1 pose, 10 bocas)\n")
+
+    def test_voz_optional_absent_and_present(self):
+        d = datos()
+        d["voz"] = "voz/voz.wav"
+        crear(self.base, d, voz_archivo=True)
+        self.assertEqual(self.validar()[0], 0)
+
+    def test_voz_missing_file(self):
+        d = datos()
+        d["voz"] = "voz/voz.wav"
+        crear(self.base, d)
+        self.assertEqual(
+            self.errores(), ["La voz apunta a voz/voz.wav, que no existe"]
+        )
+
+    def test_voz_outside_folder(self):
+        d = datos()
+        d["voz"] = "../voz.wav"
+        crear(self.base, d)
+        self.assertEqual(
+            self.errores(),
+            ["La voz apunta a ../voz.wav, que está fuera de la carpeta del personaje"],
+        )
+
+    def test_missing_mouth_FV(self):
+        d = datos()
+        del d["bocas"]["FV"]
+        crear(self.base, d)
+        self.assertEqual(self.errores(), ["Falta la boca FV"])
+
+    def test_missing_silencio(self):
+        d = datos()
+        del d["bocas"]["silencio"]
+        crear(self.base, d)
+        self.assertEqual(self.errores(), ["Falta la boca silencio"])
+
+    def test_mouth_file_missing(self):
+        crear(self.base, datos(), omitir=("bocas/A.svg",))
+        self.assertEqual(
+            self.errores(), ["La boca A apunta a bocas/A.svg, que no existe"]
+        )
+
+    def test_issue_criterion_3_both_errors_together(self):
+        crear(self.base, datos([
+            {"nombre": "saluda", "archivo": "poses/saluda.svg",
+             "ojos": {"x": 1, "y": 1}},
+        ]), omitir=("poses/saluda.svg",))
+        code, out, err = self.validar()
+        self.assertEqual(code, 1)
+        self.assertEqual(out, "")
+        self.assertEqual(err, (
+            "La pose saluda apunta a poses/saluda.svg, que no existe\n"
+            "La pose saluda no indica dónde va la boca\n"
+        ))
+
+    def test_errors_order(self):
+        d = datos([pose("saluda")])
+        d["nombre"] = 5
+        del d["bocas"]["FV"]
+        del d["bocas"]["silencio"]
+        del d["ojos_cerrados"]
+        d["voz"] = "voz/v.wav"
+        crear(self.base, d, omitir=("poses/saluda.svg", "bocas/A.svg"))
+        self.assertEqual(self.errores(), [
+            "El personaje no tiene nombre",
+            "La pose saluda apunta a poses/saluda.svg, que no existe",
+            "La boca A apunta a bocas/A.svg, que no existe",
+            "Falta la boca FV",
+            "Falta la boca silencio",
+            "Falta la imagen de ojos cerrados",
+            "La voz apunta a voz/v.wav, que no existe",
+        ])
+
+    def test_pose_missing_ojos_and_boca_bad_types(self):
+        p = pose("saluda")
+        del p["ojos"]
+        p["boca"] = "centro"
+        crear(self.base, datos([p]))
+        self.assertEqual(self.errores(), [
+            "La pose saluda no indica dónde va la boca",
+            "La pose saluda no indica dónde van los ojos",
+        ])
+
+    def test_boca_non_numeric_xy(self):
+        p = pose("saluda")
+        p["boca"] = {"x": "1", "y": 2}
+        p["ojos"] = {"x": True, "y": 2}
+        crear(self.base, datos([p]))
+        self.assertEqual(self.errores(), [
+            "La pose saluda no indica dónde va la boca",
+            "La pose saluda no indica dónde van los ojos",
+        ])
+
+    def test_pose_without_archivo(self):
+        p = pose("saluda")
+        del p["archivo"]
+        crear(self.base, datos([p]))
+        self.assertEqual(
+            self.errores(), ["La pose saluda no indica su archivo"]
+        )
+
+    def test_pose_without_name_skips_other_checks(self):
+        p = {"archivo": "poses/x.svg"}
+        crear(self.base, datos([p]), omitir=("poses/x.svg",))
+        self.assertEqual(self.errores(), ["Una pose no tiene nombre"])
+
+    def test_pose_empty_name_and_non_object(self):
+        crear(self.base, datos([pose(""), 7]))
+        self.assertEqual(
+            self.errores(), ["Una pose no tiene nombre"] * 2
+        )
+
+    def test_poses_absent_empty_or_wrong_type(self):
+        for value in ("absent", [], "x", {"a": 1}):
+            with self.subTest(value=value):
+                d = datos()
+                if value == "absent":
+                    del d["poses"]
+                else:
+                    d["poses"] = value
+                crear(self.base, d)
+                self.assertEqual(self.errores(), ["El personaje no tiene poses"])
+
+    def test_bocas_not_object_is_all_missing(self):
+        d = datos()
+        d["bocas"] = ["r"]
+        crear(self.base, d)
+        self.assertEqual(
+            self.errores(), [f"Falta la boca {k}" for k in VOCALES + ["silencio"]]
+        )
+
+    def test_nombre_absent(self):
+        d = datos()
+        del d["nombre"]
+        crear(self.base, d)
+        self.assertEqual(self.errores(), ["El personaje no tiene nombre"])
+
+    def test_ojos_cerrados_missing_file(self):
+        crear(self.base, datos(), omitir=("partes/ojos_cerrados.svg",))
+        self.assertEqual(self.errores(), [
+            "Los ojos cerrados apuntan a partes/ojos_cerrados.svg, que no existe"
+        ])
+
+    def test_extension_rules(self):
+        d = datos([pose("saluda", "poses/saluda.jpg")])
+        d["bocas"]["A"] = "bocas/A.gif"
+        d["ojos_cerrados"] = "partes/ojos.txt"
+        crear(self.base, d)
+        self.assertEqual(self.errores(), [
+            "La pose saluda usa poses/saluda.jpg, que no es SVG ni PNG",
+            "La boca A usa bocas/A.gif, que no es SVG ni PNG",
+            "Los ojos cerrados usa partes/ojos.txt, que no es SVG ni PNG",
+        ])
+
+    def test_extension_case_insensitive(self):
+        d = datos([pose("saluda", "poses/SALUDA.PNG")])
+        crear(self.base, d)
+        self.assertEqual(self.validar()[0], 0)
+
+    def test_path_outside_folder_not_touched(self):
+        outside = os.path.join(self._tmp.name, "x.svg")
+        touch(self._tmp.name, "x.svg")
+        d = datos([pose("saluda", "../x.svg")])
+        d["bocas"]["A"] = outside
+        crear(self.base, d)
+        self.assertEqual(self.errores(), [
+            "La pose saluda apunta a ../x.svg, que está fuera de la carpeta del personaje",
+            f"La boca A apunta a {outside}, que está fuera de la carpeta del personaje",
+        ])
+
+    def test_symlink_escaping_folder(self):
+        touch(self._tmp.name, "ext/x.svg")
+        os.symlink(os.path.join(self._tmp.name, "ext"),
+                   os.path.join(self.base, "link"))
+        d = datos([pose("saluda", "link/x.svg")])
+        crear(self.base, d, omitir=("link/x.svg",))
+        self.assertEqual(self.errores(), [
+            "La pose saluda apunta a link/x.svg, que está fuera de la carpeta del personaje"
+        ])
+
+    def test_folder_missing(self):
+        ruta = os.path.join(self._tmp.name, "nada")
+        code, out, err = run(["personaje", "validar", ruta])
+        self.assertEqual((code, out), (1, ""))
+        self.assertEqual(err, f"La carpeta {ruta} no existe\n")
+
+    def test_path_is_a_file(self):
+        ruta = os.path.join(self._tmp.name, "f.txt")
+        touch(self._tmp.name, "f.txt")
+        code, out, err = run(["personaje", "validar", ruta])
+        self.assertEqual((code, out), (1, ""))
+        self.assertEqual(err, f"La carpeta {ruta} no existe\n")
+
+    def test_missing_json(self):
+        self.assertEqual(
+            self.errores(), [f"Falta personaje.json en {self.base}"]
+        )
+
+    def _write_raw(self, raw):
+        with open(os.path.join(self.base, "personaje.json"), "wb") as f:
+            f.write(raw)
+
+    def test_broken_json(self):
+        self._write_raw(b"{no")
+        self.assertEqual(self.errores(), [
+            "personaje.json no es JSON válido: corrige el archivo y vuelve a ejecutar"
+        ])
+
+    def test_non_utf8_json(self):
+        self._write_raw(b"\xff\xfe\x00{")
+        self.assertEqual(self.errores(), [
+            "personaje.json no es JSON válido: corrige el archivo y vuelve a ejecutar"
+        ])
+
+    def test_json_not_object(self):
+        self._write_raw(b"[1]")
+        self.assertEqual(self.errores(), [
+            "personaje.json debe ser un objeto JSON: corrige el archivo y vuelve a ejecutar"
+        ])
+
+    def test_unreadable_json_directory(self):
+        os.makedirs(os.path.join(self.base, "personaje.json"))
+        self.assertEqual(self.errores(), [
+            "personaje.json no es JSON válido: corrige el archivo y vuelve a ejecutar"
+        ])
+
+    def test_pure_function_result(self):
+        crear(self.base, datos())
+        res = validar_personaje(self.base)
+        self.assertEqual(res.errores, [])
+        self.assertEqual((res.nombre, res.poses), ("Luna", 2))
+        self.assertEqual(len(BOCAS), 10)
+
+
+if __name__ == "__main__":
+    unittest.main()
