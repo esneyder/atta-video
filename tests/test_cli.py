@@ -491,6 +491,67 @@ class PersonajeBocasCliTest(unittest.TestCase):
         code, out, err = run(["personaje", "bocas", "luna", "hoja.svg", "--color-linea"])
         self.assertIn("falta el valor de --color-linea COLOR", err)
 
+    def test_missing_ver_and_asignar_values(self):
+        prog = "atta-video personaje bocas"
+        for opcion, esperado in (
+            ("--ver",
+             f"{prog}: error: falta el valor de --ver HOJA."
+             f" Escribe: {prog} <personaje> --ver <hoja.svg>\n"),
+            ("--asignar",
+             f"{prog}: error: falta el valor de --asignar LISTA."
+             f" Escribe: {prog} <personaje> --asignar A=bocas-1:3,...\n"),
+        ):
+            with self.subTest(opcion=opcion):
+                code, out, err = run(["personaje", "bocas", "luna", opcion])
+                self.assertEqual((code, out), (2, ""))
+                self.assertTrue(err.startswith("uso: "))
+                self.assertTrue(err.endswith(esperado), err)
+
+    def test_ver_and_asignar_values_are_not_unknown_commands(self):
+        for opcion, valor in (("--ver", "x/hoja.svg"), ("--asignar", "A=h:1")):
+            with self.subTest(opcion=opcion):
+                code, out, err = run(["personaje", "bocas", "luna", opcion, valor])
+                self.assertNotIn("Comando desconocido", err)
+                self.assertNotIn("Comando desconocido", out)
+                self.assertEqual(code, 1)
+                self.assertNotIn("Traceback", err)
+
+    def test_forms_are_mutually_exclusive(self):
+        for argv in (
+            ["personaje", "bocas", "luna", "h.svg", "--ver", "h.svg"],
+            ["personaje", "bocas", "luna", "h.svg", "--asignar", "A=h:1"],
+            ["personaje", "bocas", "luna", "--ver", "h.svg", "--asignar", "A=h:1"],
+        ):
+            with self.subTest(argv=argv):
+                code, out, err = run(argv)
+                self.assertEqual((code, out), (2, ""))
+                self.assertTrue(err.startswith("uso: "))
+                self.assertIn(
+                    "usa solo una forma: <hoja>, --ver o --asignar", err
+                )
+
+    def test_color_linea_is_rejected_with_ver(self):
+        code, out, err = run(
+            ["personaje", "bocas", "luna", "--ver", "h.svg", "--color-linea", "#fff"]
+        )
+        self.assertEqual((code, out), (2, ""))
+        self.assertIn(
+            "--color-linea solo aplica a --asignar o a la hoja completa", err
+        )
+
+    def test_bocas_help_describes_ver_and_asignar_at_both_widths(self):
+        for columns in ("40", "80"):
+            code, out, err = con_columnas(columns, ["personaje", "bocas", "--help"])
+            with self.subTest(columns=columns):
+                self.assertEqual((code, err), (0, ""))
+                flat = " ".join(out.split())
+                for texto in ("--ver HOJA", "--asignar LISTA", "NOMBRE=hoja:figura,..."):
+                    self.assertIn(texto, flat)
+                for phrase in self.ENGLISH:
+                    self.assertNotIn(phrase, out)
+                for linea in out.splitlines():
+                    self.assertLessEqual(len(linea), int(columns))
+
 
 def con_columnas(columns, argv):
     old = os.environ.get("COLUMNS")
