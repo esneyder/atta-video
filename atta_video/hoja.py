@@ -13,6 +13,7 @@ from atta_video.personaje import BOCAS, FIX, validar_personaje
 
 NOMBRE_ARCHIVO = "hoja.html"
 OJOS_CERRADOS = "ojos cerrados"
+REPOSO = "reposo"
 CAMBIADO = (
     "personaje.json cambió mientras se generaba la hoja:"
     " vuelve a ejecutar el comando"
@@ -113,11 +114,38 @@ def _img(src, alt="", extra=""):
     )
 
 
-def _celda(pose, etiqueta, parte, punto, tamano):
-    estilo = f"left:{_num(punto['x'])}px;top:{_num(punto['y'])}px"
+def _centrada(punto, escala, natural):
+    """Style and size attributes placing the image's center on `punto`."""
+    x, y = punto["x"], punto["y"]
+    if natural:
+        try:
+            ancho, alto = natural
+            if escala != 1:
+                ancho, alto = ancho * escala, alto * escala
+                dims = f' width="{_num(ancho)}" height="{_num(alto)}"'
+            else:
+                dims = _dims(natural)
+            estilo = f"left:{_num(x - ancho / 2)}px;top:{_num(y - alto / 2)}px"
+            return estilo, dims
+        except OverflowError:
+            pass
+    estilo = (
+        f"left:{_num(x)}px;top:{_num(y)}px;"
+        f"transform:translate(-50%,-50%) scale({_num(escala)})"
+    )
+    return estilo, ""
+
+
+def _celda(pose, etiqueta, parte, punto, tamano, escala=None, natural=None):
+    """One cell; with `escala` the part is centered on `punto` and scaled."""
     rotulo = f"{pose['nombre']} · {etiqueta}"
+    if escala is None:
+        estilo = f"left:{_num(punto['x'])}px;top:{_num(punto['y'])}px"
+        dims = tamano(parte)
+    else:
+        estilo, dims = _centrada(punto, escala, natural(parte))
     lienzo = _img(pose["archivo"], extra=tamano(pose["archivo"])) + _img(
-        parte, rotulo, f' class="encima" style="{estilo}"{tamano(parte)}'
+        parte, rotulo, f' class="encima" style="{estilo}"{dims}'
     )
     return (
         '<figure class="celda"><div class="lienzo">'
@@ -132,17 +160,33 @@ def _celdas(ruta, data, poses):
     def tamano(rel):
         return _dims(_tamano(ruta, rel, cache))
 
+    def natural(rel):
+        return _tamano(ruta, rel, cache)
+
     celdas = []
     for pose in poses:
+        escala = pose["boca"].get("escala", 1)
         for boca in BOCAS:
             celdas.append(
-                _celda(pose, boca, data["bocas"][boca], pose["boca"], tamano)
+                _celda(
+                    pose, boca, data["bocas"][boca], pose["boca"], tamano,
+                    escala, natural,
+                )
             )
-        celdas.append(
-            _celda(
-                pose, OJOS_CERRADOS, data["ojos_cerrados"], pose["ojos"], tamano
+        if "reposo" in pose:
+            celdas.append(
+                _celda(
+                    pose, REPOSO, pose["reposo"], pose["boca"], tamano,
+                    escala, natural,
+                )
             )
-        )
+        if pose.get("parpadea", True):
+            celdas.append(
+                _celda(
+                    pose, OJOS_CERRADOS, data["ojos_cerrados"], pose["ojos"],
+                    tamano,
+                )
+            )
     return celdas
 
 
@@ -238,8 +282,22 @@ def _forma_valida(data):
         and isinstance(p.get("archivo"), str)
         and _es_punto(p.get("boca"))
         and _es_punto(p.get("ojos"))
+        and _escala_valida(p["boca"])
+        and ("reposo" not in p or (isinstance(p["reposo"], str) and p["reposo"]))
+        and ("parpadea" not in p or isinstance(p["parpadea"], bool))
         for p in poses
     )
+
+
+def _escala_valida(boca):
+    if "escala" not in boca:
+        return True
+    escala = boca["escala"]
+    if not _es_numero(escala):
+        return False
+    if isinstance(escala, float) and not math.isfinite(escala):
+        return False
+    return escala > 0
 
 
 def _coordenada_no_finita(poses):
