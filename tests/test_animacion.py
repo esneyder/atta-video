@@ -216,5 +216,79 @@ class ErroresTest(unittest.TestCase):
         self.assertIn("número", msg)
 
 
+class CamposNuevosTest(unittest.TestCase):
+    def con(self, **campos):
+        p = personaje()
+        p["poses"][1].update(campos)
+        return p
+
+    def test_escala_por_defecto_1_y_pose_sin_escala(self):
+        c = cuadro(personaje(), escena(), 0.1)
+        self.assertEqual(c["escala"], 1)
+        self.assertEqual(c["pose"]["boca"], {"x": 5, "y": 6})
+
+    def test_escala_085(self):
+        p = self.con(boca={"x": 5, "y": 6, "escala": 0.85})
+        c = cuadro(p, escena(), 0.1)
+        self.assertEqual(c["escala"], 0.85)
+        self.assertEqual(c["pose"]["boca"], {"x": 5, "y": 6})
+
+    def test_escala_invalida(self):
+        for malo in (0, -1, "0.85", True, None, float("nan"), float("inf")):
+            with self.subTest(malo=malo):
+                p = self.con(boca={"x": 5, "y": 6, "escala": malo})
+                with self.assertRaises(ValueError) as cm:
+                    cuadro(p, escena(), 0.1)
+                self.assertEqual(
+                    str(cm.exception),
+                    "La escala de la boca de la pose lado debe ser un número "
+                    "mayor que 0; corrige personaje.json",
+                )
+
+    def test_reposo_reemplaza_silencio_y_r(self):
+        p = self.con(reposo="bocas/triste-quieta.svg")
+        self.assertEqual(cuadro(p, escena(), 0.1)["boca"], "bocas/A.svg")
+        self.assertEqual(cuadro(p, escena(), 0.3)["boca"], "bocas/triste-quieta.svg")
+        self.assertEqual(cuadro(p, escena(), 9)["boca"], "bocas/triste-quieta.svg")
+
+    def test_otra_pose_sin_reposo_sigue_igual(self):
+        p = self.con(reposo="bocas/q.svg")
+        e = escena(pose="frente")
+        self.assertEqual(cuadro(p, e, 0.3)["boca"], "bocas/r.svg")
+        self.assertEqual(cuadro(p, e, 9)["boca"], "bocas/silencio.svg")
+
+    def test_reposo_evita_exigir_silencio_solo_en_esa_pose(self):
+        p = self.con(reposo="bocas/q.svg")
+        del p["bocas"]["silencio"]
+        self.assertEqual(cuadro(p, escena(), 9)["boca"], "bocas/q.svg")
+        with self.assertRaisesRegex(ValueError, "Falta la boca silencio"):
+            cuadro(p, escena(pose="frente"), 9)
+
+    def test_reposo_invalido(self):
+        for malo in (5, None, "", "a\0b"):
+            with self.subTest(malo=malo):
+                with self.assertRaises(ValueError) as cm:
+                    cuadro(self.con(reposo=malo), escena(), 0.1)
+                self.assertIn("La boca de reposo de la pose lado", str(cm.exception))
+                self.assertIn("corrige personaje.json", str(cm.exception))
+
+    def test_parpadea_false_nunca_cierra_ojos(self):
+        p = self.con(parpadea=False)
+        for t in (2.0, 2.05, 6.05):
+            self.assertIsNone(cuadro(p, escena(), t)["ojos"])
+
+    def test_parpadea_true_o_ausente_igual_que_antes(self):
+        for p in (personaje(), self.con(parpadea=True)):
+            self.assertEqual(cuadro(p, escena(), 2.05)["ojos"], "ojos/cerrados.svg")
+            self.assertIsNone(cuadro(p, escena(), 3))
+
+    def test_parpadea_no_booleano(self):
+        for malo in ("no", 0, None):
+            with self.subTest(malo=malo):
+                with self.assertRaises(ValueError) as cm:
+                    cuadro(self.con(parpadea=malo), escena(), 0.1)
+                self.assertIn("true o false", str(cm.exception))
+
+
 if __name__ == "__main__":
     unittest.main()
