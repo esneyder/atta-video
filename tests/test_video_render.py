@@ -174,9 +174,22 @@ class Exito(Base):
         ffmpeg = sim.llamadas[3]
         self.assertTrue(any("loudnorm" in a for a in ffmpeg))
         self.assertEqual(ffmpeg[ffmpeg.index("-c:v") + 1], "copy")
-        render = sim.llamadas[2]
-        self.assertIn("1080", render)
-        self.assertIn("1920", render)
+
+    def test_argumentos_exactos_de_hyperframes(self):
+        self.armar()
+        sim = Simulado()
+        code, _, _ = self.correr(sim)
+        self.assertEqual(code, 0)
+        check, snapshot, render = sim.llamadas[:3]
+        self.assertEqual(check, ["hyperframes", "check", "videos/demo"])
+        self.assertEqual(snapshot, ["hyperframes", "snapshot", "videos/demo"])
+        # the composition defines the resolution: no size flags at all
+        self.assertEqual(len(render), 5)
+        self.assertEqual(render[:4], ["hyperframes", "render", "videos/demo", "--output"])
+        self.assertTrue(render[4].startswith("videos/demo/out/"))
+        for argv in sim.llamadas[:3]:
+            for flag in ("--width", "--height", "--resolution"):
+                self.assertNotIn(flag, argv)
 
     def test_barra_final_misma_salida(self):
         self.armar()

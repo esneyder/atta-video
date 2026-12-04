@@ -311,6 +311,26 @@ class Feliz(Base):
             ids.append(m.group(1))
         self.assertEqual(len(ids), len(set(ids)))
 
+    def test_composicion_vertical_1080x1920(self):
+        code, _, _ = self.armar()
+        self.assertEqual(code, 0)
+        html = self.html()
+        raiz = re.search(r'<div id="root"[^>]*>', html).group(0)
+        self.assertIn('data-width="1080"', raiz)
+        self.assertIn('data-height="1920"', raiz)
+        self.assertRegex(html, r"#root \{[^}]*width: 1080px; height: 1920px;")
+
+    def test_subtitulo_cabe_en_el_cuadro_vertical(self):
+        self.armar()
+        estilo = re.search(r"\.subtitulo \{[^}]*\}", self.html()).group(0)
+        tamano = int(re.search(r"font: 700 (\d+)px", estilo).group(1))
+        lado = int(re.search(r"padding: 0 (\d+)px", estilo).group(1))
+        inferior = int(re.search(r"bottom: (\d+)px", estilo).group(1))
+        # in a 1080 px wide frame keep side margins and a bottom safe zone
+        self.assertLessEqual(tamano, 88)
+        self.assertGreaterEqual(lado, 60)
+        self.assertGreaterEqual(inferior, 160)
+
     def test_subtitulo_legible_con_palabra_larga_y_cualquier_acento(self):
         self.escena(1, palabras=[{"palabra": "a" * 40, "inicio": 0.1, "fin": 0.9}])
         self.config(color_acento="#1a1a1a")
