@@ -250,6 +250,14 @@ class HojaTest(unittest.TestCase):
                 f" {texto}. Usa un número finito\n",
             )
 
+    def test_huge_integer_coordinate_no_traceback(self):
+        data = datos()
+        data["poses"][0]["boca"]["x"] = 10 ** 400
+        crear(self.base, data)
+        code, out, err = self.hoja()
+        self.assertEqual((code, err), (0, ""))
+        self.assertIn(f"left:{10 ** 400}px", leer(self.base))
+
     def test_non_finite_coordinate_in_other_pose_with_filter_is_ignored(self):
         data = datos()
         data["poses"][1]["ojos"]["y"] = float("inf")
