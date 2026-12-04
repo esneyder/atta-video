@@ -16,6 +16,7 @@ from atta_video.hoja import generar_hoja
 from atta_video.personaje import validar_personaje
 from atta_video.video_nuevo import EJEMPLO as VIDEO_EJEMPLO
 from atta_video.video_nuevo import video_nuevo
+from atta_video.video_armar import video_armar
 from atta_video.video_bocas import video_bocas
 from atta_video.video_voz import video_voz
 
@@ -195,7 +196,7 @@ def _build_parser():
         help="Pinta todos los trazos con este color: #RGB o #RRGGBB.",
     )
     video_cmds = group_parsers["video"].add_subparsers(
-        dest="command", metavar="{nuevo,voz,bocas}"
+        dest="command", metavar="{nuevo,voz,bocas,armar}"
     )
     nuevo_help = "Crea videos/<nombre> con un guion de ejemplo de 3 escenas."
     nuevo = video_cmds.add_parser(
@@ -234,6 +235,16 @@ def _build_parser():
         prog="atta-video video bocas",
     )
     bocas.add_argument(
+        "carpeta", help="Carpeta del video, por ejemplo videos/demo."
+    )
+    armar_help = "Arma index.html con el personaje, los subtítulos y la música."
+    armar = video_cmds.add_parser(
+        "armar",
+        help=armar_help,
+        description=armar_help,
+        prog="atta-video video armar",
+    )
+    armar.add_argument(
         "carpeta", help="Carpeta del video, por ejemplo videos/demo."
     )
     return parser, group_parsers
@@ -325,7 +336,7 @@ def main(argv=None):
         known = (
             words[0] == "personaje"
             and words[1:2] in (["validar"], ["hoja"], ["crear"], ["listar"], ["bocas"])
-        ) or (words[0] == "video" and words[1:2] in (["nuevo"], ["voz"], ["bocas"]))
+        ) or (words[0] == "video" and words[1:2] in (["nuevo"], ["voz"], ["bocas"], ["armar"]))
         if len(words) > 1 and not known:
             return _unknown(words[1])
 
@@ -340,6 +351,8 @@ def main(argv=None):
         return video_voz(args.carpeta)
     elif args.group == "video" and getattr(args, "command", None) == "bocas":
         return video_bocas(args.carpeta)
+    elif args.group == "video" and getattr(args, "command", None) == "armar":
+        return video_armar(args.carpeta)
     elif args.group == "personaje" and getattr(args, "command", None) == "bocas":
         return _bocas(args.personaje, args.hoja, args.color_linea)
     elif getattr(args, "command", None) == "validar":

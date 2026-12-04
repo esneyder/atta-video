@@ -288,7 +288,7 @@ class HojaInterceptTest(unittest.TestCase):
 
     def test_video_help_lists_bocas(self):
         code, out, err = run(["video", "--help"])
-        self.assertIn("{nuevo,voz,bocas}", out)
+        self.assertIn("{nuevo,voz,bocas,armar}", out)
 
     def test_video_bocas_help_and_usage(self):
         code, out, err = run(["video", "bocas", "--help"])

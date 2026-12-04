@@ -33,7 +33,7 @@ def escribir(ruta, texto="x"):
 
 PALABRAS = [
     {"palabra": "Hola", "inicio": 0.1, "fin": 0.6},
-    {"palabra": "mundo", "inicio": 0.7, "fin": 1.2},
+    {"palabra": "mundo", "inicio": 0.7, "fin": 2.4},
 ]
 
 
@@ -205,7 +205,7 @@ class Feliz(Base):
         self.assertEqual(len(voces), 2)
         self.assertIn('src="voz/escena-1.mp3"', voces[0])
         self.assertIn('data-start="0.000"', voces[0])
-        self.assertIn('data-start="1.700"', voces[1])
+        self.assertIn('data-start="2.900"', voces[1])
 
     def test_determinista(self):
         self.armar()
@@ -264,13 +264,13 @@ class Feliz(Base):
             self.assertIn('src="musica.mp3"', t)
             g = lambda k: float(re.search(rf'data-{k}="([\d.]+)"', t).group(1))
             datos.append((g("start"), g("duration"), g("volume")))
-        # voz: [0, 1.2] y [1.7, 2.6]
+        # voz: [0, 2.4] y [2.9, 3.8]
         bajos = [(s, s + d) for s, d, v in datos if v == 0.15]
         altos = [(s, s + d) for s, d, v in datos if v == 1.0]
         self.assertEqual([(round(a, 3), round(b, 3)) for a, b in bajos],
-                         [(0.0, 1.2), (1.7, 2.6)])
+                         [(0.0, 2.4), (2.9, 3.8)])
         self.assertEqual([(round(a, 3), round(b, 3)) for a, b in altos],
-                         [(1.2, 1.7), (2.6, 3.1)])
+                         [(2.4, 2.9), (3.8, 4.3)])
 
     def test_sin_musica(self):
         code, _, err = self.armar()
@@ -365,7 +365,7 @@ class Cli(unittest.TestCase):
             self.assertIn("Arma index.html", texto)
             self.assertNotIn("positional arguments", out)
             self.assertNotIn("options:", out)
-            self.assertIn("Uso:", out)
+            self.assertIn("uso:", out)
             for linea in out.splitlines():
                 self.assertLessEqual(len(linea), int(cols))
 
