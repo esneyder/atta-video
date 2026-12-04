@@ -486,7 +486,13 @@ def celdas_html(html):
     return re.findall(r'<figure class="celda">.*?</figure>', html)
 
 
-class CuadriculaTest(HojaTest):
+class CuadriculaTest(unittest.TestCase):
+    # Reuse HojaTest's fixtures without inheriting (and re-running) its tests.
+    setUp = HojaTest.setUp
+    hoja = HojaTest.hoja
+    escribir = HojaTest.escribir
+    _pose = HojaTest._pose
+
     def test_cuadricula_una_fila_por_pose_y_columnas_de_bocas(self):
         self.hoja()
         html = leer(self.base)
@@ -635,6 +641,57 @@ class CuadriculaTest(HojaTest):
                     self.assertNotIn(malo, cuerpo, selector)
         self.assertIn("figcaption{overflow-wrap:anywhere}", css)
         self.assertIn("min-width", css)
+
+    def test_tamano_ilegible_avisa_en_la_celda_fuera_de_la_caja(self):
+        data = datos([pose("a", "poses/a.png"), pose("b")])
+        crear(self.base, data)
+        self.escribir("poses/a.png", png(200, 300))
+        code, out, err = self.hoja("--marcas")
+        self.assertEqual((code, err), (0, ""))
+        celdas = celdas_html(leer(self.base))
+        self.assertEqual(len(celdas), 22)
+        aviso = (
+            '<p class="aviso">Tamaño de la pose desconocido:'
+            " la boca y las marcas pueden no estar alineadas.</p>"
+        )
+        for celda in celdas[:11]:
+            self.assertNotIn('class="aviso"', celda)
+        for celda in celdas[11:]:
+            self.assertEqual(celda.count(aviso), 1, celda)
+            # Outside the clipping box, right before the caption.
+            self.assertIn(f"</div></div>{aviso}<figcaption>", celda)
+
+    def test_tamano_ilegible_celda_vacia_sin_aviso(self):
+        self._pose(parpadea=False)
+        self.hoja()
+        vacia = celdas_html(leer(self.base))[-1]
+        self.assertNotIn('class="aviso"', vacia)
+
+    def test_aviso_sin_recorte_en_css(self):
+        self.hoja()
+        css = re.search(r"<style>(.*?)</style>", leer(self.base)).group(1)
+        regla = re.search(r"\.aviso\{([^}]*)\}", css).group(1)
+        self.assertIn("overflow-wrap:anywhere", regla)
+        for malo in ("overflow:hidden", "text-overflow", "nowrap", "height:"):
+            self.assertNotIn(malo, regla)
+
+    def test_tabla_dentro_de_contenedor_con_desplazamiento(self):
+        self.hoja()
+        html = leer(self.base)
+        self.assertIn('<div class="desplaza"><table class="hoja">', html)
+        self.assertIn("</table></div>", html)
+        css = re.search(r"<style>(.*?)</style>", html).group(1)
+        self.assertIn(".desplaza{overflow-x:auto}", css)
+        fila = re.search(r"th\[scope=row\]\{([^}]*)\}", css).group(1)
+        self.assertIn("position:sticky", fila)
+        self.assertIn("left:0", fila)
+        self.assertIn("background:", fila)
+
+    def test_esquina_sin_encabezado_vacio(self):
+        self.hoja()
+        html = leer(self.base)
+        self.assertNotIn("<th></th>", html)
+        self.assertIn('<thead><tr><td></td><th scope="col">r</th>', html)
 
     def test_ayuda_incluye_marcas(self):
         for cols in (40, 80):
