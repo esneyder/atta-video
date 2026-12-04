@@ -1,4 +1,5 @@
 import contextlib
+import errno
 import io
 import json
 import os
@@ -93,7 +94,7 @@ class VideoNuevoTest(unittest.TestCase):
         code, out, err = run(["video", "nuevo", "demo", "--personaje", ""])
         self.assertEqual(code, 1)
         self.assertEqual(
-            err, "No existe el personaje . Personajes disponibles: luna\n"
+            err, 'No existe el personaje "". Personajes disponibles: luna\n'
         )
         self.assertFalse(os.path.exists("videos"))
 
@@ -123,8 +124,11 @@ class VideoNuevoTest(unittest.TestCase):
         os.rmdir("personajes")
         code, out, err = run(["video", "nuevo", "demo", "--personaje", "luna"])
         self.assertEqual(code, 1)
-        self.assertIn("personajes/", err)
-        self.assertNotIn("Traceback", err)
+        self.assertEqual(
+            err,
+            "No existe la carpeta personajes/."
+            " Crea un personaje con: atta-video personaje crear <nombre>\n",
+        )
         self.assertFalse(os.path.exists("videos"))
 
     @unittest.skipIf(
@@ -139,7 +143,16 @@ class VideoNuevoTest(unittest.TestCase):
         finally:
             os.chmod(ruta, 0o755)
         self.assertEqual(code, 1)
-        self.assertIn("personajes/", err)
+        self.assertTrue(
+            err.startswith("No se pudo leer la carpeta personajes/: "), err
+        )
+        self.assertTrue(
+            err.endswith(
+                " Revisa los permisos de personajes/ y vuelve a ejecutar.\n"
+            ),
+            err,
+        )
+        self.assertNotIn("Crea un personaje", err)
         self.assertNotIn("Traceback", err)
         self.assertFalse(os.path.exists("videos"))
 
@@ -155,6 +168,48 @@ class VideoNuevoTest(unittest.TestCase):
                 self.assertIn(EJEMPLO, err)
                 self.assertNotIn("Traceback", err)
                 self.assertFalse(os.path.exists("videos"))
+
+    def test_nombre_vacio_se_muestra_entre_comillas(self):
+        code, out, err = run(["video", "nuevo", "", "--personaje", "luna"])
+        self.assertEqual(code, 1)
+        self.assertIn('argumento nombre: "".', err)
+
+    def test_nombre_invalido_explica_reglas(self):
+        code, out, err = run(["video", "nuevo", "_x", "--personaje", "luna"])
+        self.assertEqual(code, 1)
+        self.assertEqual(
+            err,
+            "Nombre de video no válido en el argumento nombre: _x.\n"
+            "Usa de 1 a 64 caracteres: minúsculas, números, - o _.\n"
+            "El primer carácter debe ser una minúscula o un número.\n"
+            f"Ejemplo: {EJEMPLO}\n",
+        )
+        self.assertFalse(os.path.exists("videos"))
+
+    def test_nombre_con_guion_inicial(self):
+        code, out, err = run(["video", "nuevo", "--personaje", "luna", "--", "-x"])
+        self.assertEqual(code, 1)
+        self.assertIn("argumento nombre: -x.", err)
+        self.assertIn("El primer carácter debe ser una minúscula o un número.", err)
+        self.assertFalse(os.path.exists("videos"))
+
+    def test_nombre_con_guion_inicial_sin_separador(self):
+        code, out, err = run(["video", "nuevo", "-x", "--personaje", "luna"])
+        self.assertEqual(code, 2)
+        self.assertIn(f"falta el nombre del video. Escribe: {EJEMPLO}", err)
+        self.assertNotIn("Traceback", err)
+        self.assertFalse(os.path.exists("videos"))
+
+    def test_nombre_largo_cabe_en_80_columnas(self):
+        for nombre in ["a" * 65, "x y" * 40, "\x00" * 65]:
+            with self.subTest(nombre=nombre[:5]):
+                code, out, err = run(
+                    ["video", "nuevo", nombre, "--personaje", "luna"]
+                )
+                self.assertEqual(code, 1)
+                self.assertIn("…", err)
+                for linea in err.splitlines():
+                    self.assertLessEqual(len(linea), 80, linea)
 
     def test_nombre_64_valido(self):
         code, out, err = run(["video", "nuevo", "a" * 64, "--personaje", "luna"])
@@ -179,25 +234,59 @@ class VideoNuevoTest(unittest.TestCase):
 
         def falla(ruta, texto):
             if ruta.endswith("config.json"):
-                raise OSError(28, "No space left on device")
+                raise OSError(errno.ENOSPC, "No space left on device")
             return real(ruta, texto)
 
         with mock.patch.object(video_nuevo, "_escribir", side_effect=falla):
             code, out, err = run(["video", "nuevo", "demo", "--personaje", "luna"])
         self.assertEqual(code, 1)
-        self.assertIn("config.json", err)
-        self.assertNotIn("Traceback", err)
-        self.assertFalse(os.path.exists("videos/demo"))
+        self.assertEqual(
+            err,
+            "No se pudo escribir config.json: No space left on device."
+            " No se creó videos/demo; revisa el espacio en disco"
+            " y vuelve a ejecutar.\n",
+        )
+        self.assertFalse(os.path.exists("videos"))
 
-    def test_deshacer_no_borra_preexistente(self):
+    def test_deshacer_permisos_nombra_permisos(self):
+        with mock.patch.object(
+            video_nuevo, "_escribir", side_effect=OSError(errno.EACCES, "denegado")
+        ):
+            code, out, err = run(["video", "nuevo", "demo", "--personaje", "luna"])
+        self.assertEqual(code, 1)
+        self.assertEqual(
+            err,
+            "No se pudo escribir guion.md: denegado."
+            " No se creó videos/demo; revisa los permisos"
+            " y vuelve a ejecutar.\n",
+        )
+
+    def test_deshacer_conserva_otros_videos(self):
         os.makedirs("videos/otro")
         with mock.patch.object(
-            video_nuevo, "_escribir", side_effect=OSError(13, "denegado")
+            video_nuevo, "_escribir", side_effect=OSError(errno.EACCES, "denegado")
         ):
             code, out, err = run(["video", "nuevo", "demo", "--personaje", "luna"])
         self.assertEqual(code, 1)
         self.assertTrue(os.path.isdir("videos/otro"))
         self.assertFalse(os.path.exists("videos/demo"))
+
+    def test_deshacer_que_falla_lo_dice(self):
+        with mock.patch.object(
+            video_nuevo, "_escribir", side_effect=OSError(errno.EACCES, "denegado")
+        ), mock.patch.object(
+            video_nuevo.shutil, "rmtree", side_effect=OSError(errno.EBUSY, "ocupado")
+        ):
+            code, out, err = run(["video", "nuevo", "demo", "--personaje", "luna"])
+        self.assertEqual(code, 1)
+        self.assertNotIn("No se creó", err)
+        self.assertEqual(
+            err,
+            "No se pudo escribir guion.md: denegado."
+            " Quedó una carpeta incompleta en videos/demo (no se pudo borrar:"
+            " ocupado); bórrala a mano y vuelve a ejecutar.\n",
+        )
+        self.assertTrue(os.path.isdir("videos/demo"))
 
     def test_falta_personaje(self):
         code, out, err = run(["video", "nuevo", "demo"])
@@ -232,6 +321,13 @@ class VideoNuevoTest(unittest.TestCase):
                 self.assertEqual(err, "")
                 self.assertIn("nombre", out)
                 self.assertIn("--personaje", out)
+                plano = " ".join(out.split())
+                self.assertIn("empieza por letra o número", plano)
+                self.assertIn(
+                    "Nombre de la carpeta del personaje en personajes/"
+                    " (distingue mayúsculas).",
+                    plano,
+                )
                 self.assertIn("uso:", out)
                 for ingles in ("usage", "positional", "options:", "show this"):
                     self.assertNotIn(ingles, out)
