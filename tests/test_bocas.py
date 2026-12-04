@@ -1,9 +1,12 @@
+import hashlib
 import json
 import os
 import re
+import shutil
 import tempfile
 import unittest
 import xml.etree.ElementTree as ET
+from unittest import mock
 
 from atta_video import bocas
 from tests.test_cli import run
@@ -626,6 +629,387 @@ class PurasTest(unittest.TestCase):
             str(ctx.exception),
             "La hoja no tiene 2 filas de 5 bocas: se detectaron 2 filas de 3",
         )
+
+
+# --- --ver and --asignar (choose each mouth among several sheets) ---------
+
+LISTA_ORDEN = ",".join(f"{n}=h:{i + 1}" for i, n in enumerate(NOMBRES))
+
+
+def hashes(carpeta):
+    salida = {}
+    for base, _dirs, files in os.walk(carpeta):
+        for f in files:
+            ruta = os.path.join(base, f)
+            with open(ruta, "rb") as fh:
+                salida[os.path.relpath(ruta, carpeta)] = hashlib.sha256(fh.read()).hexdigest()
+    return salida
+
+
+class GeneradoBase(BocasBase):
+    def setUp(self):
+        super().setUp()
+        self.generado = os.path.join(self.personaje, "generado")
+        os.mkdir(self.generado)
+
+    def pon(self, nombre, texto):
+        ruta = os.path.join(self.generado, f"{nombre}.svg")
+        with open(ruta, "w", encoding="utf-8") as f:
+            f.write(texto)
+        return ruta
+
+    def ver(self, ruta, *extra):
+        return run(["personaje", "bocas", self.personaje, "--ver", ruta, *extra])
+
+    def asigna(self, lista, *extra):
+        return run(["personaje", "bocas", self.personaje, "--asignar", lista, *extra])
+
+
+class VerTest(GeneradoBase):
+    def test_ver_writes_numbered_html_and_prints_message(self):
+        ruta = self.pon("bocas-1", hoja(7))
+        antes = hashes(self.personaje)
+        code, out, err = self.ver(ruta)
+        html_ruta = os.path.join(self.generado, "bocas-1.ver.html")
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(out, f"7 figuras numeradas en {html_ruta}\n")
+        with open(html_ruta, encoding="utf-8") as f:
+            html = f.read()
+        for n in range(1, 8):
+            self.assertIn(f">{n}<", html)
+        self.assertNotIn(">8<", html)
+        despues = hashes(self.personaje)
+        despues.pop(os.path.join("generado", "bocas-1.ver.html"))
+        self.assertEqual(despues, antes)
+        self.assertEqual(
+            [f for f in os.listdir(self.generado) if f.endswith(".tmp")], []
+        )
+
+    def test_ver_one_figure_uses_singular(self):
+        ruta = self.pon("una", hoja(1))
+        code, out, err = self.ver(ruta)
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(
+            out, f"1 figura numerada en {os.path.join(self.generado, 'una.ver.html')}\n"
+        )
+
+    def test_ver_without_svg_extension_appends_suffix_and_overwrites(self):
+        ruta = os.path.join(self.dir, "hoja.txt")
+        with open(ruta, "w", encoding="utf-8") as f:
+            f.write(hoja(3))
+        destino = ruta + ".ver.html"
+        with open(destino, "w") as f:
+            f.write("viejo")
+        code, out, err = self.ver(ruta)
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(out, f"3 figuras numeradas en {destino}\n")
+        with open(destino, encoding="utf-8") as f:
+            self.assertNotEqual(f.read(), "viejo")
+
+    def test_ver_does_not_need_the_personaje_folder(self):
+        ruta = self.pon("x", hoja(3))
+        inexistente = os.path.join(self.dir, "nadie")
+        code, out, err = run(["personaje", "bocas", inexistente, "--ver", ruta])
+        self.assertEqual((code, err), (0, ""))
+        self.assertFalse(os.path.exists(inexistente))
+
+    def test_ver_empty_sheet_fails_without_html(self):
+        ruta = self.pon("vacia", '<svg xmlns="http://www.w3.org/2000/svg"></svg>')
+        antes = snapshot(self.dir)
+        code, out, err = self.ver(ruta)
+        self.assertEqual((code, out), (1, ""))
+        self.assertIn(ruta, err)
+        self.assertNotIn("Traceback", err)
+        self.assert_sin_cambios(antes)
+
+    def test_ver_missing_and_invalid_sheet(self):
+        falta = os.path.join(self.generado, "no.svg")
+        self.assert_falla(self.ver(falta), f"No se encontró la hoja {falta}: revisa la ruta")
+        ruta = self.pon("roto", "<svg>")
+        antes = snapshot(self.dir)
+        self.assert_falla(self.ver(ruta), f"La hoja {ruta} no es un SVG válido")
+        self.assert_sin_cambios(antes)
+
+    def test_ver_write_failure_leaves_no_temporaries(self):
+        ruta = self.pon("w", hoja(3))
+        antes = snapshot(self.dir)
+        with mock.patch(
+            "atta_video.bocas.os.replace", side_effect=OSError(13, "Permission denied")
+        ):
+            code, out, err = self.ver(ruta)
+        self.assertEqual((code, out), (1, ""))
+        self.assertIn("No se pudo escribir", err)
+        self.assertNotIn("Traceback", err)
+        self.assert_sin_cambios(antes)
+
+    def test_ver_numbering_matches_asignar(self):
+        ruta = self.pon("h", hoja(10))
+        self.assertEqual(self.ver(ruta)[0], 0)
+        code, out, err = self.asigna(LISTA_ORDEN)
+        self.assertEqual((code, err), (0, ""))
+        for i, nombre in enumerate(NOMBRES):
+            self.assertIn(f"#{i:02x}0000", self.lee(nombre))
+
+
+class HostilTest(GeneradoBase):
+    HOSTIL = (
+        '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"'
+        ' onload="alert(1)" viewBox="0 0 600 300">'
+        "<script>alert(1)</script>"
+        "<defs>"
+        '<linearGradient id="g"><stop offset="0" stop-color="red" fill="url(http://y)"/>'
+        "</linearGradient>"
+        '<clipPath id="c"><rect x="0" y="0" width="5" height="5"'
+        " clip-path=\"url( 'http://z')\"/></clipPath>"
+        "</defs>"
+        '<foreignObject><div onclick="x()">hi</div></foreignObject>'
+        '<rect x="10" y="10" width="30" height="20" fill="url(#g)" stroke="url(http://x)"'
+        ' clip-path="url(http://x)" style="background:url(http://x)" onclick="x()"'
+        ' href="http://evil/a"/>'
+        '<rect x="110" y="10" width="30" height="20" fill="URL( http://x)" mask="url(#c)"/>'
+        '<rect x="210" y="10" width="30" height="20" filter="url(&quot;http://x&quot;)"/>'
+        "</svg>"
+    )
+
+    def test_hostile_sheet_html_has_no_active_or_external_content(self):
+        ruta = self.pon("a<b&c", self.HOSTIL)
+        code, out, err = self.ver(ruta)
+        self.assertEqual((code, err), (0, ""), err)
+        with open(os.path.join(self.generado, "a<b&c.ver.html"), encoding="utf-8") as f:
+            html = f.read()
+        low = html.lower()
+        self.assertNotIn("<script", low)
+        self.assertNotIn("<foreignobject", low)
+        self.assertNotIn("alert(", low)
+        self.assertIsNone(re.search(r"\son\w+\s*=", low))
+        self.assertIsNone(re.search(r"\b(?:xlink:)?href\s*=\s*[\"'](?!#)", low))
+        self.assertIsNone(re.search(r"\bsrc\s*=", low))
+        self.assertIsNone(re.search(r"url\(\s*(?:&quot;|[\"'])?\s*(?!#)", low))
+        self.assertNotIn("xmlns", low)
+        self.assertIn('fill="url(#g)"', html)
+        self.assertIn("a&lt;b&amp;c.svg", html)
+        self.assertNotIn("a<b&c", html)
+
+    def test_review_page_hardening(self):
+        sheet = self.HOSTIL.replace(
+            "</svg>",
+            '<rect x="310" y="10" width="30" height="20"'
+            ' style="background:\\75rl(http://x)"/>'
+            '<rect x="410" y="10" width="30" height="20"'
+            ' style="background:image-set(\'http://x\' 1x)"/></svg>',
+        )
+        ruta = self.pon("hard", sheet)
+        self.assertEqual(self.ver(ruta)[0], 0)
+        with open(os.path.join(self.generado, "hard.ver.html"), encoding="utf-8") as f:
+            html = f.read()
+        low = html.lower()
+        self.assertIn("content-security-policy", low)
+        self.assertIn("default-src 'none'", low)
+        self.assertNotIn("image-set", low)
+        self.assertNotIn("\\75rl", low)
+        self.assertIn("overflow-wrap:anywhere", low)
+        self.assertIn('role="img"', html)
+        self.assertIn('aria-label="Figura 1"', html)
+
+    def test_saved_mouths_keep_their_attributes_unchanged(self):
+        # The review sanitizer must not leak into the saved mouths.
+        sheet = hoja(10).replace('stroke="#ff0000"', 'stroke="url(http://x)"', 1)
+        self.pon("h", sheet)
+        code, _o, err = self.asigna(LISTA_ORDEN)
+        self.assertEqual((code, err), (0, ""))
+        self.assertIn("url(http://x)", self.lee("A"))
+
+
+class AsignarTest(GeneradoBase):
+    def dos_hojas(self):
+        self.pon("bocas-1", hoja(10))
+        self.pon("bocas-2", hoja(10).replace('stroke="#ff0000"', 'stroke="#0000ff"'))
+
+    def test_asignar_from_two_sheets_saves_ten_mouths(self):
+        self.dos_hojas()
+        lista = ",".join(
+            f"{n}=bocas-{2 if n == 'O' else 1}:{5 if n == 'O' else i + 1}"
+            for i, n in enumerate(NOMBRES)
+        )
+        code, out, err = self.asigna(lista)
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(out, f"10 bocas guardadas en {self.personaje}/bocas\n")
+        self.assertEqual(
+            sorted(os.listdir(os.path.join(self.personaje, "bocas"))),
+            sorted(f"{n}.svg" for n in NOMBRES),
+        )
+        self.assertIn("#0000ff", self.lee("O"))
+        self.assertIn("#040000", self.lee("O"))  # figure 5 = mouth index 4
+        self.assertNotIn("#0000ff", self.lee("A"))
+        tamanos = {
+            re.search(r'width="[^"]+" height="[^"]+"', self.lee(n)).group(0)
+            for n in NOMBRES
+        }
+        self.assertEqual(len(tamanos), 1)
+        with open(os.path.join(self.personaje, "personaje.json"), encoding="utf-8") as f:
+            data = json.load(f)
+        self.assertEqual(data["bocas"]["O"], "bocas/O.svg")
+
+    def test_same_sheet_in_order_is_byte_identical_to_current_form(self):
+        otro = os.path.join(self.dir, "otro")
+        shutil.copytree(self.personaje, otro)
+        self.escribe_hoja(hoja(10))
+        self.assertEqual(self.corre()[0], 0)
+        self.pon("h", hoja(10))
+        shutil.copy(os.path.join(self.generado, "h.svg"), os.path.join(otro, "generado"))
+        code, _o, err = run(["personaje", "bocas", otro, "--asignar", LISTA_ORDEN])
+        self.assertEqual((code, err), (0, ""))
+        for nombre in NOMBRES:
+            with open(os.path.join(otro, "bocas", f"{nombre}.svg"), encoding="utf-8") as f:
+                self.assertEqual(f.read(), self.lee(nombre))
+        with open(os.path.join(otro, "personaje.json"), "rb") as a, \
+                open(os.path.join(self.personaje, "personaje.json"), "rb") as b:
+            self.assertEqual(a.read(), b.read())
+
+    def test_same_figure_may_feed_several_mouths_and_color_applies(self):
+        self.pon("h", hoja(10))
+        lista = ",".join(f"{n}=h:1" for n in NOMBRES)
+        code, _o, err = self.asigna(lista, "--color-linea", "#123456")
+        self.assertEqual((code, err), (0, ""))
+        self.assertIn("#123456", self.lee("r"))
+        self.assertNotIn("#ff0000", self.lee("r"))
+
+    def test_each_sheet_is_read_once(self):
+        self.pon("h", hoja(10))
+        with mock.patch("atta_video.bocas._leer_hoja", wraps=bocas._leer_hoja) as leer:
+            code, _o, err = self.asigna(LISTA_ORDEN)
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(leer.call_count, 1)
+
+    def test_missing_mouths(self):
+        self.pon("h", hoja(10))
+        antes = snapshot(self.dir)
+        lista = ",".join(f"{n}=h:1" for n in NOMBRES if n not in ("L", "S"))
+        self.assert_falla(self.asigna(lista), "Faltan bocas en --asignar: L, S")
+        self.assert_sin_cambios(antes)
+
+    def test_missing_checked_before_reading_sheets(self):
+        antes = snapshot(self.dir)
+        self.assert_falla(
+            self.asigna("A=nada:1"),
+            "Faltan bocas en --asignar: E, I, O, U, mbp, FV, L, S, r",
+        )
+        self.assert_sin_cambios(antes)
+
+    def test_unknown_and_repeated_names_come_before_missing(self):
+        self.pon("h", hoja(10))
+        antes = snapshot(self.dir)
+        self.assert_falla(
+            self.asigna("X=h:1"),
+            "La boca X no existe en --asignar: usa A, E, I, O, U, mbp, FV, L, S, r",
+        )
+        self.assert_falla(
+            self.asigna("A=h:1,A=h:2"), "La boca A aparece más de una vez en --asignar"
+        )
+        self.assert_sin_cambios(antes)
+
+    def test_missing_figure_reports_count(self):
+        self.pon("bocas-1", hoja(10))
+        self.pon("bocas-2", hoja(7))
+        antes = snapshot(self.dir)
+        base = {n: f"bocas-1:{i + 1}" for i, n in enumerate(NOMBRES)}
+        for figura in (9, 8, 0):
+            if figura == 0:
+                continue
+            lista = ",".join(
+                f"{n}={v}" for n, v in {**base, "O": f"bocas-2:{figura}"}.items()
+            )
+            with self.subTest(figura=figura):
+                self.assert_falla(
+                    self.asigna(lista),
+                    f"La hoja bocas-2 no tiene la figura {figura} (tiene 7)",
+                )
+                self.assert_sin_cambios(antes)
+        # 7 is the last valid figure.
+        lista = ",".join(f"{n}={v}" for n, v in {**base, "O": "bocas-2:7"}.items())
+        self.assertEqual(self.asigna(lista)[0], 0)
+
+    def test_missing_sheet(self):
+        antes = snapshot(self.dir)
+        lista = ",".join(f"{n}=bocas-9:1" for n in NOMBRES)
+        self.assert_falla(
+            self.asigna(lista),
+            f"No se encontró la hoja bocas-9 en {self.personaje}/generado: revisa el nombre",
+        )
+        self.assert_sin_cambios(antes)
+
+    def test_invalid_sheet_personaje_and_color(self):
+        self.pon("roto", "<svg>")
+        antes = snapshot(self.dir)
+        lista = ",".join(f"{n}=roto:1" for n in NOMBRES)
+        self.assert_falla(
+            self.asigna(lista),
+            f"La hoja {os.path.join(self.generado, 'roto.svg')} no es un SVG válido",
+        )
+        self.assert_falla(
+            self.asigna(lista, "--color-linea", "rojo"), "El color rojo no es válido"
+        )
+        code, out, err = run(
+            ["personaje", "bocas", os.path.join(self.dir, "nadie"), "--asignar", lista]
+        )
+        self.assertEqual((code, out), (1, ""))
+        self.assertNotIn("Traceback", err)
+        self.assert_sin_cambios(antes)
+
+    def test_hostile_entries_never_traceback_or_write(self):
+        self.pon("h", hoja(10))
+        antes = snapshot(self.dir)
+        bueno = ",".join(f"{n}=h:{i + 1}" for i, n in enumerate(NOMBRES) if n != "A")
+        entradas = [
+            "", ",", "A", "A=", "A=h", "A=h:", "A=:1", "A=h:x", "A=h:0", "A=h:-1",
+            "A=h:1.5", "A=h:1,,E=h:1", "=h:1", "A=h:\x00", "A=\x00:1",
+            "A=../h:1", "A=a/b:1", "A=a\\b:1", "A=..:1", "A=.:1", "A=h:٣",
+            "A=h:" + "9" * 5000,
+        ]
+        for entrada in entradas:
+            for lista in (entrada, f"{entrada},{bueno}", f"A=h:1,{entrada}"):
+                with self.subTest(lista=lista[:40]):
+                    code, out, err = self.asigna(lista)
+                    self.assertEqual((code, out), (1, ""))
+                    self.assertNotIn("Traceback", err)
+                    self.assertTrue(err.strip())
+        self.assert_sin_cambios(antes)
+
+    def test_malformed_entry_message(self):
+        antes = snapshot(self.dir)
+        self.assert_falla(
+            self.asigna("A=h:x"),
+            "Elemento no válido en --asignar: 'A=h:x'. Usa NOMBRE=hoja:figura,"
+            " por ejemplo A=bocas-1:3",
+        )
+        self.assert_sin_cambios(antes)
+
+    def test_hostile_ver_values(self):
+        antes = snapshot(self.dir)
+        for valor in ("", "\x00", "a\x00b.svg"):
+            with self.subTest(valor=valor):
+                code, out, err = self.ver(valor)
+                self.assertEqual((code, out), (1, ""))
+                self.assertNotIn("Traceback", err)
+        self.assert_sin_cambios(antes)
+
+
+class OrdenarFigurasTest(unittest.TestCase):
+    def test_reading_order_matches_asignar_nombres(self):
+        raiz = bocas.parsear_hoja(hoja(10).encode())
+        grupos = bocas.agrupar(bocas.listar_formas(raiz))
+        ordenadas = bocas.ordenar_figuras(grupos)
+        nombres = bocas.asignar_nombres(grupos)
+        self.assertEqual(len(ordenadas), 10)
+        for figura, nombre in zip(ordenadas, bocas.NOMBRES):
+            self.assertIs(nombres[nombre], figura)
+
+    def test_single_row_sheet_still_fails_in_asignar_nombres(self):
+        raiz = bocas.parsear_hoja(hoja_filas([3]).encode())
+        grupos = bocas.agrupar(bocas.listar_formas(raiz))
+        self.assertEqual(len(bocas.ordenar_figuras(grupos)), 3)
+        with self.assertRaises(bocas.BocasError):
+            bocas.asignar_nombres(grupos)
 
 
 if __name__ == "__main__":

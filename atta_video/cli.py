@@ -3,7 +3,7 @@ import os
 import sys
 
 from atta_video import __version__
-from atta_video.bocas import BocasError, recortar_bocas
+from atta_video.bocas import BocasError, asignar_bocas, recortar_bocas, ver_hoja
 from atta_video.doctor import AYUDA as DOCTOR_AYUDA
 from atta_video.doctor import doctor
 from atta_video.ejemplo import (
@@ -90,6 +90,11 @@ class _SpanishParser(argparse.ArgumentParser):
         self.print_usage(sys.stderr)
         self.exit(2, f"{self.prog}: error: {self._translate(message)}\n")
 
+    def error_uso(self, texto):
+        """Usage error with an already translated message."""
+        self.print_usage(sys.stderr)
+        self.exit(2, f"{self.prog}: error: {texto}\n")
+
     def _translate(self, message):
         if self.prog.endswith("personaje vectorizar"):
             translated = self._translate_vectorizar(message)
@@ -117,6 +122,17 @@ class _SpanishParser(argparse.ArgumentParser):
                     "falta el valor de --color-linea COLOR."
                     f" Escribe: {self.prog} <personaje> <hoja.svg>"
                     " --color-linea #1a1918"
+                )
+            if message == "argument --ver: expected one argument":
+                return (
+                    "falta el valor de --ver HOJA."
+                    f" Escribe: {self.prog} <personaje> --ver <hoja.svg>"
+                )
+            if message == "argument --asignar: expected one argument":
+                return (
+                    "falta el valor de --asignar LISTA."
+                    f" Escribe: {self.prog} <personaje>"
+                    " --asignar A=bocas-1:3,..."
                 )
         if self.prog.endswith("personaje generar"):
             translated = self._translate_generar(message)
@@ -317,17 +333,35 @@ def _build_parser():
             " (mismo lienzo, centradas, borde superior a la misma altura) y"
             " actualiza bocas en personaje.json. Orden de lectura: fila 1 A E"
             " I O U; fila 2 mbp FV L S r. Escribe bocas/A.svg ... bocas/r.svg"
-            " dentro de la carpeta del personaje."
+            " dentro de la carpeta del personaje. Con --ver HOJA numera las"
+            " figuras de una hoja en un HTML de revisión. Con --asignar"
+            " NOMBRE=hoja:figura,... elige cada boca entre las hojas de"
+            " generado/."
         ),
         prog="atta-video personaje bocas",
     )
     recorte.add_argument("personaje", help="Carpeta del personaje.")
-    recorte.add_argument("hoja", help="Ruta de la hoja SVG con las 10 bocas.")
+    recorte.add_argument(
+        "hoja", nargs="?", help="Ruta de la hoja SVG con las 10 bocas."
+    )
+    recorte.add_argument(
+        "--ver",
+        metavar="HOJA",
+        help="Escribe HOJA.ver.html junto a la hoja SVG, con cada figura"
+        " numerada desde 1; no cambia el personaje.",
+    )
+    recorte.add_argument(
+        "--asignar",
+        metavar="LISTA",
+        help="Elige las 10 bocas entre varias hojas de generado/, una"
+        " hoja y figura por boca.",
+    )
     recorte.add_argument(
         "--color-linea",
         metavar="COLOR",
         help="Pinta todos los trazos con este color: #RGB o #RRGGBB.",
     )
+    recorte.set_defaults(_parser=recorte)
     estilo = commands.add_parser(
         "estilo",
         help="Crea un estilo de Recraft con imágenes de referencia.",
@@ -466,9 +500,30 @@ def _validar(ruta):
     return 0
 
 
-def _bocas(personaje, hoja, color_linea):
+def _bocas(args):
+    parser = args._parser
+    formas = [v is not None for v in (args.hoja, args.ver, args.asignar)]
+    if sum(formas) > 1:
+        parser.error_uso("usa solo una forma: <hoja>, --ver o --asignar")
+    if not any(formas):
+        parser.error_uso(
+            f"falta la hoja SVG. Escribe: {parser.prog} <personaje> <hoja.svg>"
+        )
+    if args.ver is not None and args.color_linea is not None:
+        parser.error_uso(
+            "--color-linea solo aplica a --asignar o a la hoja completa"
+        )
+    personaje, color_linea = args.personaje, args.color_linea
     try:
-        recortar_bocas(personaje, hoja, color_linea)
+        if args.ver is not None:
+            ruta, n = ver_hoja(args.ver)
+            palabra = "figura numerada" if n == 1 else "figuras numeradas"
+            sys.stdout.write(f"{n} {palabra} en {ruta}\n")
+            return 0
+        if args.asignar is not None:
+            asignar_bocas(personaje, args.asignar, color_linea)
+        else:
+            recortar_bocas(personaje, args.hoja, color_linea)
     except BocasError as exc:
         sys.stderr.write(f"{exc}\n")
         return 1
@@ -596,7 +651,7 @@ def main(argv=None):
     elif args.group == "video" and getattr(args, "command", None) == "render":
         return video_render(args.carpeta)
     elif args.group == "personaje" and getattr(args, "command", None) == "bocas":
-        return _bocas(args.personaje, args.hoja, args.color_linea)
+        return _bocas(args)
     elif args.group == "personaje" and getattr(args, "command", None) == "estilo":
         return _estilo(args.personaje, args.imagenes, args.reemplazar)
     elif args.group == "personaje" and getattr(args, "command", None) == "generar":
