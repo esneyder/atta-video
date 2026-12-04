@@ -430,7 +430,16 @@ class RechazoTest(GenerarBase):
         self.assertTrue(err.startswith("Recraft rechazó la solicitud: "), err)
         self.assertEqual(err.count("\n"), 1)
         self.assertNotIn("\x1b", err)
-        self.assertLess(len(err), 400)
+        pista = (
+            " Si el estilo se creó con una versión anterior, recréalo con:"
+            " atta-video personaje estilo personajes/luna <imágenes>"
+            " --reemplazar\n"
+        )
+        self.assertTrue(err.endswith(pista), err)
+        mensaje = err[len("Recraft rechazó la solicitud: "):-len(pista)]
+        # 300 characters of Recraft's text plus the ellipsis.
+        self.assertEqual(len(mensaje), 301)
+        self.assertTrue(mensaje.endswith("…"), mensaje)
 
     def test_5xx(self):
         self.rechazo(http_error(500, b'{"message": "boom"}'))

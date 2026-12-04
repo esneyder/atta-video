@@ -24,9 +24,8 @@ TIPOS = ("bocas", "manos")
 # body with `prompt`, `style_id`, `model` and `response_format`; the answer
 # is {"data": [{"url": ...}]}. Models ending in `_vector` return SVG and the
 # V4 Styles line (https://www.recraft.ai/docs/api-reference/styles) requires
-# a `style_id`.
+# a `style_id` used with the same model it was created with (estilo.MODELO).
 URL = "https://external.api.recraft.ai/v1/images/generations"
-MODELO = "recraftv4_styles_vector"
 MAX_HOJA = bocas.MAX_BYTES
 MAX_MENSAJE = 300
 REVISA = estilo.REVISA
@@ -96,7 +95,7 @@ def _peticion(tipo, ident, clave):
     cuerpo = json.dumps({
         "prompt": PROMPTS[tipo],
         "style_id": ident,
-        "model": MODELO,
+        "model": estilo.MODELO,
         "n": 1,
         "response_format": "url",
     }).encode("utf-8")
@@ -142,7 +141,7 @@ def _mensaje_recraft(cuerpo, clave):
     return _mostrar(mensaje)
 
 
-def _error_http(exc, clave):
+def _error_http(exc, clave, personaje):
     try:
         cuerpo = exc.read(estilo.MAX_RESPUESTA + 1) if exc.fp else b""
     except (OSError, http.client.HTTPException, ValueError):
@@ -162,17 +161,24 @@ def _error_http(exc, clave):
             f"Recraft respondió {exc.code}: revisa {estilo.CLAVE} y tus"
             " créditos"
         )
-    return f"Recraft rechazó la solicitud: {mensaje}"
+    # A style created before both commands shared estilo.MODELO may not match
+    # the vector model; the next step is recreating it.
+    punto = "" if mensaje.endswith((".", "!", "?", "…")) else "."
+    return (
+        f"Recraft rechazó la solicitud: {mensaje}{punto} Si el estilo se creó"
+        " con una versión anterior, recréalo con: atta-video personaje estilo"
+        f" {_carpeta(personaje)} <imágenes> --reemplazar"
+    )
 
 
-def _generar(tipo, ident, clave):
+def _generar(tipo, ident, clave, personaje):
     """Ask Recraft for the sheet; return the download URL."""
     error = None
     try:
         resp = estilo.urlopen(_peticion(tipo, ident, clave), timeout=estilo.TIMEOUT)
     except HTTPError as exc:
         # Only a bounded, sanitized message of the body is ever shown.
-        error = _error_http(exc, clave)
+        error = _error_http(exc, clave, personaje)
     except (URLError, OSError, http.client.HTTPException, ValueError) as exc:
         if _es_timeout(exc):
             error = (
@@ -326,7 +332,7 @@ def _publicar(personaje, tipo, datos):
 def generar_parte(tipo, personaje):
     """Generate the sheet; return the shown path or raise GenerarError."""
     ident, clave = _comprobar(tipo, personaje)
-    url = _generar(tipo, ident, clave)
+    url = _generar(tipo, ident, clave, personaje)
     datos = _descargar(url)
     if len(datos) > MAX_HOJA:
         motivo = "pesa más de 10 MB"

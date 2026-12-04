@@ -21,6 +21,10 @@ CLAVE = "RECRAFT_API_KEY"
 # https://www.recraft.ai/docs/api-reference/endpoints#create-style: multipart
 # files under any field name; `model` defaults to recraftv4_styles.
 URL = "https://external.api.recraft.ai/v1/styles"
+# A style must be used with the model it was created with
+# (https://www.recraft.ai/docs/api-reference/styles): `personaje estilo` and
+# `personaje generar` both use this vector model so the SVG sheets match.
+MODELO = "recraftv4_styles_vector"
 TIMEOUT = 60
 MIN_IMAGENES = 1
 MAX_IMAGENES = 5
@@ -103,7 +107,11 @@ def _leer_imagen(ruta):
 def _multipart(imagenes):
     """Return (content type, body) with the images as file1..fileN."""
     boundary = uuid.uuid4().hex
-    partes = []
+    partes = [
+        f"--{boundary}\r\n"
+        'Content-Disposition: form-data; name="model"\r\n\r\n'
+        f"{MODELO}\r\n".encode("ascii")
+    ]
     for n, (extension, datos) in enumerate(imagenes, start=1):
         # A fixed filename: the user's path never reaches the headers.
         partes.append(

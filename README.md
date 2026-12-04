@@ -177,7 +177,8 @@ Crea un estilo de Recraft con 1 a 5 imágenes de referencia (`.png`, `.jpg` o
 `.jpeg`, máximo 5 MB cada una), guarda su id en `personaje.json` como
 `estilo_recraft` e imprime `Estilo de Recraft creado: <id>`. Cuesta créditos de
 Recraft y necesita `RECRAFT_API_KEY` en el entorno; la clave nunca se muestra ni
-se guarda.
+se guarda. El estilo se crea con el modelo vectorial `recraftv4_styles_vector`,
+el mismo que usa `personaje generar`.
 
 - Si el personaje ya tiene `estilo_recraft`, se detiene antes de llamar a
   Recraft (sin gastar créditos), muestra `El personaje luna ya tiene estilo de
@@ -212,7 +213,10 @@ Errores (código 1):
 
 - `El personaje luna no tiene estilo de Recraft. Créalo con: atta-video
   personaje estilo personajes/luna <imágenes>` (no llama a Recraft).
-- `Recraft rechazó la solicitud: <mensaje de Recraft>`.
+- `Recraft rechazó la solicitud: <mensaje de Recraft>. Si el estilo se creó con
+  una versión anterior, recréalo con: atta-video personaje estilo
+  personajes/luna <imágenes> --reemplazar` (un estilo creado antes de usar el
+  modelo vectorial puede no servir para generar).
 - `Recraft no devolvió una hoja SVG válida: <motivo>; la hoja pudo costar
   créditos; revísalo en tu cuenta de Recraft antes de volver a ejecutar`.
 
