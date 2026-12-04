@@ -1,0 +1,529 @@
+import contextlib
+import io
+import json
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+import unittest
+from unittest import mock
+
+from atta_video import video_armar
+from atta_video.cli import main
+from tests.test_cli import ENGLISH_ARGPARSE
+
+CLAVES = ["r", "A", "E", "I", "O", "U", "mbp", "FV", "L", "S", "silencio"]
+
+
+def run(argv):
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        try:
+            code = main(argv)
+        except SystemExit as exc:
+            code = exc.code
+    return code, out.getvalue(), err.getvalue()
+
+
+def escribir(ruta, texto="x"):
+    os.makedirs(os.path.dirname(ruta) or ".", exist_ok=True)
+    with open(ruta, "w", encoding="utf-8") as f:
+        f.write(texto)
+
+
+PALABRAS = [
+    {"palabra": "Hola", "inicio": 0.1, "fin": 0.6},
+    {"palabra": "mundo", "inicio": 0.7, "fin": 2.4},
+]
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self._old = os.getcwd()
+        os.chdir(self._tmp.name)
+        self.addCleanup(os.chdir, self._old)
+        pj = {
+            "nombre": "Luna",
+            "poses": [
+                {"nombre": "frente", "archivo": "poses/frente.svg",
+                 "boca": {"x": 10, "y": 20}, "ojos": {"x": 30, "y": 40}},
+                {"nombre": "lado", "archivo": "poses/lado.svg",
+                 "boca": {"x": 1, "y": 2}, "ojos": {"x": 3, "y": 4}},
+            ],
+            "bocas": {k: f"bocas/{k}.svg" for k in CLAVES},
+            "ojos_cerrados": "ojos/cerrados.svg",
+        }
+        self.pj = pj
+        self.guardar_personaje()
+        escribir("personajes/luna/poses/frente.svg")
+        escribir("personajes/luna/ojos/cerrados.svg")
+        for k in CLAVES:
+            escribir(f"personajes/luna/bocas/{k}.svg")
+        self.carpeta = "videos/demo"
+        escribir("videos/demo/config.json", json.dumps({"personaje": "luna"}))
+
+    def guardar_personaje(self):
+        escribir("personajes/luna/personaje.json", json.dumps(self.pj))
+
+    def config(self, **extra):
+        escribir("videos/demo/config.json",
+                 json.dumps({"personaje": "luna", **extra}))
+
+    def escena(self, n, palabras=PALABRAS, bocas=True, mp3=True):
+        escribir(f"videos/demo/voz/escena-{n}.json",
+                 json.dumps({"texto": "x", "motor": "local", "palabras": palabras}))
+        if bocas:
+            escribir(f"videos/demo/voz/escena-{n}.bocas.json",
+                     json.dumps({"bocas": [[0.0, "silencio"], [0.1, "A"],
+                                           [0.5, "silencio"], [0.7, "U"],
+                                           [1.2, "silencio"]]}))
+        if mp3:
+            escribir(f"videos/demo/voz/escena-{n}.mp3")
+
+    def html(self):
+        with open("videos/demo/index.html", encoding="utf-8") as f:
+            return f.read()
+
+    def armar(self):
+        return run(["video", "armar", self.carpeta])
+
+    def assertFalla(self, texto=None):
+        code, out, err = self.armar()
+        self.assertEqual(code, 1)
+        self.assertEqual(out, "")
+        self.assertNotIn("Traceback", err)
+        if texto:
+            self.assertIn(texto, err)
+        self.assertFalse(os.path.exists("videos/demo/index.html"))
+        return err
+
+
+class Orden(Base):
+    def test_sin_bocas_mensaje_exacto(self):
+        self.escena(1, bocas=False)
+        code, out, err = self.armar()
+        self.assertEqual(code, 1)
+        self.assertEqual(out, "")
+        self.assertEqual(
+            err,
+            "Falta la sincronía labial. Ejecuta: atta-video video bocas"
+            " videos/demo\n",
+        )
+        self.assertFalse(os.path.exists("videos/demo/index.html"))
+
+    def test_sin_bocas_en_la_segunda_escena_y_barra_final(self):
+        self.escena(1)
+        self.escena(2, bocas=False)
+        code, out, err = run(["video", "armar", "videos/demo/"])
+        self.assertEqual(code, 1)
+        self.assertEqual(
+            err,
+            "Falta la sincronía labial. Ejecuta: atta-video video bocas"
+            " videos/demo\n",
+        )
+
+    def test_carpeta_inexistente_y_nul(self):
+        for ruta in ("videos/nada", "videos/\0x"):
+            code, out, err = run(["video", "armar", ruta])
+            self.assertEqual(code, 1)
+            self.assertIn("No existe la carpeta de video", err)
+            self.assertIn("atta-video video nuevo <nombre> --personaje", err)
+            self.assertNotIn("Traceback", err)
+
+    def test_config_ausente_o_invalida(self):
+        os.remove("videos/demo/config.json")
+        self.assertFalla("Falta config.json")
+        escribir("videos/demo/config.json", "{")
+        self.assertFalla("config.json")
+
+    def test_sin_voz(self):
+        self.assertFalla("Falta la voz. Ejecuta: atta-video video voz videos/demo")
+
+    def test_falta_mp3(self):
+        self.escena(1, mp3=False)
+        err = self.assertFalla("atta-video video voz videos/demo")
+        self.assertIn("escena-1.mp3", err)
+
+    def test_personaje_json_invalido(self):
+        self.escena(1)
+        escribir("personajes/luna/personaje.json", "{")
+        self.assertFalla("personaje.json")
+
+    def test_personaje_sin_ojos_cerrados(self):
+        self.escena(1)
+        del self.pj["ojos_cerrados"]
+        self.guardar_personaje()
+        self.assertFalla("ojos cerrados")
+
+    def test_personaje_sin_poses(self):
+        self.escena(1)
+        self.pj["poses"] = []
+        self.guardar_personaje()
+        self.assertFalla("pose")
+
+    def test_imagen_inexistente(self):
+        self.escena(1)
+        os.remove("personajes/luna/poses/frente.svg")
+        self.assertFalla("frente.svg")
+
+    def test_error_de_personaje_sin_texto_crudo_y_con_siguiente_paso(self):
+        self.escena(1)
+        del self.pj["ojos_cerrados"]
+        self.guardar_personaje()
+        err = self.assertFalla("personajes/luna/personaje.json")
+        self.assertIn("atta-video personaje validar personajes/luna", err)
+        self.assertNotIn("Falta la imagen de ojos cerrados", err)
+
+    def test_imagen_fuera_de_la_carpeta_del_personaje(self):
+        self.escena(1)
+        escribir("personajes/otro/x.svg")
+        escribir("personajes/luna/poses/x.svg")
+        for ruta in ("../otro/x.svg", "poses/../../otro/x.svg", "poses/..",
+                     "poses/../poses/x.svg"):
+            with self.subTest(ruta=ruta):
+                self.pj["poses"][0]["archivo"] = ruta
+                self.guardar_personaje()
+                err = self.assertFalla("personaje.json")
+                self.assertIn("no se encuentra la imagen".lower(), err.lower())
+
+    def test_imagen_enlazada_fuera_del_personaje(self):
+        self.escena(1)
+        escribir("secreto/clave.txt", "no copiar")
+        os.remove("personajes/luna/poses/frente.svg")
+        os.symlink(os.path.abspath("secreto/clave.txt"),
+                   "personajes/luna/poses/frente.svg")
+        err = self.assertFalla("frente.svg")
+        self.assertIn("personajes/luna/personaje.json", err)
+        self.assertFalse(os.path.exists("videos/demo/personaje"))
+
+    def test_acento_invalido_se_reporta_antes_que_la_voz(self):
+        self.config(color_acento="red")
+        err = self.assertFalla("color_acento")
+        self.assertNotIn("Falta la voz", err)
+
+    def test_no_toca_index_existente_si_falla(self):
+        escribir("videos/demo/index.html", "viejo")
+        self.escena(1, bocas=False)
+        self.armar()
+        self.assertEqual(self.html(), "viejo")
+
+
+class Feliz(Base):
+    def setUp(self):
+        super().setUp()
+        self.escena(1)
+        self.escena(2, palabras=[{"palabra": "adiós", "inicio": 0.2, "fin": 0.9}])
+
+    def test_genera_y_copia_las_imagenes_dentro_del_video(self):
+        code, out, err = self.armar()
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(out, "Video armado en videos/demo/index.html\n")
+        html = self.html()
+        self.assertNotIn("../", html)
+        srcs = re.findall(r'<img[^>]* src="([^"]*)"', html)
+        self.assertTrue(srcs)
+        for s in srcs:
+            self.assertTrue(s.startswith("personaje/"), s)
+            copia = os.path.join("videos/demo", s)
+            self.assertTrue(os.path.isfile(copia), s)
+            origen = os.path.join("personajes/luna", s[len("personaje/"):])
+            with open(copia, "rb") as a, open(origen, "rb") as b:
+                self.assertEqual(a.read(), b.read(), s)
+        for ruta in ("poses/frente.svg", "bocas/A.svg", "bocas/U.svg",
+                     "ojos/cerrados.svg"):
+            self.assertIn(f'src="personaje/{ruta}"', html)
+        self.assertNotIn("poses/lado.svg", html)
+        self.assertNotIn("ClonAI", html)
+        # Only the images the video uses are copied.
+        self.assertFalse(os.path.exists("videos/demo/personaje/bocas/E.svg"))
+        self.assertFalse(os.path.exists("videos/demo/personaje/personaje.json"))
+        self.assertEqual(
+            [n for n in os.listdir("videos/demo") if n.startswith(".")], [])
+
+    def test_rearmar_reemplaza_la_copia_anterior(self):
+        escribir("videos/demo/personaje/viejo.svg")
+        self.armar()
+        escribir("personajes/luna/bocas/A.svg", "nueva")
+        code, _, _ = self.armar()
+        self.assertEqual(code, 0)
+        self.assertFalse(os.path.exists("videos/demo/personaje/viejo.svg"))
+        with open("videos/demo/personaje/bocas/A.svg", encoding="utf-8") as f:
+            self.assertEqual(f.read(), "nueva")
+        self.assertEqual(
+            [n for n in os.listdir("videos/demo") if n.startswith(".")], [])
+
+    def test_copia_fallida_conserva_index_y_copia_anteriores(self):
+        escribir("videos/demo/index.html", "viejo")
+        escribir("videos/demo/personaje/viejo.svg", "v")
+        with mock.patch("shutil.copyfile",
+                        side_effect=PermissionError(13, "Permission denied")):
+            code, out, err = self.armar()
+        self.assertEqual((code, out), (1, ""))
+        self.assertIn("videos/demo/personaje", err)
+        self.assertIn("Permission denied", err)
+        self.assertIn("revisa los permisos", err)
+        self.assertNotIn("Traceback", err)
+        self.assertEqual(self.html(), "viejo")
+        self.assertEqual(os.listdir("videos/demo/personaje"), ["viejo.svg"])
+        self.assertEqual(sorted(os.listdir("videos/demo")),
+                         ["config.json", "index.html", "personaje", "voz"])
+
+    def test_escritura_fallida_restaura_la_copia_anterior(self):
+        escribir("videos/demo/index.html", "viejo")
+        escribir("videos/demo/personaje/viejo.svg", "v")
+        with mock.patch("os.replace",
+                        side_effect=PermissionError(13, "Permission denied")):
+            code, _, err = self.armar()
+        self.assertEqual(code, 1)
+        self.assertIn("index.html", err)
+        self.assertEqual(self.html(), "viejo")
+        self.assertEqual(os.listdir("videos/demo/personaje"), ["viejo.svg"])
+        self.assertEqual(sorted(os.listdir("videos/demo")),
+                         ["config.json", "index.html", "personaje", "voz"])
+
+    def test_copia_anterior_que_es_un_enlace(self):
+        escribir("fuera/conservar.svg", "c")
+        os.symlink(os.path.abspath("fuera"), "videos/demo/personaje")
+        code, _, _ = self.armar()
+        self.assertEqual(code, 0)
+        self.assertFalse(os.path.islink("videos/demo/personaje"))
+        self.assertTrue(os.path.isfile("videos/demo/personaje/poses/frente.svg"))
+        self.assertEqual(os.listdir("fuera"), ["conservar.svg"])
+
+    def test_contrato_de_hyperframes(self):
+        # `hyperframes check` fails on a root without a timeline registration
+        # or `data-no-timeline`, and on a timed element without an id.
+        escribir("videos/demo/musica.mp3")
+        self.armar()
+        html = self.html()
+        raiz = re.search(r'<div id="root"[^>]*>', html).group(0)
+        self.assertRegex(raiz, r"\sdata-no-timeline[\s>]")
+        cronometrados = re.findall(r"<(?:img|div|audio)\b[^>]*data-start=[^>]*>", html)
+        cronometrados = [t for t in cronometrados if 'id="root"' not in t]
+        self.assertTrue(cronometrados)
+        ids = []
+        for etiqueta in cronometrados:
+            m = re.search(r'\sid="([A-Za-z][\w-]*)"', etiqueta)
+            self.assertIsNotNone(m, etiqueta)
+            ids.append(m.group(1))
+        self.assertEqual(len(ids), len(set(ids)))
+
+    def test_subtitulo_legible_con_palabra_larga_y_cualquier_acento(self):
+        self.escena(1, palabras=[{"palabra": "a" * 40, "inicio": 0.1, "fin": 0.9}])
+        self.config(color_acento="#1a1a1a")
+        code, _, _ = self.armar()
+        self.assertEqual(code, 0)
+        html = self.html()
+        self.assertIn("a" * 40, html)
+        estilo = re.search(r"\.subtitulo \{[^}]*\}", html).group(0)
+        self.assertIn("overflow-wrap: anywhere", estilo)
+        self.assertIn("text-shadow:", estilo)
+
+    def test_voz_en_linea_de_tiempo(self):
+        self.armar()
+        html = self.html()
+        voces = re.findall(r'<audio[^>]*data-role="voz"[^>]*>', html)
+        self.assertEqual(len(voces), 2)
+        self.assertIn('src="voz/escena-1.mp3"', voces[0])
+        self.assertIn('data-start="0.000"', voces[0])
+        self.assertIn('data-start="2.900"', voces[1])
+
+    def test_determinista(self):
+        self.armar()
+        a = self.html()
+        self.armar()
+        self.assertEqual(a, self.html())
+
+    def test_acento_por_defecto_y_definido(self):
+        self.armar()
+        self.assertIn("#FFD400", self.html())
+        self.config(color_acento="#0af")
+        self.armar()
+        html = self.html()
+        self.assertIn("#0af", html)
+        self.assertNotIn("#FFD400", html)
+
+    def test_acento_invalido(self):
+        for valor in ("", "red", "#12", "#GGGGGG", "#fff\n", "#ff\0", 5, None, ["#fff"]):
+            self.config(color_acento=valor)
+            err = self.assertFalla("color_acento")
+            self.assertIn("#RRGGBB", err)
+
+    def test_subtitulos_una_palabra_a_la_vez(self):
+        self.armar()
+        html = self.html()
+        subs = re.findall(
+            r'<div[^>]*data-role="subtitulo"[^>]*data-start="([\d.]+)"'
+            r'[^>]*data-duration="([\d.]+)"[^>]*>(.*?)</div>', html)
+        self.assertEqual([s[2] for s in subs].count("Hola"), 1)
+        previo = 0.0
+        for inicio, dur, _ in subs:
+            self.assertGreaterEqual(float(inicio), previo - 1e-9)
+            previo = float(inicio) + float(dur)
+
+    def test_escape_de_subtitulos(self):
+        peligrosas = ['<script>alert(1)</script>', '"&\'', "</script>", "a<b>c"]
+        self.escena(1, palabras=[
+            {"palabra": p, "inicio": 0.1 * i, "fin": 0.1 * i + 0.09}
+            for i, p in enumerate(peligrosas)
+        ])
+        self.armar()
+        html = self.html()
+        self.assertNotIn("<script", html.lower())
+        self.assertNotIn("alert(1)</", html)
+        self.assertIn("&lt;script&gt;alert(1)&lt;/script&gt;", html)
+        self.assertIn("&quot;&amp;&#x27;", html)
+
+    def test_musica_baja_con_la_voz(self):
+        escribir("videos/demo/musica.mp3")
+        self.armar()
+        html = self.html()
+        tramos = re.findall(
+            r'<audio[^>]*data-role="musica"[^>]*>', html)
+        datos = []
+        for t in tramos:
+            self.assertIn('src="musica.mp3"', t)
+            g = lambda k: float(re.search(rf'data-{k}="([\d.]+)"', t).group(1))
+            datos.append((g("start"), g("duration"), g("volume")))
+        # voz: [0, 2.4] y [2.9, 3.8]
+        bajos = [(s, s + d) for s, d, v in datos if v == 0.15]
+        altos = [(s, s + d) for s, d, v in datos if v == 1.0]
+        self.assertEqual([(round(a, 3), round(b, 3)) for a, b in bajos],
+                         [(0.0, 2.4), (2.9, 3.8)])
+        self.assertEqual([(round(a, 3), round(b, 3)) for a, b in altos],
+                         [(2.4, 2.9), (3.8, 4.3)])
+
+    def test_sin_musica(self):
+        code, _, err = self.armar()
+        self.assertEqual(code, 0)
+        self.assertNotIn('data-role="musica"', self.html())
+
+    def test_musica_varios_archivos_primero_alfabetico(self):
+        escribir("videos/demo/musica.wav")
+        escribir("videos/demo/musica.mp3")
+        self.armar()
+        self.assertIn('src="musica.mp3"', self.html())
+
+    def test_escritura_fallida_conserva_anterior(self):
+        escribir("videos/demo/index.html", "viejo")
+        with mock.patch("os.replace", side_effect=PermissionError(13, "Permission denied")):
+            code, out, err = self.armar()
+        self.assertEqual(code, 1)
+        self.assertIn("Permission denied", err)
+        self.assertIn("revisa los permisos", err)
+        self.assertEqual(self.html(), "viejo")
+        self.assertEqual(sorted(os.listdir("videos/demo")),
+                         ["config.json", "index.html", "voz"])
+
+    def test_ctrl_c_limpia_temporal(self):
+        with mock.patch("os.replace", side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                video_armar.video_armar("videos/demo")
+        self.assertEqual(sorted(os.listdir("videos/demo")), ["config.json", "voz"])
+
+    @unittest.skipUnless(shutil.which("npx") and shutil.which("ffmpeg"),
+                         "npx o ffmpeg no instalados")
+    def test_hyperframes_check(self):
+        # Skip only when HyperFrames itself is unavailable: the check's own
+        # findings may say "not found" and must not hide a failure.
+        version = subprocess.run(["npx", "--no-install", "hyperframes", "--version"],
+                                 capture_output=True, timeout=120)
+        if version.returncode != 0:
+            self.skipTest("hyperframes no instalado")
+        # HyperFrames reads every asset: give it real SVGs and real audio.
+        svg = '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>'
+        for raiz, _, nombres in os.walk("personajes/luna"):
+            for nombre in nombres:
+                if nombre.endswith(".svg"):
+                    escribir(os.path.join(raiz, nombre), svg)
+        for ruta, fuente in (("videos/demo/voz/escena-1.mp3", "sine=frequency=220:duration=2.9"),
+                             ("videos/demo/voz/escena-2.mp3", "sine=frequency=220:duration=1.4"),
+                             ("videos/demo/musica.mp3", "sine=frequency=440:duration=10")):
+            subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi",
+                            "-i", fuente, "-c:a", "libmp3lame", ruta],
+                           check=True, capture_output=True, timeout=60)
+        code, _, _ = self.armar()
+        self.assertEqual(code, 0)
+        r = subprocess.run(["npx", "--no-install", "hyperframes", "check", "videos/demo"],
+                           capture_output=True, timeout=300)
+        salida = (r.stdout + r.stderr).decode("utf-8", "replace")
+        self.assertEqual(r.returncode, 0, salida[-4000:])
+
+
+class Hostiles(Base):
+    def prueba(self, texto_json, nombre="escena-1.json"):
+        self.escena(1)
+        escribir(f"videos/demo/voz/{nombre}", texto_json)
+        err = self.assertFalla(nombre)
+        return err
+
+    def test_escena_invalida(self):
+        casos = [
+            "{", "[]", "", '{"palabras": 5}', '{"texto": "x"}',
+            '{"palabras": [{"palabra": "a\\u0000b", "inicio": 0, "fin": 1}]}',
+            '{"palabras": [{"palabra": 7, "inicio": 0, "fin": 1}]}',
+            '{"palabras": [{"palabra": "", "inicio": "0", "fin": 1}]}',
+            '{"palabras": [{"palabra": "a", "inicio": NaN, "fin": 1}]}',
+            '{"palabras": [{"palabra": "a", "inicio": 0, "fin": Infinity}]}',
+            '{"palabras": [{"palabra": "a", "inicio": 2, "fin": 1}]}',
+            '{"palabras": [{"palabra": "a", "inicio": 0, "fin": 1e300}]}',
+            '{"palabras": [{"palabra": "a", "inicio": 0, "fin": 1},'
+            '{"palabra": "b", "inicio": 0.5, "fin": 2}]}',
+        ]
+        for caso in casos:
+            err = self.prueba(caso)
+            self.assertIn("atta-video video voz videos/demo", err)
+
+    def test_bocas_invalidas(self):
+        casos = [
+            "{", "[]", '{"bocas": 3}', '{"bocas": [[0]]}',
+            '{"bocas": [["0", "A"]]}', '{"bocas": [[0, "A\\u0000"]]}',
+            '{"bocas": [[0, ""]]}', '{"bocas": [[1, "A"], [0, "E"]]}',
+            '{"bocas": [[NaN, "A"]]}',
+        ]
+        for caso in casos:
+            err = self.prueba(caso, "escena-1.bocas.json")
+            self.assertIn("atta-video video bocas videos/demo", err)
+
+    def test_boca_inexistente_en_personaje(self):
+        err = self.prueba('{"bocas": [[0, "Z"]]}', "escena-1.bocas.json")
+        self.assertIn("Z", err)
+
+
+class Cli(unittest.TestCase):
+    def test_help_del_grupo(self):
+        code, out, err = run(["video", "--help"])
+        self.assertEqual(code, 0)
+        self.assertIn("{nuevo,voz,bocas,armar}", out)
+
+    def test_help_en_espanol_a_40_y_80(self):
+        for cols in ("40", "80"):
+            with mock.patch.dict(os.environ, {"COLUMNS": cols}):
+                code, out, err = run(["video", "armar", "--help"])
+            self.assertEqual(code, 0)
+            texto = " ".join(out.split())
+            self.assertIn("Arma index.html", texto)
+            for frase in ENGLISH_ARGPARSE:
+                self.assertNotIn(frase, out + err)
+            self.assertIn("uso:", out)
+            for linea in out.splitlines():
+                self.assertLessEqual(len(linea), int(cols))
+
+    def test_sin_carpeta(self):
+        code, out, err = run(["video", "armar"])
+        self.assertEqual(code, 2)
+        self.assertIn(
+            "falta la carpeta del video. Escribe: atta-video video armar videos/<nombre>",
+            err)
+        self.assertNotIn("Comando desconocido", err)
+
+    def test_desconocido_sigue_igual(self):
+        code, out, err = run(["video", "zzz"])
+        self.assertIn("Comando desconocido", err)
+
+
+if __name__ == "__main__":
+    unittest.main()

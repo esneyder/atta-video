@@ -123,6 +123,36 @@ la escena y `boca` es una de `r`, `A`, `E`, `I`, `O`, `U`, `mbp`, `FV`, `L`,
   usar, no escribe ningún archivo.
 - Volver a ejecutarlo reemplaza los `.bocas.json` con el mismo resultado.
 
+## Armar el video
+
+```
+atta-video video armar videos/demo
+```
+
+Genera `videos/demo/index.html` (composición de HyperFrames) con tres capas:
+el personaje (la primera pose de `personaje.json`, con las bocas y los ojos
+cerrados que calcula `animacion.cuadro`), los subtítulos palabra por palabra y
+la música. Hay que ejecutar antes `video voz` y `video bocas`. Las escenas van
+una tras otra y cada una dura hasta el fin de su última palabra más 0,5 s.
+
+- Imágenes: copia las imágenes del personaje que usa el video (pose, bocas,
+  ojos cerrados y reposo) en `videos/demo/personaje/`, y `index.html` las
+  usa con rutas `personaje/...`. HyperFrames no acepta rutas fuera de la
+  carpeta del video. Volver a armar reemplaza esa copia.
+- Color de acento: la palabra en curso usa `"color_acento"` de `config.json`
+  (`#RGB` o `#RRGGBB`); si falta, `#FFD400`. Un valor no válido es un error.
+- Música: si hay `videos/demo/musica.*` (varios: el primero por orden
+  alfabético), suena con volumen 1.0 y baja a 0.15 mientras habla la voz. Sin
+  ese archivo el video se arma sin música.
+- Si falta la voz muestra `Falta la voz. Ejecuta: atta-video video voz
+  videos/demo` y termina con código 1.
+- Si falta la sincronía labial muestra `Falta la sincronía labial. Ejecuta:
+  atta-video video bocas videos/demo` y termina con código 1.
+- Si algo falla, un `index.html` y una carpeta `personaje/` anteriores no se
+  tocan.
+- Éxito: `Video armado en videos/demo/index.html`. Exportar el mp4 no forma
+  parte de este comando. Código en `atta_video/video_armar.py`.
+
 ## Recortar una hoja de bocas
 
 ```

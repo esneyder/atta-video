@@ -1,0 +1,542 @@
+"""`video armar`: build `index.html` (a HyperFrames composition) for a video.
+
+Joins three layers into `videos/<nombre>/index.html`:
+
+- character: the pose of the character plus the mouth and closed-eyes images
+  that `animacion.cuadro` returns at every mouth change and blink;
+- subtitles: one word at a time, in the accent colour (`color_acento` in
+  `config.json`, `#RGB` or `#RRGGBB`, default `#FFD400`);
+- music: `musica.*` of the video folder, lowered while the voice speaks.
+
+Scenes play one after another; each lasts the end of its last word plus a
+half-second tail. The output is deterministic and written atomically.
+"""
+
+import html
+import json
+import os
+import re
+import shutil
+import tempfile
+from urllib.parse import quote
+
+from atta_video.animacion import (
+    DURACION_PARPADEO,
+    INICIO_PARPADEO,
+    PERIODO_PARPADEO,
+    cuadro,
+)
+from atta_video.ejemplo import PERSONAJES
+from atta_video.video_bocas import Invalida, _numero, _validar, descubrir
+from atta_video.video_nuevo import _consejo, _err, _motivo, _mostrar
+from atta_video.video_voz import Fallo, _isdir, _isfile, _leer_config, _ruta
+
+ACENTO_DEFECTO = "#FFD400"
+ACENTO_RE = re.compile(r"#(?:[0-9A-Fa-f]{3}|[0-9A-Fa-f]{6})", re.ASCII)
+COLA = 0.5
+MAXIMO = 86400.0
+# Voice volume and music volume outside the voice are separate knobs that
+# happen to share a value; under the voice the music drops to VOLUMEN_BAJO.
+VOLUMEN_VOZ = 1.0
+VOLUMEN_ALTO = 1.0
+VOLUMEN_BAJO = 0.15
+ANCHO, ALTO = 1920, 1080
+IMAGENES = "personaje"
+PREFIJO = IMAGENES + "/"
+
+
+class _Error(Exception):
+    """A user-facing problem; the message is already the final text."""
+
+
+def _n(valor):
+    return format(round(float(valor), 3), ".3f")
+
+
+def _e(texto):
+    return html.escape(texto, quote=True)
+
+
+def _acento(config):
+    if "color_acento" not in config:
+        return ACENTO_DEFECTO
+    valor = config["color_acento"]
+    if not isinstance(valor, str) or ACENTO_RE.fullmatch(valor) is None:
+        raise _Error(
+            'El "color_acento" de config.json no es válido. Usa un color'
+            ' #RGB o #RRGGBB, por ejemplo "#FFD400", o quita la clave'
+        )
+    return valor
+
+
+def _leer_json(ruta):
+    with open(ruta, "rb") as f:
+        return json.loads(f.read().decode("utf-8"))
+
+
+def _palabras(ruta, mostrada, comando):
+    mensaje = (
+        f"{mostrada} no tiene tiempos por palabra válidos:"
+        f" ejecuta atta-video video {comando}"
+    )
+    try:
+        palabras = _validar(_leer_json(ruta))
+    except (OSError, ValueError, RecursionError, Invalida):
+        raise _Error(mensaje) from None
+    if palabras is None or any(p["fin"] > MAXIMO for p in palabras):
+        raise _Error(mensaje)
+    return palabras
+
+
+def _linea(ruta, mostrada, comando):
+    mensaje = (
+        f"{mostrada} no es una línea de bocas válida:"
+        f" ejecuta atta-video video {comando}"
+    )
+    try:
+        data = _leer_json(ruta)
+        if not isinstance(data, dict) or not isinstance(data.get("bocas"), list):
+            raise Invalida()
+        salida = []
+        previo = None
+        for entrada in data["bocas"]:
+            if not isinstance(entrada, list) or len(entrada) != 2:
+                raise Invalida()
+            t = _numero(entrada[0])
+            boca = entrada[1]
+            if not isinstance(boca, str) or not boca or "\0" in boca:
+                raise Invalida()
+            if previo is not None and t < previo:
+                raise Invalida()
+            previo = t
+            salida.append([t, boca])
+    except (OSError, ValueError, RecursionError, Invalida):
+        raise _Error(mensaje) from None
+    return salida
+
+
+def _personaje(nombre):
+    ruta = os.path.join(PERSONAJES, nombre, "personaje.json")
+    mostrada = _ruta(PERSONAJES, nombre, "personaje.json")
+    try:
+        data = _leer_json(ruta)
+    except (OSError, ValueError, RecursionError):
+        data = None
+    if not isinstance(data, dict):
+        raise _Error(
+            f"{mostrada} no es un personaje válido: corrígelo o valídalo con"
+            f" atta-video personaje validar {_ruta(PERSONAJES, nombre)}"
+        )
+    poses = data.get("poses")
+    if (
+        not isinstance(poses, list)
+        or not poses
+        or not isinstance(poses[0], dict)
+        or not isinstance(poses[0].get("nombre"), str)
+    ):
+        raise _Error(
+            f"{mostrada} no tiene poses válidas: añade al menos una pose con"
+            " nombre"
+        )
+    return data, poses[0]["nombre"]
+
+
+def _dentro(raiz, ruta):
+    raiz = os.path.realpath(raiz)
+    return os.path.realpath(ruta).startswith(raiz + os.sep)
+
+
+def _imagen(nombre, ruta, usadas):
+    """Validate an image of the character and record it for the copy.
+
+    HyperFrames rejects assets above the project root, so every image the
+    video uses is copied to `<video>/personaje/<ruta>` and referenced there.
+    """
+    carpeta = os.path.join(PERSONAJES, nombre)
+    origen = os.path.join(carpeta, ruta) if isinstance(ruta, str) else ""
+    if (
+        not isinstance(ruta, str)
+        or not ruta
+        or "\0" in ruta
+        or os.path.isabs(ruta)
+        or ".." in ruta.replace("\\", "/").split("/")
+        or not _isfile(origen)
+        or not _dentro(carpeta, origen)
+    ):
+        raise _Error(
+            f"No se encuentra la imagen {_mostrar(str(ruta))} del personaje"
+            f" {nombre}: revisa personajes/{nombre}/personaje.json"
+        )
+    usadas[ruta] = origen
+    return PREFIJO + ruta
+
+
+def _cambios(inicio, vd, linea):
+    fin = inicio + vd
+    tiempos = {inicio}
+    for t, _ in linea:
+        if inicio <= inicio + t < fin:
+            tiempos.add(inicio + t)
+    k = 0
+    while INICIO_PARPADEO + PERIODO_PARPADEO * k < vd:
+        a = INICIO_PARPADEO + PERIODO_PARPADEO * k
+        for t in (a, a + DURACION_PARPADEO):
+            if inicio <= t < fin:
+                tiempos.add(t)
+        k += 1
+    return sorted(tiempos)
+
+
+def _tramos(valores, fin):
+    """[(inicio, fin, valor)] merging equal consecutive values."""
+    salida = []
+    for i, (t, v) in enumerate(valores):
+        siguiente = valores[i + 1][0] if i + 1 < len(valores) else fin
+        if salida and salida[-1][2] == v and salida[-1][1] == t:
+            salida[-1] = (salida[-1][0], siguiente, v)
+        else:
+            salida.append((t, siguiente, v))
+    return salida
+
+
+def _capa_personaje(nombre, personaje, pose, escenas, usadas):
+    lineas = []
+    for esc in escenas:
+        inicio, vd = esc["inicio"], esc["vd"]
+        fin = inicio + vd
+        datos = {
+            "pose": pose,
+            "voz_inicio": inicio,
+            "voz_duracion": vd,
+            "duracion": vd,
+            "bocas": esc["linea"],
+        }
+        bocas, ojos = [], []
+        pose_img = None
+        for t in _cambios(inicio, vd, esc["linea"]):
+            c = cuadro(personaje, datos, t)
+            pose_img = pose_img or c["pose"]
+            colocacion = c["pose"]["boca"]
+            escala = c["escala"]
+            bocas.append((t, (c["boca"], colocacion["x"], colocacion["y"], escala)))
+            ojos.append((t, (c["ojos"], c["pose"]["ojos"]["x"], c["pose"]["ojos"]["y"])))
+        pose_src = _imagen(nombre, pose_img["archivo"], usadas)
+        lineas.append(
+            _etiqueta_img(f'class="pose" src="{_e(pose_src)}" alt=""', inicio, fin, 0)
+        )
+        for ini, fn, (boca, x, y, escala) in _tramos(bocas, fin):
+            src = _imagen(nombre, boca, usadas)
+            estilo = (
+                f"left:{_n(x)}px;top:{_n(y)}px;"
+                f"transform:translate(-50%,-50%) scale({_n(escala)})"
+            )
+            lineas.append(
+                _etiqueta_img(
+                    f'class="boca" src="{_e(src)}" alt="" style="{estilo}"',
+                    ini, fn, 1,
+                )
+            )
+        for ini, fn, (cerrados, x, y) in _tramos(ojos, fin):
+            if cerrados is None:
+                continue
+            src = _imagen(nombre, cerrados, usadas)
+            estilo = (
+                f"left:{_n(x)}px;top:{_n(y)}px;transform:translate(-50%,-50%)"
+            )
+            lineas.append(
+                _etiqueta_img(
+                    f'class="ojos" src="{_e(src)}" alt="" style="{estilo}"',
+                    ini, fn, 2,
+                )
+            )
+    return [x for x in lineas if x]
+
+
+def _etiqueta_img(atributos, inicio, fin, pista):
+    if fin - inicio < 0.001:
+        return ""
+    atributos = atributos.replace('class="', 'class="clip ', 1)
+    return (
+        f'    <img id="{{id}}" {atributos}'
+        f' data-start="{_n(inicio)}" data-duration="{_n(fin - inicio)}"'
+        f' data-track-index="{pista}">'
+    )
+
+
+def _capa_subtitulos(escenas, acento):
+    lineas = []
+    for esc in escenas:
+        for p in esc["palabras"]:
+            inicio = esc["inicio"] + p["inicio"]
+            fin = esc["inicio"] + p["fin"]
+            if fin - inicio < 0.001:
+                continue
+            lineas.append(
+                '    <div id="{id}" class="clip subtitulo" data-role="subtitulo"'
+                f' data-start="{_n(inicio)}" data-duration="{_n(fin - inicio)}"'
+                f' data-track-index="3" style="color:{acento}">'
+                f"{_e(p['palabra'])}</div>"
+            )
+    return lineas
+
+
+def _capa_voz(escenas):
+    return [
+        '    <audio id="{id}" data-role="voz"'
+        f' src="voz/escena-{esc["n"]}.mp3"'
+        f' data-start="{_n(esc["inicio"])}" data-duration="{_n(esc["vd"])}"'
+        f' data-track-index="4" data-volume="{_n(VOLUMEN_VOZ)}"></audio>'
+        for esc in escenas
+    ]
+
+
+def _buscar_musica(carpeta):
+    try:
+        nombres = sorted(os.listdir(carpeta))
+    except OSError:
+        return None
+    for nombre in nombres:
+        if nombre.startswith("musica.") and _isfile(os.path.join(carpeta, nombre)):
+            return nombre
+    return None
+
+
+def _intervalos_de_voz(escenas):
+    intervalos = []
+    for esc in escenas:
+        fin = esc["palabras"][-1]["fin"] if esc["palabras"] else 0.0
+        if fin <= 0:
+            continue
+        a, b = esc["inicio"], esc["inicio"] + fin
+        if intervalos and abs(intervalos[-1][1] - a) < 0.0005:
+            intervalos[-1] = (intervalos[-1][0], b)
+        else:
+            intervalos.append((a, b))
+    return intervalos
+
+
+def _tramos_de_musica(total, voz):
+    tramos = []
+    cursor = 0.0
+    for a, b in voz:
+        if a > cursor:
+            tramos.append((cursor, a, VOLUMEN_ALTO))
+        tramos.append((a, b, VOLUMEN_BAJO))
+        cursor = b
+    if cursor < total:
+        tramos.append((cursor, total, VOLUMEN_ALTO))
+    return tramos
+
+
+def _capa_musica(carpeta, escenas, total):
+    nombre = _buscar_musica(carpeta)
+    if nombre is None:
+        return []
+    src = quote(nombre)
+    salida = []
+    for a, b, volumen in _tramos_de_musica(total, _intervalos_de_voz(escenas)):
+        if b - a < 0.001:
+            continue
+        salida.append(
+            f'    <audio id="{{id}}" data-role="musica" src="{_e(src)}"'
+            f' data-start="{_n(a)}" data-duration="{_n(b - a)}"'
+            f' data-media-start="{_n(a)}" data-track-index="5"'
+            f' data-volume="{_n(volumen)}"></audio>'
+        )
+    return salida
+
+
+ESTILO = f"""    html, body {{ margin: 0; background: #000; }}
+    #root {{ position: relative; width: {ANCHO}px; height: {ALTO}px;
+      overflow: hidden; background: #1a1a1a; color: #FFFFFF; }}
+    .pose {{ position: absolute; left: 0; top: 0; width: 100%; height: 100%;
+      object-fit: contain; }}
+    .boca, .ojos {{ position: absolute; }}
+    .subtitulo {{ position: absolute; left: 0; right: 0; bottom: 80px;
+      text-align: center; font: 700 96px/1.2 sans-serif;
+      padding: 0 40px; overflow-wrap: anywhere;
+      text-shadow: 0 0 8px #000, 0 0 3px #000; }}"""
+
+
+def _documento(acento, total, capas):
+    # Every timed element needs a unique id: HyperFrames only renders media
+    # it can find by id. Ids follow document order, so output stays stable.
+    cuerpo = "\n".join(
+        c.replace('id="{id}"', f'id="clip-{i}"', 1) for i, c in enumerate(capas)
+    )
+    return (
+        "<!doctype html>\n"
+        '<html lang="es">\n'
+        "<head>\n"
+        '  <meta charset="utf-8">\n'
+        "  <title>Video</title>\n"
+        f"  <style>\n{ESTILO}\n  </style>\n"
+        "</head>\n"
+        "<body>\n"
+        # Clips are timed by data-start alone: no script timeline to wait for.
+        '  <div id="root" data-composition-id="video" data-no-timeline'
+        ' data-start="0"'
+        f' data-width="{ANCHO}" data-height="{ALTO}"'
+        f' data-duration="{_n(total)}">\n'
+        f"{cuerpo}\n"
+        "  </div>\n"
+        "</body>\n"
+        "</html>\n"
+    )
+
+
+def _borrar(ruta):
+    """Remove a leftover file, link or folder; never follow a link."""
+    if ruta is None or not os.path.lexists(ruta):
+        return
+    try:
+        if os.path.isdir(ruta) and not os.path.islink(ruta):
+            shutil.rmtree(ruta, ignore_errors=True)
+        else:
+            os.unlink(ruta)
+    except OSError:
+        pass
+
+
+def _copiar(destino, usadas):
+    os.chmod(destino, 0o755)
+    for ruta, origen in sorted(usadas.items()):
+        final = os.path.join(destino, ruta)
+        os.makedirs(os.path.dirname(final), mode=0o755, exist_ok=True)
+        shutil.copyfile(origen, final)
+        os.chmod(final, 0o644)
+
+
+def _escribir(carpeta, mostrada, texto, usadas):
+    """Publish `personaje/` and `index.html` together, or leave both as they were.
+
+    Both are prepared in temporary names first. The previous `personaje/`
+    is set aside and only removed once the new `index.html` is in place;
+    on any failure (Ctrl+C included) it is put back.
+    """
+    imagenes = os.path.join(carpeta, IMAGENES)
+    nueva = vieja = tmp = None
+    accion = f"copiar las imágenes del personaje en {mostrada}/{IMAGENES}"
+    try:
+        nueva = tempfile.mkdtemp(dir=carpeta, prefix=".personaje.", suffix=".tmp")
+        _copiar(nueva, usadas)
+        accion = f"escribir {mostrada}/index.html"
+        fd, tmp = tempfile.mkstemp(dir=carpeta, prefix=".index.", suffix=".html.tmp")
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(texto)
+        os.chmod(tmp, 0o644)
+        if os.path.lexists(imagenes):
+            vieja = nueva + ".viejo"
+            os.rename(imagenes, vieja)
+        puesta = False
+        try:
+            os.rename(nueva, imagenes)
+            puesta = True
+            os.replace(tmp, os.path.join(carpeta, "index.html"))
+            tmp = None
+        except BaseException:
+            if puesta:
+                os.rename(imagenes, nueva)
+            if vieja is not None:
+                os.rename(vieja, imagenes)
+                vieja = None
+            raise
+    except OSError as exc:
+        return (
+            f"No se pudo {accion}: {_motivo(exc)};"
+            f" {_consejo(exc)} y vuelve a ejecutar"
+        )
+    finally:
+        _borrar(tmp)
+        _borrar(nueva)
+        _borrar(vieja)
+    return None
+
+
+def _reunir(carpeta, base):
+    carpeta_voz = os.path.join(carpeta, "voz")
+    encontradas = descubrir(carpeta_voz) if _isdir(carpeta_voz) else []
+    if not encontradas:
+        raise _Error(f"Falta la voz. Ejecuta: atta-video video voz {_mostrar(base)}")
+    for n, _ in encontradas:
+        if not _isfile(os.path.join(carpeta_voz, f"escena-{n}.bocas.json")):
+            raise _Error(
+                "Falta la sincronía labial. Ejecuta: atta-video video bocas"
+                f" {_mostrar(base)}"
+            )
+    for n, _ in encontradas:
+        if not _isfile(os.path.join(carpeta_voz, f"escena-{n}.mp3")):
+            raise _Error(
+                f"Falta {_ruta(base, 'voz', f'escena-{n}.mp3')}. Ejecuta:"
+                f" atta-video video voz {_mostrar(base)}"
+            )
+    escenas = []
+    cursor = 0.0
+    for n, ruta in encontradas:
+        palabras = _palabras(ruta, _ruta(base, "voz", f"escena-{n}.json"), f"voz {_mostrar(base)}")
+        linea = _linea(
+            os.path.join(carpeta_voz, f"escena-{n}.bocas.json"),
+            _ruta(base, "voz", f"escena-{n}.bocas.json"),
+            f"bocas {_mostrar(base)}",
+        )
+        fin = palabras[-1]["fin"] if palabras else 0.0
+        vd = fin + COLA
+        escenas.append(
+            {
+                "n": n, "inicio": cursor, "vd": vd, "palabras": palabras,
+                "linea": linea, "comando": f"bocas {_mostrar(base)}",
+                "archivo": _ruta(base, "voz", f"escena-{n}.bocas.json"),
+            }
+        )
+        cursor += vd
+    return escenas, cursor
+
+
+def video_armar(carpeta):
+    base = carpeta.rstrip("/") or carpeta
+    if not _isdir(carpeta):
+        return _err(
+            f"No existe la carpeta de video {_mostrar(carpeta)}. Créala con:"
+            " atta-video video nuevo <nombre> --personaje <personaje>"
+        )
+    try:
+        config = _leer_config(carpeta)
+        acento = _acento(config)
+        escenas, total = _reunir(carpeta, base)
+        nombre = config["personaje"]
+        personaje, pose = _personaje(nombre)
+        claves = personaje.get("bocas")
+        for esc in escenas:
+            for _, boca in esc["linea"]:
+                if isinstance(claves, dict) and boca not in claves:
+                    raise _Error(
+                        f"{esc['archivo']} usa la boca {_mostrar(boca)} que no"
+                        " existe en el personaje: ejecuta"
+                        f" atta-video video {esc['comando']}"
+                    )
+        usadas = {}
+        try:
+            capas = (
+                _capa_personaje(nombre, personaje, pose, escenas, usadas)
+                + _capa_subtitulos(escenas, acento)
+                + _capa_voz(escenas)
+                + _capa_musica(carpeta, escenas, total)
+            )
+        except (ValueError, TypeError, OverflowError, KeyError):
+            raise _Error(
+                f"{_ruta(PERSONAJES, nombre, 'personaje.json')} no sirve para"
+                " animar al personaje (poses, bocas u ojos cerrados): corrígelo"
+                " o valídalo con atta-video personaje validar"
+                f" {_ruta(PERSONAJES, nombre)}"
+            ) from None
+    except Fallo as exc:
+        return _err(str(exc))
+    except _Error as exc:
+        return _err(str(exc))
+    error = _escribir(
+        carpeta, _ruta(base), _documento(acento, total, capas), usadas
+    )
+    if error:
+        return _err(error)
+    print(f"Video armado en {_ruta(base, 'index.html')}")
+    return 0
