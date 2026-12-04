@@ -1,4 +1,4 @@
-"""Contact sheet (hoja.html) with every pose x mouth combination."""
+"""Contact sheet (hoja.html): one row per pose, one column per mouth."""
 
 import json
 import math
@@ -14,6 +14,13 @@ from atta_video.personaje import BOCAS, FIX, validar_personaje
 NOMBRE_ARCHIVO = "hoja.html"
 OJOS_CERRADOS = "ojos cerrados"
 REPOSO = "reposo"
+# Without the pose's natural size the canvas can't be scaled as a whole, so
+# the mouth and marks keep natural coordinates while the pose is shrunk with
+# object-fit: the cell says so instead of showing a silent misalignment.
+AVISO_TAMANO = (
+    "Tamaño de la pose desconocido:"
+    " la boca y las marcas pueden no estar alineadas."
+)
 CAMBIADO = (
     "personaje.json cambió mientras se generaba la hoja:"
     " vuelve a ejecutar el comando"
@@ -23,13 +30,38 @@ _CABECERA = 64 * 1024
 _MEDIDA = re.compile(r"(\d{1,9}(?:\.\d{1,9})?)(?:px)?")
 _ATRIBUTO = re.compile(r"""(?<![\w:-])([\w:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')""")
 
+ALTO_CELDA = 240
+# Widest box: a pose wider than 4:1 is shrunk to fit it (whole canvas, one
+# factor) instead of stretching every column of the grid.
+ANCHO_MAXIMO = 4 * ALTO_CELDA
 STYLE = (
     "body{font-family:sans-serif}"
-    ".hoja{display:flex;flex-wrap:wrap;gap:12px}"
+    "table.hoja{border-collapse:separate;border-spacing:12px}"
+    "th{font-weight:bold;text-align:center;vertical-align:top;"
+    "min-width:6em;overflow-wrap:anywhere}"
+    "th[scope=row]{text-align:left;position:sticky;left:0;z-index:1;"
+    "background:#fff}"
+    "thead th{position:sticky;top:0;z-index:1;background:#fff}"
+    "thead td{position:sticky;top:0;left:0;z-index:2;background:#fff}"
+    ".desplaza{overflow:auto;max-height:100vh}"
+    ".aviso{margin:4px 0 0;color:#a00;font-size:small;"
+    "overflow-wrap:anywhere}"
     ".celda{margin:0}"
+    ".caja{box-sizing:content-box;position:relative;overflow:hidden;"
+    "border:1px solid #666;"
+    "background:conic-gradient(#ccc 25%,#fff 0 50%,#ccc 0 75%,#fff 0)"
+    " 0 0/16px 16px}"
     ".lienzo{position:relative;display:inline-block}"
+    ".caja .lienzo{position:absolute}"
+    ".caja .lienzo.libre{position:static;display:block;height:100%}"
     ".lienzo img{display:block}"
     ".lienzo img.encima{position:absolute}"
+    ".lienzo.libre img{max-width:100%;max-height:100%;object-fit:contain}"
+    ".marca{position:absolute;width:0;height:0;pointer-events:none}"
+    ".marca::before,.marca::after{content:'';position:absolute;"
+    "background:#f0f;box-shadow:0 0 0 1px #fff}"
+    ".marca::before{left:-10px;top:-1px;width:21px;height:3px}"
+    ".marca::after{left:-1px;top:-10px;width:3px;height:21px}"
     "figcaption{overflow-wrap:anywhere}"
 )
 
@@ -136,9 +168,21 @@ def _centrada(punto, escala, natural):
     return estilo, ""
 
 
-def _celda(pose, etiqueta, parte, punto, tamano, escala=None, natural=None):
+def _marca(clase, punto):
+    return (
+        f'<span class="marca {clase}"'
+        f' style="left:{_num(punto["x"])}px;top:{_num(punto["y"])}px"></span>'
+    )
+
+
+def _vacia():
+    return '<figure class="celda"><div class="caja"></div></figure>'
+
+
+def _celda(pose, etiqueta, parte, punto, tamano, escala, natural, caja, marcas):
     """One cell; with `escala` the part is centered on `punto` and scaled."""
     rotulo = f"{pose['nombre']} · {etiqueta}"
+    ancho_caja, tam_pose = caja
     if escala is None:
         estilo = f"left:{_num(punto['x'])}px;top:{_num(punto['y'])}px"
         dims = tamano(parte)
@@ -147,14 +191,47 @@ def _celda(pose, etiqueta, parte, punto, tamano, escala=None, natural=None):
     lienzo = _img(pose["archivo"], extra=tamano(pose["archivo"])) + _img(
         parte, rotulo, f' class="encima" style="{estilo}"{dims}'
     )
+    if marcas:
+        lienzo += _marca("boca", pose["boca"]) + _marca("ojos", pose["ojos"])
+    if tam_pose:
+        factor = ALTO_CELDA / tam_pose[1]
+        arriba = "0"
+        if tam_pose[0] * factor > ancho_caja:
+            factor = ancho_caja / tam_pose[0]
+            arriba = f"{_num((ALTO_CELDA - tam_pose[1] * factor) / 2)}px"
+        izq = (ancho_caja - tam_pose[0] * factor) / 2
+        attrs = (
+            f' style="left:{_num(izq)}px;top:{arriba};'
+            f"transform:scale({_num(factor)});"
+            'transform-origin:0 0"'
+        )
+        clase, aviso = "lienzo", ""
+    else:
+        attrs, clase = "", "lienzo libre"
+        aviso = f'<p class="aviso">{escape(AVISO_TAMANO)}</p>'
     return (
-        '<figure class="celda"><div class="lienzo">'
-        f"{lienzo}</div>"
+        f'<figure class="celda"><div class="caja"><div class="{clase}"{attrs}>'
+        f"{lienzo}</div></div>{aviso}"
         f"<figcaption>{escape(rotulo)}</figcaption></figure>"
     )
 
 
-def _celdas(ruta, data, poses):
+def _partes(pose, data, columna):
+    """(image, point, scale) for a column of `pose`, or None if empty."""
+    escala = pose["boca"].get("escala", 1)
+    if columna == OJOS_CERRADOS:
+        if not pose.get("parpadea", True):
+            return None
+        return data["ojos_cerrados"], pose["ojos"], None
+    if columna == REPOSO:
+        if "reposo" not in pose:
+            return None
+        return pose["reposo"], pose["boca"], escala
+    return data["bocas"][columna], pose["boca"], escala
+
+
+def _tabla(ruta, data, poses, marcas):
+    """Return (table html, cells with an image, box width in px)."""
     cache = {}
 
     def tamano(rel):
@@ -163,41 +240,58 @@ def _celdas(ruta, data, poses):
     def natural(rel):
         return _tamano(ruta, rel, cache)
 
-    celdas = []
-    for pose in poses:
-        escala = pose["boca"].get("escala", 1)
-        for boca in BOCAS:
-            celdas.append(
+    ancho = ALTO_CELDA
+    tamanos = [natural(pose["archivo"]) for pose in poses]
+    for tam in tamanos:
+        if tam:
+            try:
+                ancho = max(ancho, math.ceil(tam[0] * ALTO_CELDA / tam[1]))
+            except OverflowError:
+                pass
+    ancho = min(ancho, ANCHO_MAXIMO)
+    columnas = list(BOCAS) + [OJOS_CERRADOS]
+    if any("reposo" in p for p in poses):
+        columnas.append(REPOSO)
+    cabecera = "<td></td>" + "".join(
+        f'<th scope="col">{escape(c)}</th>' for c in columnas
+    )
+    filas, total = [], 0
+    for pose, tam in zip(poses, tamanos):
+        caja = (ancho, tam)
+        tds = []
+        for columna in columnas:
+            partes = _partes(pose, data, columna)
+            if partes is None:
+                tds.append(_vacia())
+                continue
+            parte, punto, escala = partes
+            tds.append(
                 _celda(
-                    pose, boca, data["bocas"][boca], pose["boca"], tamano,
-                    escala, natural,
+                    pose, columna, parte, punto, tamano, escala, natural,
+                    caja, marcas,
                 )
             )
-        if "reposo" in pose:
-            celdas.append(
-                _celda(
-                    pose, REPOSO, pose["reposo"], pose["boca"], tamano,
-                    escala, natural,
-                )
-            )
-        if pose.get("parpadea", True):
-            celdas.append(
-                _celda(
-                    pose, OJOS_CERRADOS, data["ojos_cerrados"], pose["ojos"],
-                    tamano,
-                )
-            )
-    return celdas
+            total += 1
+        filas.append(
+            f'<tr><th scope="row">{escape(pose["nombre"])}</th>'
+            + "".join(f"<td>{t}</td>" for t in tds)
+            + "</tr>"
+        )
+    tabla = (
+        '<div class="desplaza"><table class="hoja"><thead><tr>'
+        f'{cabecera}</tr></thead><tbody>{"".join(filas)}</tbody></table></div>'
+    )
+    return tabla, total, ancho
 
 
-def _documento(data, celdas):
+def _documento(data, tabla, ancho):
     nombre = escape(data["nombre"])
+    caja = f".caja{{width:{ancho}px;height:{ALTO_CELDA}px}}"
     return (
         "<!DOCTYPE html>\n<html lang=\"es\"><head>"
         '<meta charset="utf-8">'
-        f"<title>Hoja de {nombre}</title><style>{STYLE}</style></head>"
-        f"<body><h1>{nombre}</h1>"
-        f'<div class="hoja">{"".join(celdas)}</div></body></html>\n'
+        f"<title>Hoja de {nombre}</title><style>{STYLE}{caja}</style></head>"
+        f"<body><h1>{nombre}</h1>{tabla}</body></html>\n"
     )
 
 
@@ -314,7 +408,7 @@ def _coordenada_no_finita(poses):
     return None
 
 
-def generar_hoja(ruta, pose=None):
+def generar_hoja(ruta, pose=None, marcas=False):
     """Write `ruta`/hoja.html and return a Resultado.
 
     Reuses `validar_personaje`; an invalid character yields its exact errors
@@ -346,11 +440,11 @@ def generar_hoja(ruta, pose=None):
     if error:
         res.errores.append(error)
         return res
-    celdas = _celdas(ruta, data, poses)
-    error = _escribir(ruta, _documento(data, celdas))
+    tabla, celdas, ancho = _tabla(ruta, data, poses, marcas)
+    error = _escribir(ruta, _documento(data, tabla, ancho))
     if error:
         res.errores.append(error)
         return res
     res.ruta = os.path.join(ruta, NOMBRE_ARCHIVO)
-    res.celdas = len(celdas)
+    res.celdas = celdas
     return res

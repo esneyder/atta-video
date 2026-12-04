@@ -474,5 +474,291 @@ class HojaTest(unittest.TestCase):
         self.assertFalse(_forma_valida(d))
 
 
+def cabeceras_col(html):
+    return re.findall(r'<th scope="col">(.*?)</th>', html)
+
+
+def cabeceras_fila(html):
+    return re.findall(r'<th scope="row">(.*?)</th>', html)
+
+
+def celdas_html(html):
+    return re.findall(r'<figure class="celda">.*?</figure>', html)
+
+
+class CuadriculaTest(unittest.TestCase):
+    # Reuse HojaTest's fixtures without inheriting (and re-running) its tests.
+    setUp = HojaTest.setUp
+    hoja = HojaTest.hoja
+    escribir = HojaTest.escribir
+    _pose = HojaTest._pose
+
+    def test_cuadricula_una_fila_por_pose_y_columnas_de_bocas(self):
+        self.hoja()
+        html = leer(self.base)
+        self.assertEqual(html.count("<tr><th scope=\"row\">"), 2)
+        self.assertEqual(cabeceras_col(html), BOCAS + ["ojos cerrados"])
+        self.assertEqual(cabeceras_fila(html), ["saluda", "camina"])
+        self.assertEqual(len(cabeceras_col(html)), 11)
+        self.assertNotIn("<figcaption>ojos cerrados", html)
+
+    def test_encabezados_escapados(self):
+        data = datos([pose("<b>x</b>&", "poses/a.svg")])
+        crear(self.base, data)
+        self.hoja()
+        html = leer(self.base)
+        self.assertEqual(cabeceras_fila(html), ["&lt;b&gt;x&lt;/b&gt;&amp;"])
+        self.assertNotIn("<b>x</b>", html)
+
+    def test_celda_vacia_si_no_parpadea(self):
+        self._pose(parpadea=False)
+        code, out, err = self.hoja()
+        self.assertEqual((code, err), (0, ""))
+        self.assertTrue(out.endswith("(10 celdas)\n"))
+        html = leer(self.base)
+        celdas = celdas_html(html)
+        self.assertEqual(len(celdas), 11)
+        vacia = celdas[-1]
+        self.assertNotIn("<figcaption>", vacia)
+        self.assertNotIn("<img", vacia)
+        self.assertIn('class="caja"', vacia)
+        self.assertEqual(cabeceras_col(html)[-1], "ojos cerrados")
+
+    def test_columna_reposo_solo_si_hay_reposo(self):
+        self._pose()
+        self.hoja()
+        self.assertNotIn("reposo", cabeceras_col(leer(self.base)))
+        data = datos([pose("saluda"), pose("camina")])
+        data["poses"][0]["reposo"] = "bocas/quieta.svg"
+        crear(self.base, data)
+        touch(self.base, "bocas/quieta.svg")
+        code, out, err = self.hoja()
+        self.assertEqual((code, err), (0, ""))
+        self.assertTrue(out.endswith("(23 celdas)\n"), out)
+        html = leer(self.base)
+        self.assertEqual(cabeceras_col(html)[-1], "reposo")
+        celdas = celdas_html(html)
+        self.assertEqual(len(celdas), 24)
+        self.assertEqual(captions(html)[10], "saluda · ojos cerrados")
+        self.assertEqual(captions(html)[11], "saluda · reposo")
+        ultima = celdas[-1]
+        self.assertNotIn("<figcaption>", ultima)
+        self.assertNotIn("<img", ultima)
+
+    def test_celdas_240px_y_mismo_tamano(self):
+        self.hoja()
+        html = leer(self.base)
+        self.assertEqual(ALTO, 240)
+        self.assertIn("height:240px", html)
+        anchos = set(re.findall(r"\.caja\{width:([\d.]+)px", html))
+        self.assertEqual(len(anchos), 1)
+        for celda in celdas_html(html):
+            self.assertIn('class="caja"', celda)
+
+    def test_escala_mantiene_proporcion(self):
+        data = datos([pose("a", "poses/a.png"), pose("b", "poses/b.png")])
+        crear(self.base, data)
+        self.escribir("poses/a.png", png(200, 300))
+        self.escribir("poses/b.png", png(600, 300))
+        self.hoja()
+        html = leer(self.base)
+        self.assertEqual(html.count("transform:scale(0.8)"), 22)
+        self.assertIn("width:480", html)
+        self.assertIn('width="200" height="300"', html)
+        self.assertIn('width="600" height="300"', html)
+
+    def _anchos(self, *tamanos):
+        poses = [pose(f"p{i}", f"poses/p{i}.png") for i in range(len(tamanos))]
+        crear(self.base, datos(poses))
+        for i, (ancho, alto) in enumerate(tamanos):
+            self.escribir(f"poses/p{i}.png", png(ancho, alto))
+        code, out, err = self.hoja()
+        self.assertEqual((code, err), (0, ""))
+        html = leer(self.base)
+        return html, re.findall(r"\.caja\{width:([\d.]+)px", html)
+
+    def test_ancho_de_caja_en_el_limite_4_a_1(self):
+        html, anchos = self._anchos((1200, 300))
+        self.assertEqual(anchos, ["960"])
+        self.assertEqual(
+            html.count("left:0.0px;top:0;transform:scale(0.8);"), 11
+        )
+        self.assertNotIn('class="aviso"', html)
+
+    def test_ancho_de_caja_acotado_por_encima_del_limite(self):
+        html, anchos = self._anchos((3000, 300), (200, 300))
+        self.assertEqual(anchos, ["960"])
+        # Too wide: fits the 960 px box, centered vertically, same factor
+        # for the whole canvas so the mouth stays in place.
+        self.assertEqual(
+            html.count("left:0.0px;top:72.0px;transform:scale(0.32);"), 11
+        )
+        # A normal pose keeps 240 px of height, centered horizontally.
+        self.assertEqual(
+            html.count("left:400.0px;top:0;transform:scale(0.8);"), 11
+        )
+        self.assertNotIn('class="aviso"', html)
+
+    def test_proporcion_extrema_no_agranda_la_tabla(self):
+        html, anchos = self._anchos((1000000, 1))
+        self.assertEqual(anchos, ["960"])
+        self.assertEqual(
+            html.count("left:0.0px;top:119.99952px;transform:scale(0.00096);"),
+            11,
+        )
+        self.assertNotIn("240000000", html)
+
+    def test_tamano_ilegible_mantiene_caja_sin_traceback(self):
+        self.escribir("poses/saluda.svg", b"<svg><!-- sin tamano --></svg>")
+        code, out, err = self.hoja("--pose", "saluda")
+        self.assertEqual((code, err), (0, ""))
+        html = leer(self.base)
+        self.assertIn("height:240px", html)
+        self.assertNotIn("transform:scale", html)
+        self.assertIn("object-fit:contain", html)
+
+    def test_fondo_de_cuadros_y_borde_en_css(self):
+        self.hoja()
+        html = leer(self.base)
+        css = re.search(r"<style>(.*?)</style>", html).group(1)
+        regla = re.search(r"\.caja\{([^}]*)\}", css).group(1)
+        self.assertIn("border:1px solid", regla)
+        self.assertIn("conic-gradient", regla)
+
+    def test_marcas_dos_por_celda_en_boca_y_ojos(self):
+        self._pose(boca={"x": 7, "y": 8}, ojos={"x": 9, "y": 10},
+                   parpadea=False)
+        code, out, err = self.hoja("--marcas")
+        self.assertEqual((code, err), (0, ""))
+        html = leer(self.base)
+        self.assertEqual(html.count('class="marca boca"'), 10)
+        self.assertEqual(html.count('class="marca ojos"'), 10)
+        self.assertIn(
+            '<span class="marca boca" style="left:7px;top:8px"></span>', html
+        )
+        self.assertIn(
+            '<span class="marca ojos" style="left:9px;top:10px"></span>', html
+        )
+        for celda in celdas_html(html):
+            self.assertEqual(celda.count('class="marca'), 2 if "<img" in celda else 0)
+        self.assertIn("pointer-events:none", html)
+
+    def test_con_pose_solo_marcas_de_esa_pose(self):
+        self.hoja("--pose", "saluda", "--marcas")
+        self.assertEqual(leer(self.base).count('class="marca boca"'), 11)
+
+    def test_sin_marcas_no_hay_cruces(self):
+        self.hoja()
+        self.assertNotIn('class="marca', leer(self.base))
+
+    def test_marcas_enteros_enormes_y_pose_ajena_no_finita(self):
+        data = datos()
+        data["poses"][0]["boca"]["x"] = 10 ** 400
+        crear(self.base, data)
+        code, out, err = self.hoja("--marcas")
+        self.assertEqual((code, err), (0, ""))
+        # Known limit (spec): the value is written as is; this only proves
+        # there is no traceback, not where a browser draws the mark.
+        self.assertIn(f"left:{10 ** 400}px", leer(self.base))
+        data = datos()
+        data["poses"][1]["ojos"]["y"] = float("inf")
+        crear(self.base, data)
+        code, out, err = self.hoja("--pose", "saluda", "--marcas")
+        self.assertEqual((code, err), (0, ""))
+
+    def test_marcas_con_valor_extra_es_error_en_espanol(self):
+        code, out, err = self.hoja("--marcas", "x")
+        self.assertEqual((code, out), (2, ""))
+        self.assertIn("argumentos no reconocidos", err)
+        self.assertNotIn("usage:", err)
+        self.assertFalse(os.path.exists(os.path.join(self.base, "hoja.html")))
+
+    def test_etiquetas_sin_recorte_en_css(self):
+        self.hoja()
+        css = re.search(r"<style>(.*?)</style>", leer(self.base)).group(1)
+        for regla in re.findall(r"([^{}]+)\{([^}]*)\}", css):
+            selector, cuerpo = regla
+            if "figcaption" in selector or selector.strip().startswith("th"):
+                for malo in ("overflow:hidden", "text-overflow", "nowrap",
+                             "height:"):
+                    self.assertNotIn(malo, cuerpo, selector)
+        self.assertIn("figcaption{overflow-wrap:anywhere}", css)
+        self.assertIn("min-width", css)
+
+    def test_tamano_ilegible_avisa_en_la_celda_fuera_de_la_caja(self):
+        data = datos([pose("a", "poses/a.png"), pose("b")])
+        crear(self.base, data)
+        self.escribir("poses/a.png", png(200, 300))
+        code, out, err = self.hoja("--marcas")
+        self.assertEqual((code, err), (0, ""))
+        celdas = celdas_html(leer(self.base))
+        self.assertEqual(len(celdas), 22)
+        aviso = (
+            '<p class="aviso">Tamaño de la pose desconocido:'
+            " la boca y las marcas pueden no estar alineadas.</p>"
+        )
+        for celda in celdas[:11]:
+            self.assertNotIn('class="aviso"', celda)
+        for celda in celdas[11:]:
+            self.assertEqual(celda.count(aviso), 1, celda)
+            # Outside the clipping box, right before the caption.
+            self.assertIn(f"</div></div>{aviso}<figcaption>", celda)
+
+    def test_tamano_ilegible_celda_vacia_sin_aviso(self):
+        self._pose(parpadea=False)
+        self.hoja()
+        vacia = celdas_html(leer(self.base))[-1]
+        self.assertNotIn('class="aviso"', vacia)
+
+    def test_aviso_sin_recorte_en_css(self):
+        self.hoja()
+        css = re.search(r"<style>(.*?)</style>", leer(self.base)).group(1)
+        regla = re.search(r"\.aviso\{([^}]*)\}", css).group(1)
+        self.assertIn("overflow-wrap:anywhere", regla)
+        for malo in ("overflow:hidden", "text-overflow", "nowrap", "height:"):
+            self.assertNotIn(malo, regla)
+
+    def test_tabla_dentro_de_contenedor_con_desplazamiento(self):
+        self.hoja()
+        html = leer(self.base)
+        self.assertIn('<div class="desplaza"><table class="hoja">', html)
+        self.assertIn("</table></div>", html)
+        css = re.search(r"<style>(.*?)</style>", html).group(1)
+        # Scrolls both ways inside the window, so both header kinds can stick.
+        desplaza = re.search(r"\.desplaza\{([^}]*)\}", css).group(1)
+        self.assertIn("overflow:auto", desplaza)
+        self.assertIn("max-height:", desplaza)
+        fila = re.search(r"th\[scope=row\]\{([^}]*)\}", css).group(1)
+        self.assertIn("position:sticky", fila)
+        self.assertIn("left:0", fila)
+        self.assertIn("background:", fila)
+        columna = re.search(r"thead th\{([^}]*)\}", css).group(1)
+        self.assertIn("position:sticky", columna)
+        self.assertIn("top:0", columna)
+        self.assertIn("background:", columna)
+        esquina = re.search(r"thead td\{([^}]*)\}", css).group(1)
+        for regla in ("position:sticky", "top:0", "left:0", "background:"):
+            self.assertIn(regla, esquina)
+
+    def test_esquina_sin_encabezado_vacio(self):
+        self.hoja()
+        html = leer(self.base)
+        self.assertNotIn("<th></th>", html)
+        self.assertIn('<thead><tr><td></td><th scope="col">r</th>', html)
+
+    def test_ayuda_incluye_marcas(self):
+        for cols in (40, 80):
+            code, out, err = run(["personaje", "hoja", "--help"], cols)
+            self.assertIn("--marcas", out)
+            self.assertNotIn("combinaciones", out)
+            for line in out.splitlines():
+                self.assertLessEqual(len(line), cols)
+            for ingles in ("usage:", "options:", "error:"):
+                self.assertNotIn(ingles, out)
+
+
+ALTO = 240
+
+
 if __name__ == "__main__":
     unittest.main()

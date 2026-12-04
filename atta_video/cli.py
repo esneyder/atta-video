@@ -245,7 +245,10 @@ def _build_parser():
         prog="atta-video personaje validar",
     )
     validar.add_argument("ruta", help="Carpeta del personaje.")
-    hoja_help = "Genera hoja.html con todas las combinaciones de poses y bocas."
+    hoja_help = (
+        "Genera hoja.html: una cuadrícula con una fila por pose y una"
+        " columna por boca."
+    )
     hoja = commands.add_parser(
         "hoja",
         help=hoja_help,
@@ -257,6 +260,14 @@ def _build_parser():
         "--pose",
         metavar="NOMBRE",
         help="Incluye solo la pose con ese nombre exacto.",
+    )
+    hoja.add_argument(
+        "--marcas",
+        action="store_true",
+        help=(
+            "Dibuja una cruz en el punto de la boca y otra en el de los"
+            " ojos de cada celda."
+        ),
     )
     vectorizar_help = (
         "Traza un dibujo PNG o JPG con potrace en un SVG con una capa por color."
@@ -467,8 +478,8 @@ def _generar(tipo, personaje):
     return 0
 
 
-def _hoja(ruta, pose):
-    result = generar_hoja(ruta, pose)
+def _hoja(ruta, pose, marcas=False):
+    result = generar_hoja(ruta, pose, marcas)
     if result.errores:
         sys.stderr.write("".join(f"{line}\n" for line in result.errores))
         return 1
@@ -561,7 +572,7 @@ def main(argv=None):
     elif getattr(args, "command", None) == "validar":
         return _validar(args.ruta)
     elif getattr(args, "command", None) == "hoja":
-        return _hoja(args.ruta, args.pose)
+        return _hoja(args.ruta, args.pose, args.marcas)
     elif getattr(args, "command", None) == "vectorizar":
         return vectorizar(args.dibujo, args.colores, args.salida, args.relleno)
     elif getattr(args, "command", None) == "crear":
