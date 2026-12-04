@@ -3,6 +3,7 @@ import io
 import json
 import os
 import re
+import struct
 import tempfile
 import unittest
 from unittest import mock
@@ -28,6 +29,14 @@ def run(argv, columns=None):
 def leer(base):
     with open(os.path.join(base, "hoja.html"), encoding="utf-8") as f:
         return f.read()
+
+
+def png(ancho, alto):
+    return (
+        b"\x89PNG\r\n\x1a\n" + struct.pack(">I", 13) + b"IHDR"
+        + struct.pack(">II", ancho, alto) + b"\x08\x02\x00\x00\x00"
+        + b"\x00\x00\x00\x00"
+    )
 
 
 def captions(html):
@@ -247,7 +256,7 @@ class HojaTest(unittest.TestCase):
             self.assertEqual(
                 err,
                 f"La pose saluda tiene una coordenada no válida en boca.x:"
-                f" {texto}. Usa un número finito\n",
+                f" {texto}. Usa un número finito en personaje.json\n",
             )
 
     def test_huge_integer_coordinate_no_traceback(self):
@@ -285,12 +294,15 @@ class HojaTest(unittest.TestCase):
         )
 
     def test_reread_invalid_json_is_error_not_traceback(self):
-        archivo = os.path.join(self.base, "personaje.json")
         with mock.patch("atta_video.hoja.json") as fake:
             fake.loads.side_effect = ValueError("roto")
             code, out, err = self.hoja()
         self.assert_clean_failure(code, out, err)
-        self.assertTrue(err.startswith(f"No se pudo leer {archivo}: "), err)
+        self.assertEqual(
+            err,
+            "personaje.json no es JSON válido:"
+            " corrige el archivo y vuelve a ejecutar\n",
+        )
 
     def test_sheet_mode_follows_umask(self):
         previo = os.umask(0o022)
@@ -300,6 +312,94 @@ class HojaTest(unittest.TestCase):
             os.umask(previo)
         modo = os.stat(os.path.join(self.base, "hoja.html")).st_mode & 0o777
         self.assertEqual(modo, 0o644)
+
+    def test_works_without_fchmod(self):
+        """os.fchmod is Unix-only; the command must not depend on it."""
+        guardado = getattr(os, "fchmod", None)
+        if guardado is not None:
+            del os.fchmod
+        previo = os.umask(0o022)
+        try:
+            code, out, err = self.hoja()
+        finally:
+            os.umask(previo)
+            if guardado is not None:
+                os.fchmod = guardado
+        self.assertEqual((code, err), (0, ""))
+        self.assertNotIn("Traceback", out + err)
+        modo = os.stat(os.path.join(self.base, "hoja.html")).st_mode & 0o777
+        self.assertEqual(modo, 0o644)
+
+    def escribir(self, rel, contenido):
+        with open(os.path.join(self.base, rel), "wb") as f:
+            f.write(contenido)
+
+    def test_every_image_has_natural_size(self):
+        data = datos([pose("saluda", "poses/saluda.png")])
+        data["bocas"]["A"] = "bocas/A.svg"
+        crear(self.base, data)
+        self.escribir("poses/saluda.png", png(200, 300))
+        for boca in BOCAS:
+            self.escribir(
+                f"bocas/{boca}.svg",
+                b'<?xml version="1.0"?>\n<svg xmlns="http://www.w3.org/2000/svg"'
+                b' stroke-width="9" width="40px" height="20">'
+                b"<rect/></svg>",
+            )
+        self.escribir(
+            "partes/ojos_cerrados.svg",
+            b'<svg xmlns="http://www.w3.org/2000/svg" width="50%"'
+            b' viewBox="0 0 64.5 32"></svg>',
+        )
+        code, out, err = self.hoja()
+        self.assertEqual((code, err), (0, ""))
+        html = leer(self.base)
+        figuras = re.findall(r'<figure class="celda">(.*?)</figure>', html)
+        self.assertEqual(len(figuras), 11)
+        for figura in figuras[:10]:
+            imgs = re.findall(r"<img [^>]*>", figura)
+            self.assertEqual(len(imgs), 2, figura)
+            self.assertIn('width="200" height="300"', imgs[0])
+            self.assertIn('width="40" height="20"', imgs[1])
+        ojos = re.findall(r"<img [^>]*>", figuras[10])
+        self.assertIn('width="200" height="300"', ojos[0])
+        self.assertIn('width="64.5" height="32"', ojos[1])
+
+    def test_unknown_image_size_no_traceback(self):
+        """Images whose size cannot be read are shown at their own size."""
+        self.escribir("poses/saluda.svg", b"<svg><!-- sin tamano --></svg>")
+        self.escribir("bocas/A.svg", b"\x89PNG roto")
+        code, out, err = self.hoja()
+        self.assertEqual((code, err), (0, ""))
+        self.assertNotIn("width=", leer(self.base))
+
+    def test_reread_changed_shape_is_error_not_traceback(self):
+        for cambiado in ([], {}, {"nombre": "x", "poses": [{}]}):
+            with mock.patch("atta_video.hoja.json") as fake:
+                fake.loads.return_value = cambiado
+                code, out, err = self.hoja()
+            self.assert_clean_failure(code, out, err)
+            self.assertEqual(
+                err,
+                "personaje.json cambió mientras se generaba la hoja:"
+                " vuelve a ejecutar el comando\n",
+            )
+
+    def test_reread_invalid_json_message_matches_validar(self):
+        with open(os.path.join(self.base, "personaje.json"), "rb") as f:
+            texto = f.read().decode("utf-8")
+        with mock.patch("atta_video.hoja.json") as fake:
+            fake.loads.side_effect = json.JSONDecodeError(
+                "Expecting value", texto, 0
+            )
+            code, out, err = self.hoja()
+        self.assert_clean_failure(code, out, err)
+        self.assertEqual(
+            err,
+            "personaje.json no es JSON válido:"
+            " corrige el archivo y vuelve a ejecutar\n",
+        )
+        self.assertNotIn("Expecting", err)
 
     def test_long_caption_wraps_and_mouth_has_alt(self):
         self.hoja("--pose", "saluda")
