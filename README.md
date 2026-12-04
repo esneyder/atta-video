@@ -240,3 +240,9 @@ celda sin imagen (pose con `"parpadea": false` o sin `reposo`) queda vacía.
 - `--pose NOMBRE`: incluye solo la pose con ese nombre exacto.
 - `--marcas`: dibuja una cruz en el punto `boca` y otra en el punto `ojos` de
   cada celda, para ver si una boca quedó desalineada o fuera de la cara.
+
+Si no se puede leer el tamaño de la imagen de una pose (SVG sin `width`,
+`height` ni `viewBox`, o PNG roto), sus celdas lo avisan: «Tamaño de la pose
+desconocido: la boca y las marcas pueden no estar alineadas.» Lo que quede
+fuera del recuadro de la pose no se ve en la celda: una boca o una marca que
+falta en la celda está fuera de la imagen de la pose.

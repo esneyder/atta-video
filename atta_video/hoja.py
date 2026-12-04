@@ -14,6 +14,13 @@ from atta_video.personaje import BOCAS, FIX, validar_personaje
 NOMBRE_ARCHIVO = "hoja.html"
 OJOS_CERRADOS = "ojos cerrados"
 REPOSO = "reposo"
+# Without the pose's natural size the canvas can't be scaled as a whole, so
+# the mouth and marks keep natural coordinates while the pose is shrunk with
+# object-fit: the cell says so instead of showing a silent misalignment.
+AVISO_TAMANO = (
+    "Tamaño de la pose desconocido:"
+    " la boca y las marcas pueden no estar alineadas."
+)
 CAMBIADO = (
     "personaje.json cambió mientras se generaba la hoja:"
     " vuelve a ejecutar el comando"
@@ -29,7 +36,11 @@ STYLE = (
     "table.hoja{border-collapse:separate;border-spacing:12px}"
     "th{font-weight:bold;text-align:center;vertical-align:top;"
     "min-width:6em;overflow-wrap:anywhere}"
-    "th[scope=row]{text-align:left}"
+    "th[scope=row]{text-align:left;position:sticky;left:0;z-index:1;"
+    "background:#fff}"
+    ".desplaza{overflow-x:auto}"
+    ".aviso{margin:4px 0 0;color:#a00;font-size:small;"
+    "overflow-wrap:anywhere}"
     ".celda{margin:0}"
     ".caja{box-sizing:content-box;position:relative;overflow:hidden;"
     "border:1px solid #666;"
@@ -184,12 +195,13 @@ def _celda(pose, etiqueta, parte, punto, tamano, escala, natural, caja, marcas):
             f' style="left:{_num(izq)}px;top:0;transform:scale({_num(factor)});'
             'transform-origin:0 0"'
         )
-        clase = "lienzo"
+        clase, aviso = "lienzo", ""
     else:
         attrs, clase = "", "lienzo libre"
+        aviso = f'<p class="aviso">{escape(AVISO_TAMANO)}</p>'
     return (
         f'<figure class="celda"><div class="caja"><div class="{clase}"{attrs}>'
-        f"{lienzo}</div></div>"
+        f"{lienzo}</div></div>{aviso}"
         f"<figcaption>{escape(rotulo)}</figcaption></figure>"
     )
 
@@ -219,8 +231,8 @@ def _tabla(ruta, data, poses, marcas):
         return _tamano(ruta, rel, cache)
 
     ancho = ALTO_CELDA
-    for pose in poses:
-        tam = natural(pose["archivo"])
+    tamanos = [natural(pose["archivo"]) for pose in poses]
+    for tam in tamanos:
         if tam:
             try:
                 ancho = max(ancho, math.ceil(tam[0] * ALTO_CELDA / tam[1]))
@@ -229,12 +241,12 @@ def _tabla(ruta, data, poses, marcas):
     columnas = list(BOCAS) + [OJOS_CERRADOS]
     if any("reposo" in p for p in poses):
         columnas.append(REPOSO)
-    cabecera = "<th></th>" + "".join(
+    cabecera = "<td></td>" + "".join(
         f'<th scope="col">{escape(c)}</th>' for c in columnas
     )
     filas, total = [], 0
-    for pose in poses:
-        caja = (ancho, natural(pose["archivo"]))
+    for pose, tam in zip(poses, tamanos):
+        caja = (ancho, tam)
         tds = []
         for columna in columnas:
             partes = _partes(pose, data, columna)
@@ -255,8 +267,8 @@ def _tabla(ruta, data, poses, marcas):
             + "</tr>"
         )
     tabla = (
-        '<table class="hoja"><thead><tr>'
-        f'{cabecera}</tr></thead><tbody>{"".join(filas)}</tbody></table>'
+        '<div class="desplaza"><table class="hoja"><thead><tr>'
+        f'{cabecera}</tr></thead><tbody>{"".join(filas)}</tbody></table></div>'
     )
     return tabla, total, ancho
 
