@@ -23,15 +23,19 @@ from atta_video.video_voz import (
 
 NODE_MINIMO = 22
 TIMEOUT_NODE = 10
-INSTALAR_NODE = "brew install node@22"
+# Not node@22: that formula is keg-only and leaves node out of the PATH.
+INSTALAR_NODE = "brew install node"
 INSTALAR_FFMPEG = INSTALAR["ffmpeg"]
 INSTALAR_WHISPER = INSTALAR["whisper-cli"]
+# -f fails on HTTP errors and the .part file is renamed only after a complete
+# download, so a failed one never leaves a model that doctor accepts.
 INSTALAR_MODELO = (
-    "mkdir -p modelos && curl -L -o modelos/ggml-small.bin"
+    "mkdir -p modelos && curl -fL -o modelos/ggml-small.bin.part"
     " https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.bin"
+    " && mv modelos/ggml-small.bin.part modelos/ggml-small.bin"
 )
-# Assumption: no source in the project names the HyperFrames install command.
-INSTALAR_HYPERFRAMES = "npm install -g hyperframes"
+# Official package (npm, github.com/heygen-com/hyperframes), pinned.
+INSTALAR_HYPERFRAMES = "npm install -g hyperframes@0.10.11"
 INSTALAR_VOZ = (
     "Ajustes del Sistema > Accesibilidad > Contenido hablado > Voz del sistema"
 )
