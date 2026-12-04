@@ -64,6 +64,23 @@ class _SpanishParser(argparse.ArgumentParser):
                 "-h", "--help", action="help", help="Muestra esta ayuda y sale."
             )
 
+    def parse_known_args(self, args=None, namespace=None):
+        # Kept so a usage error can name an unknown option instead of
+        # blaming the value argparse took for a positional.
+        self._vistos = list(sys.argv[1:] if args is None else args)
+        return super().parse_known_args(args, namespace)
+
+    def _opcion_desconocida(self):
+        conocidas = set(self._option_string_actions)
+        for palabra in getattr(self, "_vistos", []):
+            if palabra == "--":
+                break
+            nombre = palabra.split("=", 1)[0]
+            if palabra.startswith("-") and len(palabra) > 1 \
+                    and nombre not in conocidas:
+                return nombre
+        return None
+
     def error(self, message):
         self.print_usage(sys.stderr)
         self.exit(2, f"{self.prog}: error: {self._translate(message)}\n")
@@ -131,6 +148,9 @@ class _SpanishParser(argparse.ArgumentParser):
 
     def _translate_generar(self, message):
         ejemplo = "Escribe: atta-video personaje generar bocas <personaje>"
+        opcion = self._opcion_desconocida()
+        if opcion is not None:
+            return f"opción no reconocida: {opcion}. {ejemplo}"
         if message.startswith(REQUIRED):
             first = message[len(REQUIRED):].split(", ")[0]
             if first == "tipo":
@@ -193,7 +213,9 @@ def _build_parser():
     )
     commands = group_parsers["personaje"].add_subparsers(
         dest="command",
-        metavar="{crear,listar,validar,hoja,bocas,vectorizar,estilo,generar}",
+        # The commands are listed one per line below; a {a,b,...} list here
+        # would print as one line wider than 80 columns.
+        metavar="<comando>",
     )
     crear_help = "Crea un personaje de ejemplo ya válido en personajes/<nombre>."
     crear = commands.add_parser(

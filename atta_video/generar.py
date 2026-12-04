@@ -6,9 +6,11 @@ of the resulting SVG carries no key. Every local check runs before the
 network, and the sheet is published without overwriting any existing file.
 """
 
+import errno
 import http.client
 import json
 import os
+import shlex
 import socket
 import tempfile
 from urllib.error import HTTPError, URLError
@@ -28,6 +30,16 @@ TIPOS = ("bocas", "manos")
 URL = "https://external.api.recraft.ai/v1/images/generations"
 MAX_HOJA = bocas.MAX_BYTES
 MAX_MENSAJE = 300
+# 4xx codes a bad or mismatched style_id can cause; only these suggest
+# recreating the style.
+CODIGOS_ESTILO = (400, 404, 422)
+# Errors of a file system without hard links; publishing falls back to an
+# exclusive create, which never replaces a file either.
+SIN_ENLACES = frozenset(
+    getattr(errno, nombre)
+    for nombre in ("EPERM", "ENOTSUP", "EOPNOTSUPP", "ENOSYS", "EXDEV")
+    if hasattr(errno, nombre)
+)
 REVISA = estilo.REVISA
 CREDITOS = f"la hoja pudo costar créditos; {REVISA}"
 PROMPTS = {
@@ -132,13 +144,19 @@ def _mensaje_recraft(cuerpo, clave):
         mensaje = error
     if not isinstance(mensaje, str) or not mensaje.strip():
         return None
+    oculto = "el mensaje de Recraft contenía tu clave y no se muestra"
     if clave in mensaje:
-        return "el mensaje de Recraft contenía tu clave y no se muestra"
+        return oculto
     mensaje = " ".join(mensaje.split())
     mensaje = "".join(c for c in mensaje if c.isprintable())
     if len(mensaje) > MAX_MENSAJE:
         mensaje = mensaje[:MAX_MENSAJE] + "…"
-    return _mostrar(mensaje)
+    mensaje = _mostrar(mensaje)
+    # Cleaning may join a key split by invisible characters: check the
+    # final text, the one that is printed.
+    if clave in mensaje or clave in "".join(mensaje.split()):
+        return oculto
+    return mensaje
 
 
 def _error_http(exc, clave, personaje):
@@ -149,10 +167,8 @@ def _error_http(exc, clave, personaje):
     finally:
         exc.close()
     if 500 <= exc.code < 600:
-        return (
-            f"Recraft respondió {exc.code}: es un fallo de Recraft; espera"
-            " unos minutos y vuelve a ejecutar"
-        )
+        # The request was sent: Recraft may have charged for it.
+        return f"Recraft respondió {exc.code}: es un fallo de Recraft; {CREDITOS}"
     mensaje = None
     if 400 <= exc.code < 500 and len(cuerpo) <= estilo.MAX_RESPUESTA:
         mensaje = _mensaje_recraft(cuerpo, clave)
@@ -161,11 +177,15 @@ def _error_http(exc, clave, personaje):
             f"Recraft respondió {exc.code}: revisa {estilo.CLAVE} y tus"
             " créditos"
         )
+    rechazo = f"Recraft rechazó la solicitud: {mensaje}"
+    if exc.code not in CODIGOS_ESTILO:
+        # Key, credits or rate limits: a new style would not help.
+        return rechazo
     # A style created before both commands shared estilo.MODELO may not match
     # the vector model; the next step is recreating it.
     punto = "" if mensaje.endswith((".", "!", "?", "…")) else "."
     return (
-        f"Recraft rechazó la solicitud: {mensaje}{punto} Si el estilo se creó"
+        f"{rechazo}{punto} Si el estilo se creó"
         " con una versión anterior, recréalo con: atta-video personaje estilo"
         f" {_carpeta(personaje)} <imágenes> --reemplazar"
     )
@@ -281,16 +301,41 @@ def _umask():
     return actual
 
 
+def _escribir_exclusivo(final, datos):
+    """Create `final` with `datos`; never replace an existing file."""
+    with open(final, "xb") as f:
+        try:
+            f.write(datos)
+        except BaseException:
+            f.close()
+            os.remove(final)
+            raise
+    os.chmod(final, 0o666 & ~_umask())
+
+
 def _publicar(personaje, tipo, datos):
     """Write a temp file in generado/ and link it to the first free N."""
     destino = os.path.join(personaje, "generado")
     creada = False
     tmp = None
     try:
-        if not os.path.isdir(destino):
-            os.mkdir(destino)
-            creada = True
-        fd, tmp = tempfile.mkstemp(dir=destino, prefix=".atta-", suffix=".tmp")
+        # Another run may create generado/, or remove it while empty, at
+        # any moment: tolerate both instead of failing a paid sheet.
+        for intento in range(3):
+            if not os.path.isdir(destino):
+                try:
+                    os.mkdir(destino)
+                    creada = True
+                except FileExistsError:
+                    pass
+            try:
+                fd, tmp = tempfile.mkstemp(
+                    dir=destino, prefix=".atta-", suffix=".tmp"
+                )
+                break
+            except FileNotFoundError:
+                if intento == 2:
+                    raise
         with os.fdopen(fd, "wb") as f:
             f.write(datos)
         os.chmod(tmp, 0o666 & ~_umask())
@@ -304,10 +349,15 @@ def _publicar(personaje, tipo, datos):
                     break
                 except FileExistsError:
                     pass
+                except OSError as exc:
+                    if exc.errno not in SIN_ENLACES:
+                        raise
+                    try:
+                        _escribir_exclusivo(final, datos)
+                        break
+                    except FileExistsError:
+                        pass
             n += 1
-        os.remove(tmp)
-        tmp = None
-        return n
     except BaseException as exc:
         if tmp is not None:
             try:
@@ -327,6 +377,13 @@ def _publicar(personaje, tipo, datos):
             f" {_motivo(exc)}; {_consejo(exc)} y vuelve a ejecutar. La hoja"
             " se generó y pudo costar créditos"
         ) from None
+    # Published and paid for: a temp file that cannot be removed must not
+    # turn the success into an error (a rerun would pay again).
+    try:
+        os.remove(tmp)
+    except OSError:
+        pass
+    return n
 
 
 def generar_parte(tipo, personaje):
@@ -350,7 +407,8 @@ def generar_parte(tipo, personaje):
 
 
 def mensaje_exito(personaje, ruta):
+    # Quoted so the hint can be copied as is; plain paths stay unchanged.
     return (
         f"Hoja generada: {ruta}. Recórtala con: atta-video personaje bocas"
-        f" {_carpeta(personaje)} {ruta}"
+        f" {shlex.quote(_carpeta(personaje))} {shlex.quote(ruta)}"
     )

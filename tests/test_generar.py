@@ -729,7 +729,9 @@ class EscrituraTest(GenerarBase):
 
                 # The free-slot check misses bocas-1: the write must not
                 # replace it.
-                with mock.patch.object(generar.os, "link", falla), \
+                fake = FakeRecraft()
+                with mock.patch.object(estilo, "urlopen", fake.urlopen), \
+                        mock.patch.object(generar.os, "link", falla), \
                         mock.patch.object(
                             generar.os.path, "lexists",
                             lambda p: False if p.endswith("bocas-1.svg")
@@ -754,6 +756,9 @@ class EscrituraTest(GenerarBase):
                 return self
 
             def __exit__(self, *exc):
+                self.f.close()
+
+            def close(self):
                 self.f.close()
 
             def write(self, datos):

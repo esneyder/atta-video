@@ -205,7 +205,8 @@ Hoja generada: personajes/luna/generado/bocas-1.svg. Recórtala con: atta-video 
 ```
 
 Cada generación usa el primer número libre (`bocas-2.svg`, `manos-2.svg`…) y
-nunca sobrescribe una hoja anterior. Cuesta créditos de Recraft y necesita
+nunca sobrescribe una hoja anterior. Si la carpeta tiene espacios, las rutas de
+la pista «Recórtala con» salen entre comillas para copiarlas tal cual. Cuesta créditos de Recraft y necesita
 `RECRAFT_API_KEY` en el entorno; la clave nunca se muestra ni se guarda.
 `personaje.json` no cambia. Antes de guardarla comprueba que la hoja es un SVG
 que `personaje bocas` acepta; si algo falla no deja ningún archivo a medias.
@@ -216,7 +217,11 @@ Errores (código 1):
 - `Recraft rechazó la solicitud: <mensaje de Recraft>. Si el estilo se creó con
   una versión anterior, recréalo con: atta-video personaje estilo
   personajes/luna <imágenes> --reemplazar` (un estilo creado antes de usar el
-  modelo vectorial puede no servir para generar).
+  modelo vectorial puede no servir para generar). La pista de `--reemplazar`
+  solo aparece con los códigos 400, 404 y 422; con otros (clave, créditos,
+  límites) el mensaje termina en `<mensaje de Recraft>`.
+- `Recraft respondió <código>: es un fallo de Recraft; la hoja pudo costar
+  créditos; revísalo en tu cuenta de Recraft antes de volver a ejecutar` (5xx).
 - `Recraft no devolvió una hoja SVG válida: <motivo>; la hoja pudo costar
   créditos; revísalo en tu cuenta de Recraft antes de volver a ejecutar`.
 
