@@ -166,7 +166,7 @@ class PersonajeCliTest(unittest.TestCase):
 
     def test_group_help_lists_new_commands(self):
         code, out, err = run(["personaje", "--help"])
-        self.assertIn("{crear,listar,validar,hoja,bocas,vectorizar,estilo}", out)
+        self.assertIn("{crear,listar,validar,hoja,bocas,vectorizar,estilo,generar}", out)
 
     def test_validar_extra_argument_in_spanish(self):
         code, out, err = run(["personaje", "validar", "a", "b"])
@@ -523,7 +523,7 @@ class PersonajeEstiloCliTest(unittest.TestCase):
             with self.subTest(columns=columns):
                 code, out, err = con_columnas(columns, ["personaje", "--help"])
                 self.assertEqual((code, err), (0, ""))
-                self.assertIn("{crear,listar,validar,hoja,bocas,vectorizar,estilo}", out)
+                self.assertIn("{crear,listar,validar,hoja,bocas,vectorizar,estilo,generar}", out)
                 flat = " ".join(out.split())
                 self.assertIn("estilo Crea un estilo de Recraft", flat)
                 self.assert_spanish(out)
