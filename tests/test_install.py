@@ -124,7 +124,16 @@ class InstallShTest(unittest.TestCase):
         self.assertIn("¿Instalar? [s/N]", out)
         self.assertTrue(out.endswith(GREEN))
         self.assertNotIn("ELEVENLABS", self.read("brew.log"))
-        self.assertEqual(os.listdir(self.home), [])
+        self.assertEqual(os.listdir(self.home), [".claude"])
+        self.assertEqual(self.installed_files(), ["skills/atta-video/SKILL.md"])
+
+    def installed_files(self):
+        base = os.path.join(self.home, ".claude")
+        found = []
+        for d, _dirs, files in os.walk(base):
+            for name in files:
+                found.append(os.path.relpath(os.path.join(d, name), base))
+        return sorted(found)
 
     def test_uppercase_confirmation(self):
         self.setup_mac()
@@ -325,6 +334,127 @@ class InstallShTest(unittest.TestCase):
                 self.assertNotIn("usage", out.lower())
         self.assertEqual(self.read("atta.log"), "")
         self.assertEqual(self.read("brew.log"), "")
+
+    def skill_dest(self):
+        return os.path.join(self.home, ".claude", "skills", "atta-video",
+                            "SKILL.md")
+
+    def repo_skill(self):
+        with open(os.path.join(ROOT, "skill", "SKILL.md"), "rb") as f:
+            return f.read()
+
+    def test_copies_skill_before_doctor(self):
+        self.setup_mac()
+        code, out, err = self.install(stdin="s\n")
+        self.assertEqual(code, 0, err)
+        with open(self.skill_dest(), "rb") as f:
+            self.assertEqual(f.read(), self.repo_skill())
+        self.assertIn("Skill instalada en ", out)
+        self.assertLess(out.index("Skill instalada en "), out.index("✗ ffmpeg"))
+
+    def test_skill_copy_is_idempotent_and_keeps_other_files(self):
+        self.setup_mac(first=GREEN, first_code=0)
+        dest_dir = os.path.dirname(self.skill_dest())
+        os.makedirs(dest_dir)
+        with open(self.skill_dest(), "w", encoding="utf-8") as f:
+            f.write("viejo")
+        with open(os.path.join(dest_dir, "otro.md"), "w", encoding="utf-8") as f:
+            f.write("otro")
+        for _ in range(2):
+            code, out, err = self.install()
+            self.assertEqual(code, 0, err)
+            with open(self.skill_dest(), "rb") as f:
+                self.assertEqual(f.read(), self.repo_skill())
+        self.assertTrue(os.path.exists(os.path.join(dest_dir, "otro.md")))
+
+    def test_skill_copied_even_if_confirmation_declined(self):
+        self.setup_mac()
+        code, out, err = self.install(stdin="n\n")
+        self.assertEqual(code, 1)
+        self.assertIn("No se instaló nada.", out)
+        with open(self.skill_dest(), "rb") as f:
+            self.assertEqual(f.read(), self.repo_skill())
+
+    def test_skill_not_copied_outside_macos_or_without_atta(self):
+        self.setup_mac()
+        self.stub("uname", "echo Linux\n")
+        self.install(stdin="s\n")
+        self.assertEqual(os.listdir(self.home), [])
+        os.remove(os.path.join(self.bin, "atta-video"))
+        self.stub("uname", "echo Darwin\n")
+        self.install(stdin="s\n")
+        self.assertEqual(os.listdir(self.home), [])
+
+    def test_works_from_script_location_not_cwd(self):
+        self.setup_mac(first=GREEN, first_code=0)
+        code, out, err = self.install()
+        self.assertEqual(code, 0, err)
+        self.assertEqual(os.listdir(self.cwd), [])
+
+    def copy_script_without_skill(self):
+        folder = os.path.join(self.tmp, "sola")
+        os.mkdir(folder)
+        target = os.path.join(folder, "install.sh")
+        shutil.copy(SCRIPT, target)
+        os.chmod(target, 0o755)
+        return target
+
+    def run_script(self, script, home):
+        env = {
+            "PATH": f"{self.bin}:{SYSTEM_PATH}",
+            "LANG": "en_US.UTF-8",
+            "LC_ALL": "en_US.UTF-8",
+        }
+        if home is not None:
+            env["HOME"] = home
+        proc = subprocess.run(
+            [script], input="s\n", capture_output=True, text=True, env=env,
+            cwd=self.cwd, timeout=30,
+        )
+        return proc.returncode, proc.stdout, proc.stderr
+
+    def assert_skill_error(self, code, err):
+        self.assertEqual(code, 1, err)
+        self.assertIn("skill", err.lower())
+        self.assertIn("vuelve a ejecutar install.sh", err)
+        self.assertNotIn("Traceback", err)
+        self.assertNotIn("install.sh: line", err)
+        self.assertEqual(self.read("atta.log"), "")
+
+    def test_missing_skill_file(self):
+        self.setup_mac()
+        code, out, err = self.run_script(self.copy_script_without_skill(),
+                                         self.home)
+        self.assert_skill_error(code, err)
+        self.assertIn("No se encontró", err)
+        self.assertEqual(os.listdir(self.home), [])
+
+    def test_destination_not_writable(self):
+        self.setup_mac()
+        with open(os.path.join(self.home, ".claude"), "w", encoding="utf-8") as f:
+            f.write("archivo")
+        code, out, err = self.install(stdin="s\n")
+        self.assert_skill_error(code, err)
+        self.assertIn("No se pudo copiar la skill a ", err)
+
+    def test_home_empty_or_unset(self):
+        self.setup_mac()
+        for home in ("", None):
+            with self.subTest(home=home):
+                code, out, err = self.run_script(SCRIPT, home)
+                self.assertEqual(code, 1, err)
+                self.assertIn("HOME", err)
+                self.assertNotIn("parameter not set", err)
+                self.assertNotIn("Traceback", err)
+                self.assertEqual(self.read("atta.log"), "")
+        self.assertFalse(os.path.exists("/.claude/skills/atta-video"))
+
+    def test_help_mentions_skill(self):
+        code, out, err = self.install("--help")
+        self.assertEqual(code, 0)
+        self.assertIn("~/.claude/skills/atta-video/", out)
+        for line in out.splitlines():
+            self.assertLessEqual(len(line), 80, line)
 
     def test_unknown_argument(self):
         self.setup_mac()

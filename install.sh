@@ -12,7 +12,8 @@ vuelve a ejecutar doctor. Antes de instalar muestra los comandos y pide
 confirmación (responde «s»). No pide permisos de administrador ni toca la
 configuración del shell.
 La voz local y ELEVENLABS_API_KEY se configuran a mano: se muestran como
-pasos manuales. Por ahora solo se soporta macOS.
+pasos manuales. También copia la skill a ~/.claude/skills/atta-video/.
+Por ahora solo se soporta macOS.
 
 opciones:
   -h, --help  Muestra esta ayuda y sale.
@@ -41,6 +42,24 @@ if ! command -v atta-video >/dev/null 2>&1; then
 	echo "No se encontró atta-video en el PATH: instálalo con «python3 -m pip install -e .» y vuelve a ejecutar install.sh" >&2
 	exit 1
 fi
+
+# Install the Claude skill next to the dependency check, so it is in place even
+# if the user declines the installation or doctor ends red.
+if [ -z "${HOME:-}" ]; then
+	echo "HOME no está definido: defínelo y vuelve a ejecutar install.sh" >&2
+	exit 1
+fi
+origen="$(cd "$(dirname "$0")" && pwd)/skill/SKILL.md"
+destino="$HOME/.claude/skills/atta-video"
+if [ ! -f "$origen" ]; then
+	echo "No se encontró la skill en $origen: restaura la carpeta skill/ junto a install.sh y vuelve a ejecutar install.sh" >&2
+	exit 1
+fi
+if ! mkdir -p "$destino" 2>/dev/null || ! cp "$origen" "$destino/SKILL.md" 2>/dev/null; then
+	echo "No se pudo copiar la skill a $destino: revisa los permisos de ese directorio y vuelve a ejecutar install.sh" >&2
+	exit 1
+fi
+printf 'Skill instalada en %s\n' "$destino/SKILL.md"
 
 nl='
 '
