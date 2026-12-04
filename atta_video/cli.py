@@ -3,6 +3,8 @@ import os
 import sys
 
 from atta_video import __version__
+from atta_video.doctor import AYUDA as DOCTOR_AYUDA
+from atta_video.doctor import doctor
 from atta_video.ejemplo import (
     YaExiste,
     crear_personaje,
@@ -19,6 +21,10 @@ GROUPS = {
     "personaje": "Comandos de personaje.",
     "video": "Comandos de video.",
 }
+
+# Top-level command without subcommands; extra words reach argparse, which
+# rejects them in Spanish.
+DOCTOR = "doctor"
 
 
 def _unknown(word):
@@ -100,12 +106,20 @@ def _build_parser():
         version=f"atta-video {__version__}",
         help="Muestra la versión y sale.",
     )
-    sub = parser.add_subparsers(dest="group", metavar="{personaje,video}")
+    sub = parser.add_subparsers(
+        dest="group", metavar="{personaje,video,doctor}"
+    )
     group_parsers = {}
     for name, help_text in GROUPS.items():
         group_parsers[name] = sub.add_parser(
             name, help=help_text, description=help_text, prog=f"atta-video {name}"
         )
+    sub.add_parser(
+        DOCTOR,
+        help="Comprueba las dependencias e indica cómo instalar las que faltan.",
+        description=DOCTOR_AYUDA,
+        prog=f"atta-video {DOCTOR}",
+    )
     commands = group_parsers["personaje"].add_subparsers(
         dest="command", metavar="{crear,listar,validar,hoja}"
     )
@@ -249,7 +263,7 @@ def main(argv=None):
 
     # Intercept unknown commands before argparse reports "invalid choice".
     words = [a for a in argv if not a.startswith("-")]
-    if words:
+    if words and words[0] != DOCTOR:
         if words[0] not in GROUPS:
             return _unknown(words[0])
         known = (
@@ -262,6 +276,8 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if args.group is None:
         parser.print_help()
+    elif args.group == DOCTOR:
+        return doctor()
     elif args.group == "video" and getattr(args, "command", None) == "nuevo":
         return video_nuevo(args.nombre, args.personaje)
     elif args.group == "video" and getattr(args, "command", None) == "voz":
