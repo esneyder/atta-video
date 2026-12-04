@@ -347,8 +347,12 @@ def listar_formas(raiz):
     # Iterative depth-first walk keeping document order.
     while pila:
         el, padre = pila.pop()
-        m = _componer(padre, _transform(el.get("transform")))
         tag = _local(el.tag)
+        if tag not in SHAPES and tag not in CONTAINERS:
+            # Ignored elements (defs, title, text...) never affect geometry,
+            # so their transform is not evaluated.
+            continue
+        m = _componer(padre, _transform(el.get("transform")))
         if tag in SHAPES:
             puntos = _puntos_forma(el)
             if puntos:
@@ -577,8 +581,18 @@ def actualizar_personaje(data):
 
 
 def escribir_atomico(carpeta, svgs, personaje_json):
-    """Write the 10 SVGs and personaje.json through temp files + os.replace."""
+    """Write the 10 SVGs and personaje.json through temp files + os.replace.
+
+    personaje.json is replaced last. If an os.replace fails midway, the SVGs
+    already renamed stay in place; temporaries are always removed, even on
+    KeyboardInterrupt.
+    """
     destino = os.path.join(carpeta, "bocas")
+    if os.path.islink(destino):
+        raise BocasError(
+            f"No se pudo escribir {_mostrar(destino)}: es un enlace simbólico;"
+            " usa una carpeta real"
+        )
     creada = False
     temporales = []
     try:
@@ -600,7 +614,7 @@ def escribir_atomico(carpeta, svgs, personaje_json):
         for tmp, final in preparados:
             os.replace(tmp, final)
             temporales.remove(tmp)
-    except OSError as exc:
+    except BaseException as exc:
         for tmp in temporales:
             try:
                 os.remove(tmp)
@@ -612,6 +626,8 @@ def escribir_atomico(carpeta, svgs, personaje_json):
                     os.rmdir(destino)
             except OSError:
                 pass
+        if not isinstance(exc, OSError):
+            raise
         ruta = exc.filename if isinstance(exc.filename, str) else destino
         raise BocasError(
             f"No se pudo escribir {_mostrar(ruta)}: {exc.strerror or exc}"
