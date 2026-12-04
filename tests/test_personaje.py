@@ -117,6 +117,24 @@ class PersonajeTest(unittest.TestCase):
             ["La voz apunta a ../voz.wav, que está fuera de la carpeta del personaje"],
         )
 
+    def test_nul_in_paths_reported_without_traceback(self):
+        d = datos([pose("saluda", "poses/sa\u0000luda.svg")])
+        d["bocas"]["FV"] = "bocas/F\u0000V.svg"
+        d["ojos_cerrados"] = "partes/oj\u0000os.svg"
+        d["voz"] = "voz/v\u0000oz.wav"
+        # The helper cannot create files whose names contain NUL.
+        nul_paths = [d["poses"][0]["archivo"], d["bocas"]["FV"], d["ojos_cerrados"]]
+        crear(self.base, d, omitir=nul_paths)
+        self.assertEqual(
+            self.errores(),
+            [
+                "La pose saluda apunta a poses/sa\u0000luda.svg, que no existe",
+                "La boca FV apunta a bocas/F\u0000V.svg, que no existe",
+                "Los ojos cerrados apuntan a partes/oj\u0000os.svg, que no existe",
+                "La voz apunta a voz/v\u0000oz.wav, que no existe",
+            ],
+        )
+
     def test_missing_mouth_FV(self):
         d = datos()
         del d["bocas"]["FV"]
