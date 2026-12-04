@@ -1,0 +1,352 @@
+# atta-video
+
+## Requisitos y verificación del entorno
+
+```
+atta-video doctor
+```
+
+Comprueba, sin instalar ni cambiar nada, lo que necesita el pipeline e
+imprime una línea por dependencia, en este orden: `✓ <nombre>` si está o
+`✗ <nombre>` si falta, seguida en ese caso de `  Instalar: <comando>`.
+
+| Nombre | Qué comprueba | Cómo instalarlo |
+| --- | --- | --- |
+| `node` | `node` en el PATH y `node --version` 22 o superior | `brew install node` |
+| `ffmpeg` | `ffmpeg` en el PATH | `brew install ffmpeg` |
+| `whisper` | `whisper-cli` en el PATH y el modelo small (`ATTA_WHISPER_MODEL` o `modelos/ggml-small.bin`) | `brew install whisper-cpp`; el modelo se descarga con `curl -fL` a `modelos/ggml-small.bin.part` y solo se renombra a `ggml-small.bin` si la descarga termina bien; si faltan los dos, una sola línea `Instalar:` los une con `&&` |
+| `hyperframes` | `hyperframes` en el PATH | `npm install -g hyperframes@0.10.11` (paquete oficial, versión fijada) |
+| `voz local` | `say` y la voz Paulina o Mónica en `say -v ?` | Ajustes del Sistema > Accesibilidad > Contenido hablado > Voz del sistema |
+| `ELEVENLABS_API_KEY` | que la variable exista y no esté vacía (opcional) | `export ELEVENLABS_API_KEY=<tu clave>` |
+
+La última línea es `Todo listo.` y el código de salida 0 cuando están las
+cinco obligatorias; si falta alguna, `Faltan dependencias obligatorias: <n>.`
+y código 1. `ELEVENLABS_API_KEY` es opcional (sin ella se usa la voz local) y
+su valor nunca se muestra: `doctor` solo mira si existe.
+
+### Instalar lo que falta (macOS)
+
+```
+./install.sh
+```
+
+Ejecuta `atta-video doctor` (debe estar en el PATH: `python3 -m pip install
+-e .`), muestra los comandos de instalación de lo que falta y pide
+confirmación (`¿Instalar? [s/N]`; solo `s` o `S` instala). Luego ejecuta cada
+comando, se detiene en el primero que falle y vuelve a ejecutar `doctor`; sale
+con su código. Los comandos `brew` necesitan Homebrew (https://brew.sh) y
+`npm install -g hyperframes@0.10.11` necesita `npm` (viene con node, que
+`brew install node` deja en el PATH); si falta, `install.sh` lo dice y sale
+con 1. Ejecútalo
+desde la raíz del repositorio: el modelo de whisper se busca y se descarga en
+`modelos/` relativo a la carpeta actual. Si lo interrumpes, vuelve a
+ejecutarlo: `doctor` retoma lo que siga faltando. La
+voz local y `ELEVENLABS_API_KEY` se muestran como pasos manuales. No usa
+permisos de administrador ni toca la configuración del shell. Fuera de macOS
+termina con «Por ahora solo se soporta macOS». `./install.sh --help` muestra
+la ayuda.
+
+## Crear un video nuevo
+
+```
+atta-video video nuevo demo --personaje luna
+```
+
+Crea `videos/demo/` con `guion.md` (guion de ejemplo de 3 escenas) y
+`config.json` (nombra al personaje elegido). El personaje debe existir en
+`personajes/`; si no, el comando lo indica y no crea nada. El nombre del video
+usa minúsculas, números, `-` y `_` (máximo 64 caracteres) y empieza por una
+minúscula o un número. `--personaje` es el nombre exacto de la carpeta en
+`personajes/` (distingue mayúsculas). Si `videos/demo/` ya existe, el comando
+no la toca. Si una escritura falla, el comando borra lo que creó; si no puede
+borrarlo, te dice qué carpeta quedó para que la borres a mano.
+
+## Generar la voz y los tiempos de un video
+
+```
+atta-video video voz videos/demo
+```
+
+Genera, para cada `## Escena N` de `guion.md`, `videos/demo/voz/escena-N.mp3`
+y `videos/demo/voz/escena-N.json` con
+`{"texto", "motor", "palabras": [{"palabra", "inicio", "fin"}]}` (tiempos en
+segundos). Volver a ejecutarlo reemplaza los archivos.
+
+- Con `ELEVENLABS_API_KEY` en el entorno usa ElevenLabs (modelo multilingüe)
+  e imprime `Voz: ElevenLabs (<id>) — 3 escenas`. `motor` vale `elevenlabs`.
+- Sin `ELEVENLABS_API_KEY` (o vacía) usa la voz local de macOS (`say`, voz
+  Paulina o Mónica) convertida a mp3 e imprime
+  `Voz: respaldo local (sin ELEVENLABS_API_KEY)`. `motor` vale `local`.
+
+La voz es un id de voz de ElevenLabs (letras, números, `-` o `_`, máximo 64),
+no un archivo. Se define en `personajes/<nombre>/personaje.json` como `"voz"`;
+si `config.json` del video tiene `"voz"`, se usa esa. La clave solo se lee del
+entorno: nunca se escribe en archivos ni se muestra en la salida o los errores.
+
+Los tiempos por palabra salen de whisper.cpp. Si en una escena se reconoce
+menos del 90 % del guion, avisa (`Escena 2: la voz dice 82% del guion`) y
+sigue. Herramientas externas (el comando no las instala):
+
+- `whisper-cli`: `brew install whisper-cpp`.
+- Modelo small de whisper: `modelos/ggml-small.bin`, o la ruta en
+  `ATTA_WHISPER_MODEL`.
+- `ffmpeg`: `brew install ffmpeg`.
+- `say`: incluido en macOS; solo hace falta sin `ELEVENLABS_API_KEY`.
+
+Cada herramienta tiene un tiempo máximo (5 minutos para `say` y `ffmpeg`,
+30 minutos para `whisper-cli`); si no termina, el comando falla con el nombre
+de la herramienta. Volver a ejecutar reemplaza `escena-N.mp3` y
+`escena-N.json` (con ElevenLabs vuelve a gastar cuota); si una escena falla,
+se conserva su par anterior.
+
+## Generar las bocas de un video
+
+```
+atta-video video bocas videos/demo
+```
+
+Lee los tiempos por palabra de `videos/demo/voz/escena-N.json` (hay que
+ejecutar antes `atta-video video voz videos/demo`) y escribe, para cada
+escena, `videos/demo/voz/escena-N.bocas.json` con
+`{"bocas": [[t, "boca"], ...]}`: `t` son segundos desde el inicio de la voz de
+la escena y `boca` es una de `r`, `A`, `E`, `I`, `O`, `U`, `mbp`, `FV`, `L`,
+`S` o `silencio`. Imprime `Bocas: 12 escenas`.
+
+- Solo usa el texto y los tiempos de cada palabra, en español; no depende del
+  personaje. El mapa de letras a bocas está documentado en
+  `atta_video/video_bocas.py`.
+- Cada palabra tiene como máximo `floor(12 · duración)` cambios de boca,
+  contando el `silencio` con que termina. Una palabra de menos de 1/6 s no
+  produce bocas y queda en `silencio`.
+- Si falta la voz muestra `Falta la voz. Ejecuta: atta-video video voz
+  videos/demo` y termina con código 1. Si algún `escena-N.json` no se puede
+  usar, no escribe ningún archivo.
+- Volver a ejecutarlo reemplaza los `.bocas.json` con el mismo resultado.
+
+## Armar el video
+
+```
+atta-video video armar videos/demo
+```
+
+Genera `videos/demo/index.html` (composición de HyperFrames) con tres capas:
+el personaje (la primera pose de `personaje.json`, con las bocas y los ojos
+cerrados que calcula `animacion.cuadro`), los subtítulos palabra por palabra y
+la música. Hay que ejecutar antes `video voz` y `video bocas`. Las escenas van
+una tras otra y cada una dura hasta el fin de su última palabra más 0,5 s.
+
+- Imágenes: copia las imágenes del personaje que usa el video (pose, bocas,
+  ojos cerrados y reposo) en `videos/demo/personaje/`, y `index.html` las
+  usa con rutas `personaje/...`. HyperFrames no acepta rutas fuera de la
+  carpeta del video. Volver a armar reemplaza esa copia.
+- Color de acento: la palabra en curso usa `"color_acento"` de `config.json`
+  (`#RGB` o `#RRGGBB`); si falta, `#FFD400`. Un valor no válido es un error.
+- Música: si hay `videos/demo/musica.*` (varios: el primero por orden
+  alfabético), suena con volumen 1.0 y baja a 0.15 mientras habla la voz. Sin
+  ese archivo el video se arma sin música.
+- Si falta la voz muestra `Falta la voz. Ejecuta: atta-video video voz
+  videos/demo` y termina con código 1.
+- Si falta la sincronía labial muestra `Falta la sincronía labial. Ejecuta:
+  atta-video video bocas videos/demo` y termina con código 1.
+- Si algo falla, un `index.html` y una carpeta `personaje/` anteriores no se
+  tocan.
+- Éxito: `Video armado en videos/demo/index.html`. Exportar el mp4 no forma
+  parte de este comando. Código en `atta_video/video_armar.py`.
+
+## Exportar el mp4 final
+
+```
+atta-video video render videos/demo
+```
+
+Deja `videos/demo/out/demo.mp4` en 1080×1920 con el audio normalizado
+(`loudnorm`, el video se copia sin recodificar). Hay que ejecutar antes
+`video armar`. Pasos, en este orden, y se detiene en el primero que falle:
+
+1. `hyperframes check`.
+2. `hyperframes snapshot`.
+3. `hyperframes render` a un archivo temporal en `out/`; la resolución
+   1080×1920 la fija la composición que arma `video armar`.
+4. `ffmpeg` normaliza el audio.
+5. `ffprobe` comprueba que mide 1080×1920 y lee la duración.
+6. El resultado reemplaza `out/demo.mp4`.
+
+- Éxito: `Video listo: videos/demo/out/demo.mp4 (12.4 s)`.
+- Si el video no está armado (no hay `index.html`) muestra `Falta armar el
+  video. Ejecuta: atta-video video armar videos/demo` y termina con código 1.
+- Si falta `hyperframes`, `ffmpeg` o `ffprobe`, indica cómo instalarlo.
+- Si una etapa falla, muestra la salida de la herramienta debajo del error,
+  una línea por renglón (hasta 20 líneas de 500 caracteres).
+- Si algo falla, un `demo.mp4` anterior no se toca y no quedan temporales.
+  Código en `atta_video/video_render.py`.
+
+## Recortar una hoja de bocas
+
+```
+atta-video personaje bocas personajes/luna hoja.svg [--color-linea "#1a1918"]
+```
+
+Recorta una hoja SVG con 10 bocas en 2 filas de 5 (`A E I O U` / `mbp FV L S r`)
+en `personajes/luna/bocas/A.svg` … `r.svg`, con el mismo lienzo, centradas en
+horizontal y con el borde superior a la misma altura, y actualiza `bocas` en
+`personaje.json` (la boca `silencio` no se toca). Cada boca son las formas de la
+hoja cuyas cajas se solapan; un trazo con caja menor del 25 % del área mediana
+se une a la figura más cercana. Si la hoja no tiene 2 filas de 5 bocas, no
+escribe nada.
+`--color-linea` (`#RGB` o `#RRGGBB`) pinta todos los trazos. Funciona sin red y
+no admite `rotate`/`skew`, `<use>`, imágenes ni `DOCTYPE`.
+
+### Elegir cada boca entre varias hojas
+
+Una sola hoja rara vez trae las 10 bocas bien. Genera varias hojas, revisa cada
+una y elige la mejor figura para cada sonido:
+
+```
+atta-video personaje bocas personajes/luna --ver personajes/luna/generado/bocas-1.svg
+atta-video personaje bocas personajes/luna --asignar A=bocas-1:3,E=bocas-1:2,I=bocas-2:1,O=bocas-2:5,U=bocas-1:5,mbp=bocas-1:6,FV=bocas-2:7,L=bocas-2:8,S=bocas-1:9,r=bocas-1:10
+```
+
+- `--ver HOJA` escribe `bocas-1.ver.html` junto a la hoja (cambia `.svg` por
+  `.ver.html`) con cada figura numerada desde 1, en orden de lectura (filas de
+  arriba abajo, de izquierda a derecha). Imprime
+  `7 figuras numeradas en personajes/luna/generado/bocas-1.ver.html`. No toca el
+  personaje ni sus bocas; el HTML no lleva scripts ni enlaces externos.
+- `--asignar NOMBRE=hoja:figura,...` necesita las 10 bocas (`A,E,I,O,U,mbp,FV,L,S,r`);
+  `hoja` es el nombre del SVG en `personajes/luna/generado/` sin `.svg`. La misma
+  figura puede servir a varias bocas. Guarda las bocas normalizadas como la forma
+  anterior e imprime `10 bocas guardadas en personajes/luna/bocas`. `--color-linea`
+  también funciona aquí.
+- Si falta una boca, la hoja no existe o la figura no existe, termina con código 1
+  y no cambia ningún archivo. Las tres formas (`<hoja>`, `--ver`, `--asignar`) son
+  excluyentes.
+
+## Crear un estilo de Recraft
+
+```
+atta-video personaje estilo personajes/luna ref1.png ref2.png ref3.png [--reemplazar]
+```
+
+Crea un estilo de Recraft con 1 a 5 imágenes de referencia (`.png`, `.jpg` o
+`.jpeg`, máximo 5 MB cada una), guarda su id en `personaje.json` como
+`estilo_recraft` e imprime `Estilo de Recraft creado: <id>`. Cuesta créditos de
+Recraft y necesita `RECRAFT_API_KEY` en el entorno; la clave nunca se muestra ni
+se guarda. El estilo se crea con el modelo vectorial `recraftv4_styles_vector`,
+el mismo que usa `personaje generar`.
+
+- Si el personaje ya tiene `estilo_recraft`, se detiene antes de llamar a
+  Recraft (sin gastar créditos), muestra `El personaje luna ya tiene estilo de
+  Recraft (<id actual>). Usa --reemplazar para crear uno nuevo`, termina con
+  código 1 y no cambia `personaje.json`.
+- Con `--reemplazar` crea el estilo nuevo, guarda su id e imprime
+  `Estilo de Recraft creado: <id nuevo> (reemplaza a <id anterior>)`. El estilo
+  anterior sigue en tu cuenta de Recraft.
+
+## Generar hojas de bocas y manos con Recraft
+
+```
+atta-video personaje generar bocas personajes/luna
+atta-video personaje generar manos personajes/luna
+```
+
+Genera con Recraft una hoja SVG con el estilo guardado en `estilo_recraft`:
+`bocas` pide 10 bocas en 2 filas de 5 (`A E I O U` / `mbp FV L S r`) y `manos`
+una hoja de manos. La guarda en `personajes/luna/generado/bocas-1.svg` (o
+`manos-1.svg`) e imprime:
+
+```
+Hoja generada: personajes/luna/generado/bocas-1.svg. Recórtala con: atta-video personaje bocas personajes/luna personajes/luna/generado/bocas-1.svg
+```
+
+Cada generación usa el primer número libre (`bocas-2.svg`, `manos-2.svg`…) y
+nunca sobrescribe una hoja anterior. Si la carpeta tiene espacios, las rutas de
+la pista «Recórtala con» salen entre comillas para copiarlas tal cual. Cuesta créditos de Recraft y necesita
+`RECRAFT_API_KEY` en el entorno; la clave nunca se muestra ni se guarda.
+`personaje.json` no cambia. Antes de guardarla comprueba que la hoja es un SVG
+que `personaje bocas` acepta; si algo falla no deja ningún archivo a medias.
+Errores (código 1):
+
+- `El personaje luna no tiene estilo de Recraft. Créalo con: atta-video
+  personaje estilo personajes/luna <imágenes>` (no llama a Recraft).
+- `Recraft rechazó la solicitud: <mensaje de Recraft>. Si el estilo se creó con
+  una versión anterior, recréalo con: atta-video personaje estilo
+  personajes/luna <imágenes> --reemplazar` (un estilo creado antes de usar el
+  modelo vectorial puede no servir para generar). La pista de `--reemplazar`
+  solo aparece con los códigos 400, 404 y 422; con otros (clave, créditos,
+  límites) el mensaje termina en `<mensaje de Recraft>`.
+- `Recraft respondió <código>: es un fallo de Recraft; la hoja pudo costar
+  créditos; revísalo en tu cuenta de Recraft antes de volver a ejecutar` (5xx).
+- `Recraft no devolvió una hoja SVG válida: <motivo>; la hoja pudo costar
+  créditos; revísalo en tu cuenta de Recraft antes de volver a ejecutar`.
+- `No se pudo descargar la hoja de Recraft: la hoja se generó y pudo costar
+  créditos; revísalo en tu cuenta de Recraft antes de volver a ejecutar` (la
+  descarga falla, redirige o tarda más de 2 minutos en total).
+
+## Formato de personaje
+
+Cada pose de `personaje.json` puede traer tres campos opcionales:
+
+```json
+{
+  "nombre": "triste",
+  "archivo": "poses/triste.svg",
+  "boca": {"x": 700, "y": 900, "escala": 0.85},
+  "ojos": {"x": 640, "y": 520},
+  "reposo": "bocas/triste-quieta.svg",
+  "parpadea": false
+}
+```
+
+- `escala` (dentro de `boca`, por defecto `1`): número mayor que 0 que
+  multiplica el tamaño de la boca. `cuadro` lo devuelve como `escala`.
+- `reposo`: imagen SVG o PNG que se muestra en lugar de las bocas `silencio` y
+  `r` de esa pose. Las demás bocas no cambian.
+- `parpadea` (por defecto `true`): con `false` la pose nunca muestra ojos
+  cerrados y `personaje hoja` deja vacía su celda de ojos cerrados.
+
+**Anclaje de la boca:** el centro de la imagen de la boca se dibuja en el punto
+`boca` de la pose, multiplicada por su `escala`. Los ojos cerrados siguen
+usando el punto `ojos` sin escala.
+
+Los puntos `boca` y `ojos` son píxeles de la imagen de la pose. `video armar`
+dibuja la pose entera y centrada en el cuadro vertical de 1080×1920, y aplica
+la misma escala y el mismo desplazamiento a esos puntos y a las imágenes de
+boca y ojos, así que no hay que recalibrarlos al cambiar de formato. Si no
+puede leer el tamaño de la pose (PNG o SVG con `width`/`height` o `viewBox`),
+usa los puntos tal cual, como píxeles del cuadro.
+
+`personaje validar` sigue exigiendo `bocas.silencio`, `bocas.r` y
+`ojos_cerrados` aunque todas las poses usen estos campos. Errores (código 1):
+
+- `La escala de la boca de la pose triste debe ser un número mayor que 0`
+- `La boca de reposo de la pose triste apunta a bocas/triste-quieta.svg, que no existe`
+- `La boca de reposo de la pose triste debe ser la ruta de una imagen`
+- `El parpadeo de la pose triste debe ser true o false`
+
+`personaje hoja` añade, si alguna pose tiene `reposo`, una columna `reposo`
+con la celda `triste · reposo`; las poses sin `reposo` la dejan vacía.
+
+## Ordenar la hoja
+
+```
+atta-video personaje hoja personajes/luna [--pose NOMBRE] [--marcas]
+```
+
+Escribe `hoja.html` en la carpeta del personaje: una cuadrícula con una fila
+por pose y una columna por boca (`r A E I O U mbp FV L S`), más «ojos
+cerrados» y, si alguna pose tiene `reposo`, «reposo». Los encabezados nombran
+la pose y la boca. Todas las celdas miden 240 px de alto, escalan la pose sin
+deformarla y tienen borde y fondo de cuadros para ver la transparencia. Una
+celda sin imagen (pose con `"parpadea": false` o sin `reposo`) queda vacía.
+Las celdas miden como máximo 960 px de ancho: una pose más ancha que 4:1 se
+reduce entera (pose, boca y marcas) hasta caber, y queda centrada en la celda.
+Los encabezados de pose y de boca se quedan visibles al desplazarse.
+
+- `--pose NOMBRE`: incluye solo la pose con ese nombre exacto.
+- `--marcas`: dibuja una cruz en el punto `boca` y otra en el punto `ojos` de
+  cada celda, para ver si una boca quedó desalineada o fuera de la cara.
+
+Si no se puede leer el tamaño de la imagen de una pose (SVG sin `width`,
+`height` ni `viewBox`, o PNG roto), sus celdas lo avisan: «Tamaño de la pose
+desconocido: la boca y las marcas pueden no estar alineadas.» Lo que quede
+fuera del recuadro de la pose no se ve en la celda: una boca o una marca que
+falta en la celda está fuera de la imagen de la pose.
