@@ -1,5 +1,7 @@
 # atta-video
 
+¿Primera vez o no programas? Empieza por la **[guía paso a paso](GUIA.md)**: cómo pasar de una imagen o un vector a un video con tu personaje hablando.
+
 ## Requisitos y verificación del entorno
 
 ```
