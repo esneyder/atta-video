@@ -278,8 +278,8 @@ class HojaTest(unittest.TestCase):
 
     def test_reread_invalid_json_is_error_not_traceback(self):
         archivo = os.path.join(self.base, "personaje.json")
-        with mock.patch("atta_video.hoja.json.loads",
-                        side_effect=ValueError("roto")):
+        with mock.patch("atta_video.hoja.json") as fake:
+            fake.loads.side_effect = ValueError("roto")
             code, out, err = self.hoja()
         self.assert_clean_failure(code, out, err)
         self.assertTrue(err.startswith(f"No se pudo leer {archivo}: "), err)
