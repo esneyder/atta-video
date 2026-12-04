@@ -31,8 +31,9 @@ SAY_SIN_VOZ = "Alex                en_US    # Most people recognize me.\n"
 TODOS = ("node", "ffmpeg", "whisper-cli", "hyperframes", "say")
 SECRETO = "sk-secreto-123"
 CURL = (
-    "  Instalar: mkdir -p modelos && curl -L -o modelos/ggml-small.bin"
+    "  Instalar: mkdir -p modelos && curl -fL -o modelos/ggml-small.bin.part"
     " https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.bin"
+    " && mv modelos/ggml-small.bin.part modelos/ggml-small.bin"
 )
 
 
@@ -102,11 +103,11 @@ class DoctorOutputTest(unittest.TestCase):
         self.assertEqual(err, "")
         self.assertEqual(
             out,
-            "✗ node\n  Instalar: brew install node@22\n"
+            "✗ node\n  Instalar: brew install node\n"
             "✗ ffmpeg\n  Instalar: brew install ffmpeg\n"
             "✗ whisper\n  Instalar: brew install whisper-cpp && "
             + CURL[len("  Instalar: "):] + "\n"
-            "✗ hyperframes\n  Instalar: npm install -g hyperframes\n"
+            "✗ hyperframes\n  Instalar: npm install -g hyperframes@0.10.11\n"
             "✗ voz local\n  Instalar: Ajustes del Sistema > Accesibilidad"
             " > Contenido hablado > Voz del sistema\n"
             "✗ ELEVENLABS_API_KEY\n"
@@ -137,14 +138,15 @@ class DoctorOutputTest(unittest.TestCase):
         self.assertEqual(doctor_mod.INSTALAR_FFMPEG, INSTALAR["ffmpeg"])
         self.assertEqual(doctor_mod.INSTALAR_WHISPER, INSTALAR["whisper-cli"])
         self.assertEqual(doctor_mod.INSTALAR_HYPERFRAMES,
-                         "npm install -g hyperframes")
+                         "npm install -g hyperframes@0.10.11")
+        self.assertEqual(doctor_mod.INSTALAR_NODE, "brew install node")
 
 
 class NodeTest(unittest.TestCase):
     def test_node_20_is_missing(self):
         code, out, err = check(node="v20.11.0\n")
         self.assertEqual(code, 1)
-        self.assertIn("✗ node\n  Instalar: brew install node@22\n", out)
+        self.assertIn("✗ node\n  Instalar: brew install node\n", out)
 
     def test_node_22_and_newer_ok(self):
         for version in ("v22.0.0\n", "v23.1.0", "v100.0.0\n"):

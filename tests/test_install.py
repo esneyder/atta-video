@@ -265,24 +265,46 @@ class InstallShTest(unittest.TestCase):
         code, out, err = self.install(stdin="s\n")
         self.assertEqual(code, 0, out + err)
         self.assertEqual(self.read("brew.log"), "install whisper-cpp\n")
-        self.assertIn("modelos/ggml-small.bin", self.read("curl.log"))
+        self.assertIn("-fL -o modelos/ggml-small.bin.part", self.read("curl.log"))
+        modelos = os.path.join(self.cwd, "modelos")
+        self.assertEqual(os.listdir(modelos), ["ggml-small.bin"])
         self.assertTrue(out.endswith("✓ whisper\n✓ hyperframes\n✓ voz local\n"
                                      "✗ ELEVENLABS_API_KEY\n"
                                      "  Instalar: export ELEVENLABS_API_KEY="
                                      "<tu clave>\nTodo listo.\n"), out)
 
+    def test_failed_model_download_leaves_no_model(self):
+        # curl writes part of the file and fails (as with -f on a 404 or a
+        # dropped connection): the model must not appear under its final name.
+        self.real_doctor()
+        self.stub("whisper-cli", "exit 0\n")
+        self.stub("curl", (
+            'while [ "$#" -gt 0 ]; do\n'
+            '  if [ "$1" = "-o" ]; then echo partial > "$2"; fi\n'
+            '  shift\n'
+            'done\n'
+            'exit 22\n'
+        ))
+        code, out, err = self.install(stdin="s\n")
+        self.assertEqual(code, 1)
+        self.assertIn("Falló: mkdir -p modelos && curl -fL", err)
+        modelo = os.path.join(self.cwd, "modelos", "ggml-small.bin")
+        self.assertFalse(os.path.exists(modelo))
+        code, out, err = self.install(stdin="n\n")
+        self.assertIn("✗ whisper\n", out)
+
     def test_npm_missing(self):
         if shutil.which("npm", path=SYSTEM_PATH):
             self.skipTest("npm is installed in the system path")
         first = (
-            "✗ hyperframes\n  Instalar: npm install -g hyperframes\n"
+            "✗ hyperframes\n  Instalar: npm install -g hyperframes@0.10.11\n"
             "Faltan dependencias obligatorias: 1.\n"
         )
         self.setup_mac(first=first)
         code, out, err = self.install(stdin="s\n")
         self.assertEqual(code, 1)
         self.assertIn(
-            "Falta npm: instala node con «brew install node@22» y vuelve a"
+            "Falta npm: instala node con «brew install node» y vuelve a"
             " ejecutar install.sh\n",
             err,
         )
