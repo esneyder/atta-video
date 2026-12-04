@@ -156,7 +156,8 @@ class ExitoTest(GenerarBase):
         self.assertNotIn("Authorization", req.headers)
         cuerpo = json.loads(req.data.decode("utf-8"))
         self.assertEqual(cuerpo["style_id"], STYLE_ID)
-        self.assertTrue(cuerpo["model"].endswith("_vector"))
+        self.assertEqual(cuerpo["model"], "recraftv4_styles_vector")
+        self.assertEqual(cuerpo["model"], estilo.MODELO)
         self.assertIn("2 rows of 5", cuerpo["prompt"])
         self.assertIn("A, E, I, O, U", cuerpo["prompt"])
         self.assertIn("MBP, FV, L, S, R", cuerpo["prompt"])
@@ -359,7 +360,11 @@ class RechazoTest(GenerarBase):
             {"code": "invalid_style", "message": "Style not found"}
         ).encode("utf-8")))
         self.assert_error(
-            self.ARGV, "Recraft rechazó la solicitud: Style not found\n", 1
+            self.ARGV,
+            "Recraft rechazó la solicitud: Style not found. Si el estilo se"
+            " creó con una versión anterior, recréalo con: atta-video personaje"
+            " estilo personajes/luna <imágenes> --reemplazar\n",
+            1,
         )
         self.assertFalse(os.path.exists(os.path.join(self.luna, "generado")))
 
@@ -368,7 +373,24 @@ class RechazoTest(GenerarBase):
             {"error": {"message": "prompt too long"}}
         ).encode("utf-8")))
         self.assert_error(
-            self.ARGV, "Recraft rechazó la solicitud: prompt too long\n", 1
+            self.ARGV,
+            "Recraft rechazó la solicitud: prompt too long. Si el estilo se"
+            " creó con una versión anterior, recréalo con: atta-video personaje"
+            " estilo personajes/luna <imágenes> --reemplazar\n",
+            1,
+        )
+
+    def test_mensaje_con_punto_final_no_lo_duplica(self):
+        self.rechazo(http_error(400, json.dumps(
+            {"message": "Style is incompatible with model."}
+        ).encode("utf-8")))
+        self.assert_error(
+            self.ARGV,
+            "Recraft rechazó la solicitud: Style is incompatible with model."
+            " Si el estilo se creó con una versión anterior, recréalo con:"
+            " atta-video personaje estilo personajes/luna <imágenes>"
+            " --reemplazar\n",
+            1,
         )
 
     def test_4xx_sin_mensaje_usable(self):
@@ -392,7 +414,9 @@ class RechazoTest(GenerarBase):
         err = self.assert_error(
             self.ARGV,
             "Recraft rechazó la solicitud: el mensaje de Recraft contenía tu"
-            " clave y no se muestra\n",
+            " clave y no se muestra. Si el estilo se creó con una versión"
+            " anterior, recréalo con: atta-video personaje estilo"
+            " personajes/luna <imágenes> --reemplazar\n",
             1,
         )
         self.assertNotIn(SECRET[:10], err)
