@@ -413,6 +413,34 @@ la convierte. Las bocas y los ojos cerrados se copian sin invertir. Si la pose
 origen no existe (`No existe la pose frente en ana`) o la nueva ya existe
 (`Ya existe la pose frente-izq en ana`), termina con código 1 y no cambia nada.
 
+## Crear una variante de una pose
+
+```
+atta-video personaje variante personajes/ana frente frente-2 \
+  --zona "2385,1720 2600,1720 3180,1130 3180,690" --pivote 2452,1650 --grados -10
+```
+
+Crea `poses/frente-2.svg`: la pose `frente` con lo que está dentro del polígono
+`--zona` girado `--grados` (de -90 a 90; negativo es antihorario) alrededor de
+`--pivote`, y el resto sin cambios. Después agrega la pose a `personaje.json`
+con los mismos campos que la base (`boca`, `ojos`, `caja`…), así que
+`personaje validar` la acepta. Imprime
+`Pose frente-2 creada desde frente (zona girada -10°)`.
+
+- Sirve con poses SVG y PNG. La base queda dentro del SVG nuevo: una base SVG
+  se incluye tal cual y una base PNG se incrusta como datos (`data:`), sin
+  copiar el archivo a `poses/`. Así la pose se ve en la hoja y en el video,
+  que muestran las poses como imagen y no cargan archivos externos. El SVG
+  nuevo pesa un poco más que el PNG.
+- La zona lleva de 3 a 100 puntos `x,y` (decimales permitidos). Solo gira: no
+  mueve ni escala, y no suaviza la unión.
+- El contorno de la zona girada queda dibujado con un trazo verde discontinuo,
+  como las marcas de la hoja (marca visible en el borde).
+- `personaje.json` se reescribe con sangría de 2 espacios: los datos no
+  cambian, pero el formato del archivo puede cambiar.
+- Si algo falla (pose inexistente, nombre repetido, menos de 3 puntos, grados
+  fuera de rango…) sale con código 1 y no escribe nada.
+
 ## Ordenar la hoja
 
 ```
