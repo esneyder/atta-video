@@ -1119,6 +1119,8 @@ class Movimiento(Base):
     @unittest.skipUnless(shutil.which("npx") and shutil.which("ffmpeg"),
                          "npx o ffmpeg no instalados")
     def test_hyperframes_check_con_movimiento(self):
+        self.escena(1)
+        self.escena(2)
         comprobar_hyperframes(self)
 
     # ---- the anchor
@@ -1159,8 +1161,9 @@ class Movimiento(Base):
                 self.pj["poses"][0].pop("caja", None)
                 self.pose_svg(1080, 1920, caja)
                 doc = self.ok(escenas={"2": {"imagen": "apoyo/bandeja.png"}})
-                # the first scene has no support image: the whole pose
-                self.assertEqual(self.origen(doc, 0), (540.0, 1920.0))
+                # the first scene has no support image: the pose zone
+                esperado = (540.0, 1920.0) if caja is None else (560.0, 1260.0)
+                self.assertEqual(self.origen(doc, 0), esperado)
                 # the placed zone ends where the subtitles begin
                 x, y = self.origen(doc, 1)
                 self.assertAlmostEqual(x, 540.0, delta=0.001)

@@ -9,12 +9,16 @@ Joins three layers into `videos/<nombre>/index.html`:
   default `#FFD400`);
 - music: `musica.*` of the video folder, lowered while the voice speaks.
 
+The character body breathes, sways and bounces at the start of every
+subtitle chunk, unless `"movimiento": false` is set in `config.json`.
+
 Scenes play one after another; each lasts the end of its last word plus a
 half-second tail. The output is deterministic and written atomically.
 """
 
 import html
 import json
+import math
 import os
 import re
 import shutil
@@ -77,6 +81,19 @@ APOYO_ARRIBA = 60
 APOYO_ALTO_MAX = 1056
 APOYO_ANCHO_MAX = 972
 SEPARACION = 40
+# Body movement, a function of the time alone: the height grows RESPIRACION
+# (a fraction) over RESPIRACION_PERIODO seconds, the body sways BALANCEO
+# degrees each way over BALANCEO_PERIODO seconds, and every subtitle chunk
+# starts a bounce of REBOTE pixels upwards that lasts REBOTE_DURACION seconds.
+RESPIRACION = 0.015
+RESPIRACION_PERIODO = 3.0
+BALANCEO = 1.5
+BALANCEO_PERIODO = 4.0
+REBOTE = 12
+REBOTE_DURACION = 0.25
+# The movement is sampled this often (seconds) into CSS keyframes.
+MOVIMIENTO_PASO = 1 / 30
+PISTA_CUERPO = 7
 
 
 class _Error(Exception):
@@ -101,6 +118,36 @@ def _acento(config):
             ' #RGB o #RRGGBB, por ejemplo "#FFD400", o quita la clave'
         )
     return valor
+
+
+def _movimiento_activo(config):
+    """True unless config.json says `"movimiento": false`; only booleans."""
+    if "movimiento" not in config:
+        return True
+    valor = config["movimiento"]
+    if not isinstance(valor, bool):
+        raise _Error(
+            'El "movimiento" de config.json no es válido: usa true o false,'
+            " o quita la clave"
+        )
+    return valor
+
+
+def _movimiento(t, inicios_de_trozo):
+    """(scale, angle in degrees, y offset in px) of the body at `t` seconds.
+
+    Pure: `t` and the chunk starts are seconds from the start of the video.
+    The offset is negative (upwards); with overlapping bounces the highest
+    one wins, so it never passes REBOTE.
+    """
+    escala = 1 + RESPIRACION * (1 - math.cos(2 * math.pi * t / RESPIRACION_PERIODO)) / 2
+    angulo = BALANCEO * math.sin(2 * math.pi * t / BALANCEO_PERIODO)
+    desplazamiento = 0.0
+    for inicio in inicios_de_trozo:
+        if inicio <= t < inicio + REBOTE_DURACION:
+            salto = -REBOTE * math.sin(math.pi * (t - inicio) / REBOTE_DURACION)
+            desplazamiento = min(desplazamiento, salto)
+    return escala, angulo, desplazamiento
 
 
 def _es_texto(valor):
@@ -487,10 +534,63 @@ def _colocar(region, libre):
     return factor, cx, cy, (arriba + abajo) / 2
 
 
-def _capa_personaje(nombre, personaje, pose, escenas, usadas, mapa, apoyos):
+def _cuadros_de_movimiento(numero, inicio, vd, inicios):
+    """The `@keyframes` of one scene's body, sampled from `_movimiento`.
+
+    Besides the regular samples, the start and end of every bounce get one,
+    so the linear interpolation keeps their exact times.
+    """
+    tiempos = {0.0, vd}
+    for k in range(1, int(vd / MOVIMIENTO_PASO) + 1):
+        tiempos.add(k * MOVIMIENTO_PASO)
+    for ini in inicios:
+        for t in (ini, ini + REBOTE_DURACION):
+            if inicio < t < inicio + vd:
+                tiempos.add(t - inicio)
+    cuadros = {}
+    for rel in sorted(tiempos):
+        escala, angulo, salto = _movimiento(inicio + rel, inicios)
+        porcentaje = format(round(100 * rel / vd, 4), ".4f")
+        cuadros[porcentaje] = (
+            f"      {porcentaje}% {{ transform: translateY({_n(salto)}px)"
+            f" rotate({_n(angulo)}deg) scale({_n(escala)}) }}"
+        )
+    return (
+        f"    @keyframes cuerpo-{numero} {{\n"
+        + "\n".join(cuadros.values())
+        + "\n    }"
+    )
+
+
+def _zona_de_pose(encaje, caja, reducida):
+    """(centre x, bottom y) of the pose zone in the frame.
+
+    `caja` is the pose box (or None for the whole image); `reducida` is the
+    (factor, yc, region height) of a scene with a support image, whose zone
+    `_colocar` already placed. A pose of unreadable size is the whole frame.
+    """
+    if reducida is not None:
+        factor, yc, alto = reducida
+        return ANCHO / 2, yc + alto * factor / 2
+    if encaje is None:
+        return ANCHO / 2, ALTO
+    if caja is None:
+        return ANCHO / 2, ALTO - encaje[2]
+    x, y, _ = _al_cuadro(encaje, caja["x"] + caja["ancho"] / 2, caja["y"] + caja["alto"])
+    return x, y
+
+
+def _capa_personaje(nombre, personaje, pose, escenas, usadas, mapa, apoyos,
+                    estilos=None):
+    """The character layer. With a list in `estilos` the body moves.
+
+    The pose, mouths and eyes of every scene go inside one `cuerpo` element
+    that carries the movement, and its `@keyframes` are appended to `estilos`.
+    """
     lineas = []
     tamanos = {}
-    for esc in escenas:
+    inicios = _inicios_de_trozos(escenas) if estilos is not None else []
+    for numero, esc in enumerate(escenas):
         inicio, vd = esc["inicio"], esc["vd"]
         fin = inicio + vd
         datos = {
@@ -513,6 +613,10 @@ def _capa_personaje(nombre, personaje, pose, escenas, usadas, mapa, apoyos):
         reducido = int(esc["n"]) in apoyos
         atributos = f'class="pose" src="{_e(pose_src)}" alt=""'
         encaje = _encaje(nombre, pose_img["archivo"], tamanos)
+        caja = None
+        reducida = None
+        if estilos is not None and not reducido:
+            caja = _caja_de(personaje, datos["pose"])
         if reducido:
             clave, origen = apoyos[int(esc["n"])]
             estilo_apoyo, alto_apoyo = _apoyo(origen)
@@ -537,11 +641,22 @@ def _capa_personaje(nombre, personaje, pose, escenas, usadas, mapa, apoyos):
                 )
             libre = (APOYO_ARRIBA + alto_apoyo + SEPARACION, SUBTITULO_ARRIBA)
             factor_p, cx, cy, yc = _colocar(region, libre)
+            reducida = (factor_p, yc, region[3])
             atributos += (
                 f' style="left:{_n(ANCHO / 2 - cx * factor_p)}px;'
                 f"top:{_n(yc - cy * factor_p)}px;"
                 f"width:{_n(tam[0] * factor_p)}px;"
                 f'height:{_n(tam[1] * factor_p)}px;object-fit:contain"'
+            )
+        if estilos is not None:
+            x, y = _zona_de_pose(encaje, caja, reducida)
+            estilos.append(_cuadros_de_movimiento(numero, inicio, vd, inicios))
+            lineas.append(
+                f'    <div id="{{id}}" class="clip cuerpo"'
+                f' style="transform-origin:{_n(x)}px {_n(y)}px;'
+                f'animation:cuerpo-{numero} {_n(vd)}s linear 1 both"'
+                f' data-start="{_n(inicio)}" data-duration="{_n(vd)}"'
+                f' data-track-index="{PISTA_CUERPO}">'
             )
         lineas.append(_etiqueta_img(atributos, inicio, fin, 0))
         for ini, fn, (boca, x, y, escala) in _tramos(bocas, fin):
@@ -583,6 +698,8 @@ def _capa_personaje(nombre, personaje, pose, escenas, usadas, mapa, apoyos):
                     ini, fn, 2,
                 )
             )
+        if estilos is not None:
+            lineas.append("    </div>")
     return [x for x in lineas if x]
 
 
@@ -655,16 +772,43 @@ def _normalizar(palabras, base, limite):
     ]
 
 
+def _trozos_de_escena(esc):
+    """The subtitle chunks of a scene, words with their ms "a"-"b"."""
+    base = esc["inicio"]
+    validas = [
+        p for p in esc["palabras"]
+        if p.get("reconocida", p["palabra"]).strip()
+    ]
+    palabras = _normalizar(validas, base, _ms(base + esc["vd"]))
+    return _trozos(palabras)
+
+
+def _inicio_de_trozo(trozo):
+    """The ms "a" of the first word of a chunk that is shown, or None.
+
+    Words with `b <= a` are never shown, so they do not start the chunk.
+    """
+    for p in trozo:
+        if p["b"] > p["a"]:
+            return p["a"]
+    return None
+
+
+def _inicios_de_trozos(escenas):
+    """Start (seconds from the start of the video) of every shown chunk."""
+    inicios = []
+    for esc in escenas:
+        for trozo in _trozos_de_escena(esc):
+            inicio = _inicio_de_trozo(trozo)
+            if inicio is not None:
+                inicios.append(inicio / 1000)
+    return inicios
+
+
 def _capa_subtitulos(escenas, acento):
     lineas = []
     for esc in escenas:
-        base = esc["inicio"]
-        validas = [
-            p for p in esc["palabras"]
-            if p.get("reconocida", p["palabra"]).strip()
-        ]
-        palabras = _normalizar(validas, base, _ms(base + esc["vd"]))
-        for trozo in _trozos(palabras):
+        for trozo in _trozos_de_escena(esc):
             for p in trozo:
                 if p["b"] <= p["a"]:
                     continue
@@ -761,19 +905,24 @@ ESTILO = f"""    html, body {{ margin: 0; background: #000; }}
       text-shadow: 0 0 8px #000, 0 0 3px #000; }}"""
 
 
-def _documento(acento, total, capas):
+ESTILO_CUERPO = """    .cuerpo { position: absolute; left: 0; top: 0; width: 100%; height: 100%; }"""
+
+
+def _documento(acento, total, capas, movimiento=()):
     # Every timed element needs a unique id: HyperFrames only renders media
     # it can find by id. Ids follow document order, so output stays stable.
     cuerpo = "\n".join(
         c.replace('id="{id}"', f'id="clip-{i}"', 1) for i, c in enumerate(capas)
     )
+    # The movement rules are added only when the body moves.
+    estilo = "\n".join([ESTILO, ESTILO_CUERPO, *movimiento]) if movimiento else ESTILO
     return (
         "<!doctype html>\n"
         '<html lang="es">\n'
         "<head>\n"
         '  <meta charset="utf-8">\n'
         "  <title>Video</title>\n"
-        f"  <style>\n{ESTILO}\n  </style>\n"
+        f"  <style>\n{estilo}\n  </style>\n"
         "</head>\n"
         "<body>\n"
         # Clips are timed by data-start alone: no script timeline to wait for.
@@ -906,6 +1055,7 @@ def video_armar(carpeta):
         config = _leer_config(carpeta)
         acento = _acento(config)
         reemplazos = _correcciones(config)
+        movimiento = _movimiento_activo(config)
         escenas, total = _reunir(carpeta, base)
         _corregir(escenas, reemplazos)
         nombre = config["personaje"]
@@ -923,9 +1073,12 @@ def video_armar(carpeta):
                         f" atta-video video {esc['comando']}"
                     )
         usadas = {clave: origen for clave, origen in apoyos.values()}
+        estilos = [] if movimiento else None
         try:
             capas = (
-                _capa_personaje(nombre, personaje, pose, escenas, usadas, mapa, apoyos)
+                _capa_personaje(
+                    nombre, personaje, pose, escenas, usadas, mapa, apoyos, estilos
+                )
                 + _capa_subtitulos(escenas, acento)
                 + _capa_voz(escenas)
                 + _capa_musica(carpeta, escenas, total)
@@ -942,7 +1095,7 @@ def video_armar(carpeta):
     except _Error as exc:
         return _err(str(exc))
     error = _escribir(
-        carpeta, _ruta(base), _documento(acento, total, capas), usadas
+        carpeta, _ruta(base), _documento(acento, total, capas, estilos or ()), usadas
     )
     if error:
         return _err(error)
