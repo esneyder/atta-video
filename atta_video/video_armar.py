@@ -94,6 +94,53 @@ def _acento(config):
     return valor
 
 
+def _correcciones(config):
+    """The validated `correcciones` of config.json as {lowercase key: value}.
+
+    The first key wins when two keys differ only by case. Empty keys are
+    validated but never match a word.
+    """
+    if "correcciones" not in config:
+        return {}
+    crudo = config["correcciones"]
+    if not isinstance(crudo, dict):
+        raise _Error(
+            'El "correcciones" de config.json debe ser un objeto con la'
+            " palabra mal escrita como clave y la corrección como texto;"
+            " corrígelo o quita la clave"
+        )
+    for clave, valor in crudo.items():
+        if not isinstance(valor, str) or "\x00" in valor:
+            raise _Error(
+                "Cada corrección de config.json debe ser un texto:"
+                f" {_corto(clave)}"
+            )
+    reemplazos = {}
+    for clave, valor in crudo.items():
+        if clave:
+            reemplazos.setdefault(clave.lower(), valor)
+    return reemplazos
+
+
+def _corregir(escenas, reemplazos):
+    """Apply the corrections to whole words, in a single pass, keeping times."""
+    if not reemplazos:
+        return
+    claves = sorted(reemplazos, key=len, reverse=True)
+    patron = re.compile(
+        r"(?<!\w)(?:" + "|".join(re.escape(c) for c in claves) + r")(?!\w)",
+        re.IGNORECASE,
+    )
+    for esc in escenas:
+        esc["palabras"] = [
+            dict(p, palabra=patron.sub(
+                lambda m: reemplazos.get(m.group(0).lower(), m.group(0)),
+                p["palabra"],
+            ))
+            for p in esc["palabras"]
+        ]
+
+
 def _leer_json(ruta):
     with open(ruta, "rb") as f:
         return json.loads(f.read().decode("utf-8"))
@@ -762,7 +809,9 @@ def video_armar(carpeta):
     try:
         config = _leer_config(carpeta)
         acento = _acento(config)
+        reemplazos = _correcciones(config)
         escenas, total = _reunir(carpeta, base)
+        _corregir(escenas, reemplazos)
         nombre = config["personaje"]
         personaje, pose = _personaje(nombre)
         mapa, apoyos = _poses_por_escena(

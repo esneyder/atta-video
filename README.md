@@ -160,6 +160,14 @@ hasta el fin de su última palabra más 0,5 s.
 - Color de acento: la palabra en curso dentro del trozo usa `"color_acento"`
   de `config.json` (`#RGB` o `#RRGGBB`); si falta, `#FFD400`. Un valor no
   válido es un error.
+- Correcciones: `"correcciones"` de `config.json` es un objeto con la palabra
+  mal escrita como clave y la corrección como texto, por ejemplo
+  `{"Yata": "Atta"}`. Al armar, cada palabra que reconoció la voz y coincide
+  con una clave (sin distinguir mayúsculas, palabra completa) se escribe con
+  la corrección y conserva su puntuación: «Yata.» pasa a «Atta.», pero
+  «Yatagán» no cambia. Los archivos de `voz/` no se modifican; quita la
+  clave y vuelve a armar para recuperar el texto original. Un valor que no
+  es texto es un error.
 - Música: si hay `videos/demo/musica.*` (varios: el primero por orden
   alfabético), suena con volumen 1.0 y baja a 0.15 mientras habla la voz. Sin
   ese archivo el video se arma sin música.

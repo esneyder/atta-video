@@ -1291,6 +1291,7 @@ class Correcciones(Base):
     def test_clave_vacia_se_ignora(self):
         textos = self.armado("Hola", correcciones={"": "x"})
         self.assertIn("Hola", textos)
+        os.remove("videos/demo/index.html")
         self.config(correcciones={"": 3})
         err = self.assertFalla()
         self.assertEqual(
