@@ -1123,6 +1123,87 @@ class Movimiento(Base):
         self.escena(2)
         comprobar_hyperframes(self)
 
+    # ---- the rendered movement
+    # A full-frame pose with one red bar: its top edge, at the bar's centre
+    # column, shows the body's transform in a real HyperFrames frame.
+    BARRA = (440, 400, 640, 1600)
+
+    def borde_esperado(self, origen, movimiento):
+        """Top edge of the red bar at x = 540 under (scale, angle, offset)."""
+        ox, oy = origen
+        escala, angulo, salto = movimiento
+        a = math.radians(angulo)
+        x0, y0, x1, y1 = self.BARRA
+        for y in range(video_armar.ALTO):
+            # Undo translateY, then rotate and scale around the origin.
+            dx, dy = 540 - ox, y - salto - oy
+            rx = dx * math.cos(a) + dy * math.sin(a)
+            ry = -dx * math.sin(a) + dy * math.cos(a)
+            px, py = ox + rx / escala, oy + ry / escala
+            if x0 <= px <= x1 and y0 <= py <= y1:
+                return y
+        return None
+
+    def borde_medido(self, ruta):
+        """Top red pixel at x = 540 in the snapshot PNG at `ruta`."""
+        ancho, alto = video_armar.ANCHO, video_armar.ALTO
+        crudo = subprocess.run(
+            ["ffmpeg", "-loglevel", "error", "-i", ruta, "-f", "rawvideo",
+             "-pix_fmt", "rgb24", "-"], check=True, capture_output=True,
+            timeout=60).stdout
+        self.assertEqual(len(crudo), ancho * alto * 3)
+        for y in range(alto):
+            i = (y * ancho + 540) * 3
+            r, g, b = crudo[i:i + 3]
+            if r > 200 and g < 80 and b < 80:
+                return y
+        return None
+
+    @unittest.skipUnless(shutil.which("npx") and shutil.which("ffmpeg"),
+                         "npx o ffmpeg no instalados")
+    def test_render_sigue_el_movimiento_en_cada_escena(self):
+        # A CSS animation runs from when its element renders: HyperFrames
+        # must seek each scene's body from its own data-start, or scene 2
+        # would show its last keyframe for the whole scene.
+        self.escena(1)
+        self.escena(2)
+        x0, y0, x1, y1 = self.BARRA
+        preparar_hyperframes(self, pose=(
+            '<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="1920">'
+            f'<rect x="{x0}" y="{y0}" width="{x1 - x0}" height="{y1 - y0}"'
+            ' fill="#ff0000"/></svg>'))
+        cuerpos = self.cuerpos(self.html())
+        self.assertEqual(len(cuerpos), 2)
+        origen = (float(cuerpos[1][0]), float(cuerpos[1][1]))
+        inicio, vd = float(cuerpos[1][4]), float(cuerpos[1][5])
+        self.assertGreater(inicio, 0)
+        inicios = [inicio + PALABRAS[0]["inicio"]]
+        # The bounce peak and a moment without bounce, both in scene 2.
+        pico = round(inicios[0] + video_armar.REBOTE_DURACION / 2, 3)
+        instantes = [pico, round(inicio + 1.0, 3)]
+        salida = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, salida, True)
+        r = subprocess.run(
+            ["npx", "--no-install", "hyperframes", "snapshot", "videos/demo",
+             "--at", ",".join(f"{t:g}" for t in instantes), "--no-end",
+             "--keep", "--no-browser-gpu", "--output", salida],
+            capture_output=True, timeout=600)
+        self.assertEqual(r.returncode, 0,
+                         (r.stdout + r.stderr).decode("utf-8", "replace")[-4000:])
+        for t in instantes:
+            with self.subTest(t=t):
+                esperado = self.borde_esperado(
+                    origen, video_armar._movimiento(t, inicios))
+                medido = self.borde_medido(os.path.join(salida, f"at-{t:g}s.png"))
+                self.assertIsNotNone(medido)
+                self.assertLessEqual(abs(medido - esperado), 2, (medido, esperado))
+        # The peak tells a seek from data-start apart from a finished
+        # animation, which would hold the scene's last keyframe.
+        ultimo = video_armar._movimiento(inicio + vd, inicios)
+        self.assertGreater(
+            abs(self.borde_esperado(origen, video_armar._movimiento(pico, inicios))
+                - self.borde_esperado(origen, ultimo)), 6)
+
     # ---- the anchor
     def origen(self, doc, k=0):
         cuerpo = self.cuerpos(doc)[k]
@@ -1212,8 +1293,11 @@ class Movimiento(Base):
         self.assertEqual(self.html(), "viejo")
 
 
-def comprobar_hyperframes(caso):
-    """Arm the fixture of `caso` and run `hyperframes check` on it."""
+def preparar_hyperframes(caso, pose=None):
+    """Give the fixture of `caso` real assets and arm it for HyperFrames.
+
+    `pose` is the SVG text of the `frente` pose (a blank 10x10 by default).
+    """
     # Skip only when HyperFrames itself is unavailable: the check's own
     # findings may say "not found" and must not hide a failure.
     version = subprocess.run(["npx", "--no-install", "hyperframes", "--version"],
@@ -1232,8 +1316,15 @@ def comprobar_hyperframes(caso):
         subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi",
                         "-i", fuente, "-c:a", "libmp3lame", ruta],
                        check=True, capture_output=True, timeout=60)
+    if pose is not None:
+        escribir("personajes/luna/poses/frente.svg", pose)
     code, _, _ = caso.armar()
     caso.assertEqual(code, 0)
+
+
+def comprobar_hyperframes(caso):
+    """Arm the fixture of `caso` and run `hyperframes check` on it."""
+    preparar_hyperframes(caso)
     r = subprocess.run(["npx", "--no-install", "hyperframes", "check", "videos/demo"],
                        capture_output=True, timeout=300)
     salida = (r.stdout + r.stderr).decode("utf-8", "replace")
