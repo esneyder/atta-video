@@ -247,7 +247,9 @@ Consejos: frases cortas, 3 a 6 escenas, unos 10 segundos por escena.
 | `personaje` | La carpeta del personaje en `personajes/` |
 | `voz` | El id de la voz en ElevenLabs (en ElevenLabs: tu voz → *Copy voice ID*). Si no lo pones, se usa la voz del personaje |
 | `color_acento` | El color con que se resalta la palabra que se está diciendo |
+| `velocidad` | Opcional. El ritmo de la voz de ElevenLabs en este video: un número entre `0.7` (más lenta) y `1.2` (más rápida); `1` es la normal. La voz local la ignora. Si la cambias, repite `voz`, `bocas`, `armar` y `render` |
 | `movimiento` | Opcional. `true` (por defecto) hace que el personaje respire, se balancee y rebote al empezar cada trozo de subtítulo; `false` lo deja quieto, como antes. Cualquier otro valor es un error: usa `true` o `false`, o quita la clave |
+| `apertura_por_volumen` | Opcional. `true` (por defecto) abre la boca más o menos según el volumen de la voz de cada escena (entre el 85 % y el 115 % de alto; no afecta a `mbp`, `silencio`, `r` ni al reposo de la pose); `false` deja las bocas como antes. Cualquier otro valor es un error: usa `true` o `false`, o quita la clave |
 | `correcciones` | Opcional. Las palabras que la voz escribe mal, con la palabra mal escrita como clave (una sola palabra, sin espacios) y la corrección como texto, por ejemplo `{"Yata": "Atta"}`. Una clave con espacios no cambia nada. Se aplican al armar el video y no cambian los archivos de `voz/`. Si dos claves coinciden con la misma palabra, gana la más larga. Un valor vacío (`""`) borra la palabra del subtítulo sin mover los tiempos de las demás. Una corrección de más de 28 caracteres ocupa sola un trozo y puede salir cortada |
 | `escenas` | Opcional. La pose y la imagen de apoyo de cada escena, por número de escena. Las escenas sin entrada usan la primera pose del personaje y no muestran imagen |
 

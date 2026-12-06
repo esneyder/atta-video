@@ -1046,3 +1046,57 @@ class CliVozTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class VelocidadTest(VideoVozBase):
+    def cuerpos(self):
+        return [json.loads(req.data) for req, _ in self.fakes.requests]
+
+    def test_velocidad_se_envia_a_elevenlabs(self):
+        self.config({"personaje": "luna", "velocidad": 1.15})
+        code, out, err = run(["video", "voz", "videos/demo"])
+        self.assertEqual((code, out, err), (0, "Voz: ElevenLabs (abc123) — 3 escenas\n", ""))
+        self.assertEqual(len(self.fakes.requests), 3)
+        for cuerpo in self.cuerpos():
+            self.assertEqual(cuerpo["voice_settings"], {"speed": 1.15})
+            self.assertEqual(cuerpo["model_id"], "eleven_multilingual_v2")
+
+    def test_limites_validos(self):
+        for valor in (0.7, 1, 1.2):
+            with self.subTest(valor=valor):
+                self.fakes.requests.clear()
+                self.config({"personaje": "luna", "velocidad": valor})
+                code, _, err = run(["video", "voz", "videos/demo"])
+                self.assertEqual((code, err), (0, ""))
+                for cuerpo in self.cuerpos():
+                    self.assertEqual(cuerpo["voice_settings"], {"speed": valor})
+
+    def test_sin_velocidad_no_cambia_la_peticion(self):
+        self.config({"personaje": "luna"})
+        code, _, err = run(["video", "voz", "videos/demo"])
+        self.assertEqual((code, err), (0, ""))
+        for cuerpo in self.cuerpos():
+            self.assertNotIn("voice_settings", cuerpo)
+
+    def test_velocidad_no_valida(self):
+        for valor in (0.69, 1.21, 0, -1, True, "1.1", None, [], {}, float("nan")):
+            with self.subTest(valor=valor):
+                self.config({"personaje": "luna", "velocidad": valor})
+                code, out, err = run(["video", "voz", "videos/demo"])
+                self.assertEqual((code, out), (1, ""))
+                self.assertEqual(
+                    err,
+                    "velocidad de config.json debe ser un número entre 0.7 y 1.2"
+                    " (1 es la normal)\n",
+                )
+                self.assert_nada_escrito()
+                self.assertEqual(self.fakes.calls, [])
+
+
+class VelocidadLocalTest(VideoVozBase):
+    clave = None
+
+    def test_velocidad_valida_no_afecta_voz_local(self):
+        self.config({"personaje": "luna", "velocidad": 1.1})
+        code, out, err = run(["video", "voz", "videos/demo"])
+        self.assertEqual((code, out, err), (0, "Voz: respaldo local (sin ELEVENLABS_API_KEY)\n", ""))

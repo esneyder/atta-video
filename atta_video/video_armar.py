@@ -22,6 +22,8 @@ import math
 import os
 import re
 import shutil
+import struct
+import subprocess
 import tempfile
 from urllib.parse import quote
 
@@ -29,6 +31,8 @@ from atta_video.animacion import (
     DURACION_PARPADEO,
     INICIO_PARPADEO,
     PERIODO_PARPADEO,
+    _pose_cruda,
+    _reposo,
     cuadro,
 )
 from atta_video.ejemplo import PERSONAJES
@@ -106,6 +110,20 @@ GESTO_CADA_MIN = 0.1
 GESTO_CADA_MAX = 2
 GESTO_POSES_MIN = 2
 
+# Mouth opening by voice volume: the height of the speech mouths follows the
+# loudness of the scene, measured in fixed windows of the decoded voice.
+VOLUMEN_MIN = 0.85
+VOLUMEN_MAX = 1.15
+VOLUMEN_VENTANA = 0.05
+VOLUMEN_MUESTREO = 8000
+VOLUMEN_PERCENTIL_BAJO = 0.10
+VOLUMEN_PERCENTIL_ALTO = 0.90
+VOLUMEN_TIMEOUT = 60
+# A spread between the percentiles of at most this share of the loud one is
+# codec noise on a steady voice, not a range to normalise.
+VOLUMEN_RANGO_MIN = 0.1
+BOCAS_FIJAS = ("mbp", "silencio", "r")
+
 
 class _Error(Exception):
     """A user-facing problem; the message is already the final text."""
@@ -122,8 +140,10 @@ def _giro(grados):
     return f" rotate({format(grados, 'g')}deg)"
 
 
-def _escala_boca(escala, escala_x):
+def _escala_boca(escala, escala_x, volumen=1.0):
     """Scale arguments: x is narrowed by `escala_x` before the rotation.
+
+    `volumen` only changes y (the opening); with 1.0 the text is unchanged.
 
     `escala` already includes the fit of the pose in the frame, so the x
     scale can overflow even with a valid personaje.json: OverflowError then
@@ -131,14 +151,17 @@ def _escala_boca(escala, escala_x):
     ESCALA_X_DIMINUTA keeps 3 significant digits instead of 3 decimals,
     which would round it to 0.000 (invisible mouth) or 0.001.
     """
-    if escala_x == 1:
+    if escala_x == 1 and volumen == 1:
         return _n(escala)
+    alto = _n(float(escala) * volumen)
+    if escala_x == 1:
+        return f"{_n(escala)}, {alto}"
     ancho = float(escala) * float(escala_x)
     if not math.isfinite(ancho):
         raise OverflowError("escala * escala_x no cabe en un float")
     if ancho < ESCALA_X_DIMINUTA:
-        return f"{format(ancho, '.3g')}, {_n(escala)}"
-    return f"{_n(ancho)}, {_n(escala)}"
+        return f"{format(ancho, '.3g')}, {alto}"
+    return f"{_n(ancho)}, {alto}"
 
 
 def _e(texto):
@@ -168,6 +191,109 @@ def _movimiento_activo(config):
             " o quita la clave"
         )
     return valor
+
+
+def _apertura_activa(config):
+    """True unless config.json says `"apertura_por_volumen": false`."""
+    if "apertura_por_volumen" not in config:
+        return True
+    valor = config["apertura_por_volumen"]
+    if not isinstance(valor, bool):
+        raise _Error(
+            'El "apertura_por_volumen" de config.json no es válido: usa true'
+            " o false, o quita la clave"
+        )
+    return valor
+
+
+def _percentil(ordenados, fraccion):
+    """Linear interpolation between the closest ranks of a sorted list."""
+    posicion = fraccion * (len(ordenados) - 1)
+    abajo = int(posicion)
+    arriba = min(abajo + 1, len(ordenados) - 1)
+    return ordenados[abajo] + (ordenados[arriba] - ordenados[abajo]) * (
+        posicion - abajo
+    )
+
+
+def _factores_de_volumen(ruta):
+    """Opening factor of each VOLUMEN_VENTANA window of a voice file.
+
+    The RMS of each window is normalised by scene: the quietest 10 % maps to
+    VOLUMEN_MIN and the loudest 10 % to VOLUMEN_MAX, clamped outside them.
+    None when the audio can't be measured (no ffmpeg, a failure, no samples)
+    or has no range to normalise: the mouths then keep their scale.
+    """
+    try:
+        res = subprocess.run(
+            ["ffmpeg", "-nostdin", "-loglevel", "error", "-i", ruta,
+             "-f", "s16le", "-ac", "1", "-ar", str(VOLUMEN_MUESTREO), "-"],
+            capture_output=True, stdin=subprocess.DEVNULL,
+            timeout=VOLUMEN_TIMEOUT,
+        )
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+    if res.returncode != 0:
+        return None
+    tamano = int(VOLUMEN_VENTANA * VOLUMEN_MUESTREO)
+    ventanas = len(res.stdout) // 2 // tamano
+    if ventanas == 0:
+        return None
+    total = ventanas * tamano
+    datos = struct.unpack(f"<{total}h", res.stdout[: total * 2])
+    rms = [
+        math.sqrt(sum(m * m for m in datos[i:i + tamano]) / tamano)
+        for i in range(0, total, tamano)
+    ]
+    ordenados = sorted(rms)
+    bajo = _percentil(ordenados, VOLUMEN_PERCENTIL_BAJO)
+    alto = _percentil(ordenados, VOLUMEN_PERCENTIL_ALTO)
+    if alto - bajo <= alto * VOLUMEN_RANGO_MIN:
+        return None
+    rango = VOLUMEN_MAX - VOLUMEN_MIN
+    return [
+        round(min(VOLUMEN_MAX, max(
+            VOLUMEN_MIN, VOLUMEN_MIN + rango * (v - bajo) / (alto - bajo)
+        )), 2)
+        for v in rms
+    ]
+
+
+def _ventana_de_volumen(inicio, t):
+    """Index of the VOLUMEN_VENTANA window visible at `t` in a scene at `inicio`.
+
+    Window changes sit at `inicio + i * VOLUMEN_VENTANA` (see `_cambios`); the
+    index is settled against those same sums so a change time never reads as
+    the window before it.
+    """
+    i = int((t - inicio) / VOLUMEN_VENTANA)
+    while inicio + (i + 1) * VOLUMEN_VENTANA <= t:
+        i += 1
+    while i > 0 and inicio + i * VOLUMEN_VENTANA > t:
+        i -= 1
+    return i
+
+
+def _volumen_de_boca(personaje, pose, imagen, linea, factores, inicio, t, vd):
+    """Opening factor of the mouth drawn at `t` in a scene that starts at `inicio`.
+
+    1.0 for mbp, silencio, r, the pose's reposo and anything outside the voice
+    or past the measured audio.
+    """
+    local = t - inicio
+    if not factores or not 0 <= local < vd:
+        return 1.0
+    clave = None
+    for desde, nombre in linea:
+        if desde > local:
+            break
+        clave = nombre
+    if clave is None or clave in BOCAS_FIJAS:
+        return 1.0
+    if imagen == _reposo(_pose_cruda(personaje, pose)):
+        return 1.0
+    i = _ventana_de_volumen(inicio, t)
+    return factores[i] if i < len(factores) else 1.0
 
 
 def _movimiento(t, inicios_de_trozo):
@@ -527,10 +653,12 @@ def _pose_visible(gesto, inicio, cada, t):
     return gesto[k % len(gesto)]
 
 
-def _cambios(inicio, vd, linea, cada=None):
+def _cambios(inicio, vd, linea, cada=None, factores=None):
     """Instants of a scene where the mouth, the eyes or the pose may change.
 
-    With `cada` (a gesture) the pose changes at `inicio + k * cada`.
+    With `cada` (a gesture) the pose changes at `inicio + k * cada`. With
+    `factores` (the volume windows) every window whose factor differs from
+    the previous one is an instant too.
     """
     fin = inicio + vd
     tiempos = {inicio}
@@ -548,6 +676,10 @@ def _cambios(inicio, vd, linea, cada=None):
             if inicio <= t < fin:
                 tiempos.add(t)
         k += 1
+    for i in range(1, len(factores or ())):
+        t = inicio + i * VOLUMEN_VENTANA
+        if factores[i] != factores[i - 1] and t < fin:
+            tiempos.add(t)
     return sorted(tiempos)
 
 
@@ -711,8 +843,11 @@ def _colocacion_de_pose(nombre, personaje, pose_img, nombre_pose, tamanos,
 
 
 def _capa_personaje(nombre, personaje, pose, escenas, usadas, mapa, apoyos,
-                    gestos=None, estilos=None):
+                    gestos=None, estilos=None, volumenes=None):
     """The character layer. With a list in `estilos` the body moves.
+
+    `volumenes` maps a scene number to its opening factors; without it every
+    mouth keeps its scale.
 
     The pose, mouths and eyes of every scene go inside one `cuerpo` element
     that carries the movement, and its `@keyframes` are appended to `estilos`.
@@ -737,7 +872,8 @@ def _capa_personaje(nombre, personaje, pose, escenas, usadas, mapa, apoyos,
         }
         visibles, bocas, ojos = [], [], []
         imagenes = {}
-        for t in _cambios(inicio, vd, esc["linea"], cada):
+        factores = (volumenes or {}).get(int(esc["n"]))
+        for t in _cambios(inicio, vd, esc["linea"], cada, factores):
             if gesto:
                 datos["pose"] = _pose_visible(gesto, inicio, cada, t)
             visible = datos["pose"]
@@ -749,6 +885,10 @@ def _capa_personaje(nombre, personaje, pose, escenas, usadas, mapa, apoyos,
             bocas.append((t, (
                 visible, c["boca"], colocacion["x"], colocacion["y"], escala,
                 c["rotacion"], c["escala_x"],
+                _volumen_de_boca(
+                    personaje, visible, c["boca"], esc["linea"], factores,
+                    inicio, t, vd,
+                ),
             )))
             ojos.append((t, (
                 visible, c["ojos"], c["pose"]["ojos"]["x"],
@@ -815,7 +955,7 @@ def _capa_personaje(nombre, personaje, pose, escenas, usadas, mapa, apoyos,
                 )
             lineas.append(_etiqueta_img(atributos, ini, fn, 0))
         for ini, fn, (visible, boca, x, y, escala, rotacion,
-                      escala_x) in _tramos(bocas, fin):
+                      escala_x, volumen) in _tramos(bocas, fin):
             src = _imagen(nombre, boca, usadas)
             encaje = encajes[visible]
             if reducido:
@@ -828,7 +968,7 @@ def _capa_personaje(nombre, personaje, pose, escenas, usadas, mapa, apoyos,
             estilo = (
                 f"left:{_n(x)}px;top:{_n(y)}px;"
                 f"transform:translate(-50%,-50%){_giro(rotacion)}"
-                f" scale({_escala_boca(escala * factor, escala_x)})"
+                f" scale({_escala_boca(escala * factor, escala_x, volumen)})"
             )
             lineas.append(
                 _etiqueta_img(
@@ -1222,6 +1362,7 @@ def video_armar(carpeta):
         acento = _acento(config)
         reemplazos = _correcciones(config)
         movimiento = _movimiento_activo(config)
+        apertura = _apertura_activa(config)
         escenas, total = _reunir(carpeta, base)
         _corregir(escenas, reemplazos)
         nombre = config["personaje"]
@@ -1240,11 +1381,19 @@ def video_armar(carpeta):
                     )
         usadas = {clave: origen for clave, origen in apoyos.values()}
         estilos = [] if movimiento else None
+        volumenes = None
+        if apertura:
+            volumenes = {
+                int(esc["n"]): _factores_de_volumen(
+                    os.path.join(carpeta, "voz", f"escena-{esc['n']}.mp3")
+                )
+                for esc in escenas
+            }
         try:
             capas = (
                 _capa_personaje(
                     nombre, personaje, pose, escenas, usadas, mapa, apoyos,
-                    gestos, estilos
+                    gestos, estilos, volumenes
                 )
                 + _capa_subtitulos(escenas, acento)
                 + _capa_voz(escenas)
