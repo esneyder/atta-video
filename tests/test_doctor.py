@@ -8,7 +8,7 @@ from unittest import mock
 from atta_video import doctor as doctor_mod
 from atta_video.cli import main
 from atta_video.doctor import doctor
-from atta_video.video_voz import MODELO
+from atta_video.video_voz import modelo_predeterminado
 
 ENGLISH_ARGPARSE = (
     "usage:",
@@ -31,9 +31,11 @@ SAY_SIN_VOZ = "Alex                en_US    # Most people recognize me.\n"
 TODOS = ("node", "ffmpeg", "whisper-cli", "hyperframes", "say")
 SECRETO = "sk-secreto-123"
 CURL = (
-    "  Instalar: mkdir -p modelos && curl -fL -o modelos/ggml-small.bin.part"
+    '  Instalar: mkdir -p "$HOME/.cache/atta-video" && curl -fL -o'
+    ' "$HOME/.cache/atta-video/ggml-small.bin.part"'
     " https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.bin"
-    " && mv modelos/ggml-small.bin.part modelos/ggml-small.bin"
+    ' && mv "$HOME/.cache/atta-video/ggml-small.bin.part"'
+    ' "$HOME/.cache/atta-video/ggml-small.bin"'
 )
 
 
@@ -62,7 +64,9 @@ def fake_isfile(paths):
 
 
 def check(present=TODOS, node="v22.3.0\n", say=SAY_OK, env=None,
-          files=(MODELO,)):
+          files=None):
+    if files is None:
+        files = (modelo_predeterminado(),)
     env = {"ELEVENLABS_API_KEY": SECRETO} if env is None else env
     out, err = io.StringIO(), io.StringIO()
     with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
@@ -183,7 +187,7 @@ class WhisperTest(unittest.TestCase):
 
     def test_binary_missing_shows_brew(self):
         present = tuple(n for n in TODOS if n != "whisper-cli")
-        code, out, err = check(present=present, files=(MODELO,))
+        code, out, err = check(present=present, files=(modelo_predeterminado(),))
         self.assertIn("✗ whisper\n  Instalar: brew install whisper-cpp\n", out)
 
     def test_binary_and_model_missing_one_command_for_both(self):
@@ -201,12 +205,26 @@ class WhisperTest(unittest.TestCase):
         env = {"ATTA_WHISPER_MODEL": "/otro/modelo.bin"}
         code, out, err = check(env=env, files=("/otro/modelo.bin",))
         self.assertIn("✓ whisper\n", out)
-        code, out, err = check(env=env, files=(MODELO,))
+        code, out, err = check(env=env, files=(modelo_predeterminado(),))
         self.assertIn("✗ whisper\n", out)
+
+    def test_default_model_is_fixed_path_not_cwd(self):
+        fijo = os.path.join(os.path.expanduser("~"), ".cache", "atta-video",
+                            "ggml-small.bin")
+        code, out, err = check(files=(fijo,))
+        self.assertIn("✓ whisper\n", out)
+        code, out, err = check(files=(os.path.join("modelos", "ggml-small.bin"),))
+        self.assertEqual(code, 1)
+        self.assertIn("✗ whisper\n" + CURL + "\n", out)
+
+    def test_env_model_wins_over_fixed_path(self):
+        env = {"ATTA_WHISPER_MODEL": "/otro/modelo.bin"}
+        code, out, err = check(env=env, files=(modelo_predeterminado(),))
+        self.assertIn("✗ whisper\n" + CURL + "\n", out)
 
     def test_empty_env_model_uses_default(self):
         env = {"ATTA_WHISPER_MODEL": ""}
-        code, out, err = check(env=env, files=(MODELO,))
+        code, out, err = check(env=env, files=(modelo_predeterminado(),))
         self.assertIn("✓ whisper\n", out)
 
     def test_model_path_with_nul_no_traceback(self):
@@ -287,7 +305,7 @@ class DefaultRunnerTest(unittest.TestCase):
 
 class SecretTest(unittest.TestCase):
     def test_key_never_printed(self):
-        for present, files in ((TODOS, (MODELO,)), ((), ())):
+        for present, files in ((TODOS, (modelo_predeterminado(),)), ((), ())):
             with self.subTest(present=present):
                 code, out, err = check(present=present, files=files,
                                        env={"ELEVENLABS_API_KEY": SECRETO})
@@ -378,6 +396,20 @@ class DoctorCliTest(unittest.TestCase):
                         self.assertIn("ELEVENLABS_API_KEY", out)
                     for line in out.splitlines():
                         self.assertLessEqual(len(line), int(columns))
+
+    def test_doctor_help_names_model_path(self):
+        with mock.patch.dict(os.environ, {"COLUMNS": "200"}):
+            code, out, err = run_cli(["doctor", "--help"])
+        self.assertEqual(code, 0)
+        self.assertIn("~/.cache/atta-video/ggml-small.bin", out)
+        self.assertNotIn("modelos/", out)
+
+    def test_readme_names_model_path(self):
+        raiz = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        with open(os.path.join(raiz, "README.md"), encoding="utf-8") as f:
+            texto = f.read()
+        self.assertIn("~/.cache/atta-video/ggml-small.bin", texto)
+        self.assertNotIn("modelos/", texto)
 
     def test_other_commands_still_unknown(self):
         code, out, err = run_cli(["doctores"])

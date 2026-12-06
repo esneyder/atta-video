@@ -16,7 +16,7 @@ imprime una línea por dependencia, en este orden: `✓ <nombre>` si está o
 | --- | --- | --- |
 | `node` | `node` en el PATH y `node --version` 22 o superior | `brew install node` |
 | `ffmpeg` | `ffmpeg` en el PATH | `brew install ffmpeg` |
-| `whisper` | `whisper-cli` en el PATH y el modelo small (`ATTA_WHISPER_MODEL` o `modelos/ggml-small.bin`) | `brew install whisper-cpp`; el modelo se descarga con `curl -fL` a `modelos/ggml-small.bin.part` y solo se renombra a `ggml-small.bin` si la descarga termina bien; si faltan los dos, una sola línea `Instalar:` los une con `&&` |
+| `whisper` | `whisper-cli` en el PATH y el modelo small (`ATTA_WHISPER_MODEL` o `~/.cache/atta-video/ggml-small.bin`) | `brew install whisper-cpp`; el modelo se descarga con `curl -fL` a `~/.cache/atta-video/ggml-small.bin.part` y solo se renombra a `ggml-small.bin` si la descarga termina bien; si faltan los dos, una sola línea `Instalar:` los une con `&&` |
 | `hyperframes` | `hyperframes` en el PATH | `npm install -g hyperframes@0.10.11` (paquete oficial, versión fijada) |
 | `voz local` | `say` y la voz Paulina o Mónica en `say -v ?` | Ajustes del Sistema > Accesibilidad > Contenido hablado > Voz del sistema |
 | `ELEVENLABS_API_KEY` | que la variable exista y no esté vacía (opcional) | `export ELEVENLABS_API_KEY=<tu clave>` |
@@ -39,9 +39,10 @@ comando, se detiene en el primero que falle y vuelve a ejecutar `doctor`; sale
 con su código. Los comandos `brew` necesitan Homebrew (https://brew.sh) y
 `npm install -g hyperframes@0.10.11` necesita `npm` (viene con node, que
 `brew install node` deja en el PATH); si falta, `install.sh` lo dice y sale
-con 1. Ejecútalo
-desde la raíz del repositorio: el modelo de whisper se busca y se descarga en
-`modelos/` relativo a la carpeta actual. Si lo interrumpes, vuelve a
+con 1. El modelo de
+whisper se busca y se descarga en `~/.cache/atta-video/ggml-small.bin`, sin
+importar la carpeta actual. Si ya tienes el modelo en otro sitio, muévelo ahí o
+define `ATTA_WHISPER_MODEL`. Si lo interrumpes, vuelve a
 ejecutarlo: `doctor` retoma lo que siga faltando. La
 voz local y `ELEVENLABS_API_KEY` se muestran como pasos manuales. No usa
 permisos de administrador ni toca la configuración del shell. Fuera de macOS
@@ -87,12 +88,17 @@ no un archivo. Se define en `personajes/<nombre>/personaje.json` como `"voz"`;
 si `config.json` del video tiene `"voz"`, se usa esa. La clave solo se lee del
 entorno: nunca se escribe en archivos ni se muestra en la salida o los errores.
 
+Para corregir cómo la voz dice una palabra, añade en `config.json`
+`"pronunciacion": {"Atta": "Áta"}`. `video voz` reemplaza solo palabras
+completas, sin distinguir mayúsculas, antes de enviar el texto a la voz;
+`guion.md` no cambia. Cada valor debe ser un texto.
+
 Los tiempos por palabra salen de whisper.cpp. Si en una escena se reconoce
 menos del 90 % del guion, avisa (`Escena 2: la voz dice 82% del guion`) y
 sigue. Herramientas externas (el comando no las instala):
 
 - `whisper-cli`: `brew install whisper-cpp`.
-- Modelo small de whisper: `modelos/ggml-small.bin`, o la ruta en
+- Modelo small de whisper: `~/.cache/atta-video/ggml-small.bin`, o la ruta en
   `ATTA_WHISPER_MODEL`.
 - `ffmpeg`: `brew install ffmpeg`.
 - `say`: incluido en macOS; solo hace falta sin `ELEVENLABS_API_KEY`.
@@ -135,16 +141,39 @@ atta-video video armar videos/demo
 
 Genera `videos/demo/index.html` (composición de HyperFrames) con tres capas:
 el personaje (la primera pose de `personaje.json`, con las bocas y los ojos
-cerrados que calcula `animacion.cuadro`), los subtítulos palabra por palabra y
-la música. Hay que ejecutar antes `video voz` y `video bocas`. Las escenas van
-una tras otra y cada una dura hasta el fin de su última palabra más 0,5 s.
+cerrados que calcula `animacion.cuadro`), los subtítulos por trozos de frase
+(hasta 28 caracteres, que terminan antes en `.`, `?`, `!` o `:`) y la música.
+Cada palabra se resalta mientras se dice, hasta que empieza la siguiente.
+Antes de armar los subtítulos se ajustan los tiempos de cada escena: cada
+palabra empieza al menos 0,04 s después de la anterior y se resalta al menos
+0,04 s. Si en la escena no caben, los tiempos se reparten de forma
+proporcional desde la primera palabra hasta el fin de la escena, así que
+pueden quedar por debajo de 0,04 s. Los subtítulos nunca pasan del fin de su
+escena, y los archivos de `voz/` no cambian. Hay que ejecutar antes
+`video voz` y `video bocas`. Las escenas van una tras otra y cada una dura
+hasta el fin de su última palabra más 0,5 s.
 
 - Imágenes: copia las imágenes del personaje que usa el video (pose, bocas,
   ojos cerrados y reposo) en `videos/demo/personaje/`, y `index.html` las
   usa con rutas `personaje/...`. HyperFrames no acepta rutas fuera de la
   carpeta del video. Volver a armar reemplaza esa copia.
-- Color de acento: la palabra en curso usa `"color_acento"` de `config.json`
-  (`#RGB` o `#RRGGBB`); si falta, `#FFD400`. Un valor no válido es un error.
+- Color de acento: la palabra en curso dentro del trozo usa `"color_acento"`
+  de `config.json` (`#RGB` o `#RRGGBB`); si falta, `#FFD400`. Un valor no
+  válido es un error.
+- Correcciones: `"correcciones"` de `config.json` es un objeto con la palabra
+  mal escrita como clave (una sola palabra, sin espacios; una clave con
+  espacios no cambia nada) y la corrección como texto, por ejemplo
+  `{"Yata": "Atta"}`. Al armar, cada palabra que reconoció la voz y coincide
+  con una clave (sin distinguir mayúsculas, palabra completa) se escribe con
+  la corrección y conserva su puntuación: «Yata.» pasa a «Atta.», pero
+  «Yatagán» no cambia. Los archivos de `voz/` no se modifican; quita la
+  clave y vuelve a armar para recuperar el texto original. Un valor que no
+  es texto es un error. Si dos claves coinciden con la misma palabra, gana
+  la más larga (con `{"a": "X", "a-b": "Y"}`, «a-b» pasa a «Y»); entre
+  claves iguales sin distinguir mayúsculas, la primera de `config.json`. Un
+  valor vacío (`""`) borra la palabra del subtítulo; las demás palabras
+  conservan sus tiempos. Una corrección de más de 28 caracteres ocupa sola
+  un trozo del subtítulo y puede salir cortada en el video.
 - Música: si hay `videos/demo/musica.*` (varios: el primero por orden
   alfabético), suena con volumen 1.0 y baja a 0.15 mientras habla la voz. Sin
   ese archivo el video se arma sin música.

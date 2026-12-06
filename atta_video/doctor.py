@@ -14,7 +14,7 @@ import unicodedata
 from atta_video.video_voz import (
     CLAVE,
     INSTALAR,
-    MODELO,
+    modelo_predeterminado,
     MODELO_ENV,
     TIMEOUT_VOCES,
     VOCES_LOCALES,
@@ -30,9 +30,11 @@ INSTALAR_WHISPER = INSTALAR["whisper-cli"]
 # -f fails on HTTP errors and the .part file is renamed only after a complete
 # download, so a failed one never leaves a model that doctor accepts.
 INSTALAR_MODELO = (
-    "mkdir -p modelos && curl -fL -o modelos/ggml-small.bin.part"
+    'mkdir -p "$HOME/.cache/atta-video" && curl -fL -o'
+    ' "$HOME/.cache/atta-video/ggml-small.bin.part"'
     " https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.bin"
-    " && mv modelos/ggml-small.bin.part modelos/ggml-small.bin"
+    ' && mv "$HOME/.cache/atta-video/ggml-small.bin.part"'
+    ' "$HOME/.cache/atta-video/ggml-small.bin"'
 )
 # Official package (npm, github.com/heygen-com/hyperframes), pinned.
 INSTALAR_HYPERFRAMES = "npm install -g hyperframes@0.10.11"
@@ -45,6 +47,8 @@ AYUDA = (
     "Comprueba node >= 22, ffmpeg, whisper, HyperFrames, la voz local y"
     f" {CLAVE}, y muestra cómo instalar lo que falta. Sale con 0 si están"
     f" todas las obligatorias ({CLAVE} es opcional) y con 1 si falta alguna."
+    " El modelo whisper small se busca en ~/.cache/atta-video/ggml-small.bin"
+    f" (o en {MODELO_ENV})."
 )
 
 
@@ -82,7 +86,7 @@ def _whisper(which, env, isfile):
     When both the binary and the model are missing, a single command installs
     both, so one install.sh pass leaves whisper green.
     """
-    modelo = env.get(MODELO_ENV) or MODELO
+    modelo = env.get(MODELO_ENV) or modelo_predeterminado()
     try:
         existe = bool(isfile(modelo))
     except (ValueError, OSError, TypeError):

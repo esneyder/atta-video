@@ -274,9 +274,12 @@ class InstallShTest(unittest.TestCase):
         code, out, err = self.install(stdin="s\n")
         self.assertEqual(code, 0, out + err)
         self.assertEqual(self.read("brew.log"), "install whisper-cpp\n")
-        self.assertIn("-fL -o modelos/ggml-small.bin.part", self.read("curl.log"))
-        modelos = os.path.join(self.cwd, "modelos")
-        self.assertEqual(os.listdir(modelos), ["ggml-small.bin"])
+        cache = os.path.join(self.home, ".cache", "atta-video")
+        self.assertIn(
+            f"-fL -o {cache}/ggml-small.bin.part", self.read("curl.log")
+        )
+        self.assertEqual(os.listdir(cache), ["ggml-small.bin"])
+        self.assertFalse(os.path.exists(os.path.join(self.cwd, "modelos")))
         self.assertTrue(out.endswith("✓ whisper\n✓ hyperframes\n✓ voz local\n"
                                      "✗ ELEVENLABS_API_KEY\n"
                                      "  Instalar: export ELEVENLABS_API_KEY="
@@ -296,8 +299,8 @@ class InstallShTest(unittest.TestCase):
         ))
         code, out, err = self.install(stdin="s\n")
         self.assertEqual(code, 1)
-        self.assertIn("Falló: mkdir -p modelos && curl -fL", err)
-        modelo = os.path.join(self.cwd, "modelos", "ggml-small.bin")
+        self.assertIn('Falló: mkdir -p "$HOME/.cache/atta-video" && curl -fL', err)
+        modelo = os.path.join(self.home, ".cache", "atta-video", "ggml-small.bin")
         self.assertFalse(os.path.exists(modelo))
         code, out, err = self.install(stdin="n\n")
         self.assertIn("✗ whisper\n", out)

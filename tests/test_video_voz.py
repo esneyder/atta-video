@@ -58,6 +58,7 @@ class Fakes:
         self.whisper_codigo = 0
         self.kwargs = []
         self.colgado = None
+        self.dichos = []
 
     def which(self, nombre):
         return None if nombre in self.faltan else "/opt/bin/" + nombre
@@ -80,6 +81,7 @@ class Fakes:
                 return subprocess.CompletedProcess(argv, 0, self.voces, "")
             with open(argv[argv.index("-f") + 1], encoding="utf-8") as f:
                 texto = f.read()
+            self.dichos.append(texto)
             with open(argv[argv.index("-o") + 1], "wb") as f:
                 f.write(("AIFF:" + texto).encode("utf-8"))
         elif tool == "ffmpeg":
@@ -121,9 +123,12 @@ class VideoVozBase(unittest.TestCase):
         escribir("personajes/luna/personaje.json", json.dumps({"nombre": "Luna", "voz": "abc123"}))
         escribir("videos/demo/guion.md", GUION)
         escribir("videos/demo/config.json", json.dumps({"personaje": "luna"}))
-        escribir("modelos/ggml-small.bin", "modelo")
+        self.home = os.path.join(self._tmp.name, "home")
+        self.modelo = os.path.join(self.home, ".cache", "atta-video", "ggml-small.bin")
+        escribir(self.modelo, "modelo")
         self.fakes = Fakes()
         env = {k: v for k, v in os.environ.items() if k not in (video_voz.CLAVE, video_voz.MODELO_ENV)}
+        env["HOME"] = self.home
         if self.clave is not None:
             env[video_voz.CLAVE] = self.clave
         for patcher in (
@@ -196,7 +201,7 @@ class ElevenLabsTest(VideoVozBase):
         self.assertEqual(len(whisper), 3)
         for call in whisper:
             self.assertEqual(call[call.index("-l") + 1], "es")
-            self.assertEqual(call[call.index("-m") + 1], os.path.join("modelos", "ggml-small.bin"))
+            self.assertEqual(call[call.index("-m") + 1], self.modelo)
         self.assertFalse([c for c in self.fakes.calls if c[0].endswith("say")])
 
     def test_criterio_2_voz_del_video_prevalece(self):
@@ -633,12 +638,12 @@ class HerramientasTest(VideoVozBase):
                 self.assert_nada_escrito()
 
     def test_falta_modelo(self):
-        os.remove("modelos/ggml-small.bin")
+        os.remove(self.modelo)
         code, out, err = run(["video", "voz", "videos/demo"])
         self.assertEqual((code, out), (1, ""))
         self.assertEqual(
             err,
-            "Falta el modelo small de whisper en modelos/ggml-small.bin:"
+            f"Falta el modelo small de whisper en {self.modelo}:"
             " descarga ggml-small.bin ahí o define ATTA_WHISPER_MODEL"
             " y vuelve a ejecutar\n",
         )
@@ -646,7 +651,6 @@ class HerramientasTest(VideoVozBase):
 
     def test_modelo_desde_variable(self):
         escribir("otro/m.bin", "m")
-        os.remove("modelos/ggml-small.bin")
         with mock.patch.dict(os.environ, {video_voz.MODELO_ENV: "otro/m.bin"}):
             code, _, _ = run(["video", "voz", "videos/demo"])
         self.assertEqual(code, 0)
@@ -659,13 +663,40 @@ class HerramientasTest(VideoVozBase):
             code, _, _ = run(["video", "voz", "videos/demo"])
         self.assertEqual(code, 0)
         whisper = [c for c in self.fakes.calls if c[0].endswith("whisper-cli")][0]
-        self.assertEqual(
-            whisper[whisper.index("-m") + 1], os.path.join("modelos", "ggml-small.bin")
-        )
+        self.assertEqual(whisper[whisper.index("-m") + 1], self.modelo)
+
+    def test_modelo_no_depende_de_la_carpeta_actual(self):
+        otra = os.path.join(self._tmp.name, "otra")
+        os.makedirs(otra)
+        os.chdir(otra)
+        escribir("personajes/luna/personaje.json", json.dumps({"nombre": "Luna", "voz": "abc123"}))
+        escribir("videos/demo/guion.md", GUION)
+        escribir("videos/demo/config.json", json.dumps({"personaje": "luna"}))
+        self.assertFalse(os.path.exists("modelos"))
+        code, _, _ = run(["video", "voz", "videos/demo"])
+        self.assertEqual(code, 0)
+        whisper = [c for c in self.fakes.calls if c[0].endswith("whisper-cli")][0]
+        self.assertEqual(whisper[whisper.index("-m") + 1], self.modelo)
+
+    def test_modelo_antiguo_en_modelos_no_se_usa(self):
+        os.remove(self.modelo)
+        escribir("modelos/ggml-small.bin", "viejo")
+        code, _, err = run(["video", "voz", "videos/demo"])
+        self.assertEqual(code, 1)
+        self.assertIn("Falta el modelo small", err)
+
+    def test_modelo_predeterminado_sigue_a_home_y_es_absoluto(self):
+        self.assertEqual(video_voz.modelo_predeterminado(), self.modelo)
+        self.assertTrue(os.path.isabs(video_voz.modelo_predeterminado()))
+        with mock.patch.dict(os.environ, {"HOME": "/otro/home"}):
+            self.assertEqual(
+                video_voz.modelo_predeterminado(),
+                "/otro/home/.cache/atta-video/ggml-small.bin",
+            )
 
     def test_modelo_es_carpeta(self):
-        os.remove("modelos/ggml-small.bin")
-        os.makedirs("modelos/ggml-small.bin")
+        os.remove(self.modelo)
+        os.makedirs(self.modelo)
         code, _, err = run(["video", "voz", "videos/demo"])
         self.assertEqual(code, 1)
         self.assertIn("Falta el modelo small", err)
@@ -846,6 +877,141 @@ class RespaldoLocalTest(VideoVozBase):
         say = [c for c in self.fakes.calls if c[0].endswith("say") and c[1:] != ["-v", "?"]]
         self.assertNotIn("-v Alex hola", say[0])
         self.assertIn("-f", say[0])
+
+
+class PronunciacionMixin:
+    GUION_P = "# Guion\n\n## Escena 1\n\nAtta es genial. atta, ATTA y Attalea y Atták.\n"
+
+    def preparar(self, pron):
+        escribir("videos/demo/guion.md", self.GUION_P)
+        self.config({"personaje": "luna", "pronunciacion": pron})
+
+    def textos_enviados(self):
+        if self.clave:
+            return [json.loads(req.data)["text"] for req, _ in self.fakes.requests]
+        return list(self.fakes.dichos)
+
+    def test_reemplaza_palabra_completa_sin_mayusculas(self):
+        self.preparar({"Atta": "Áta"})
+        code, _, err = run(["video", "voz", "videos/demo"])
+        self.assertEqual((code, err), (0, ""))
+        esperado = "Áta es genial. Áta, Áta y Attalea y Atták."
+        self.assertEqual(self.textos_enviados(), [esperado])
+        self.assertEqual(leer_json("videos/demo/voz/escena-1.json")["texto"], esperado)
+
+    def test_guion_no_cambia(self):
+        self.preparar({"Atta": "Áta"})
+        with open("videos/demo/guion.md", "rb") as f:
+            antes = f.read()
+        run(["video", "voz", "videos/demo"])
+        with open("videos/demo/guion.md", "rb") as f:
+            self.assertEqual(f.read(), antes)
+
+    def test_sin_falso_positivo_de_fidelidad(self):
+        self.preparar({"Atta": "Áta"})
+        code, _, err = run(["video", "voz", "videos/demo"])
+        self.assertEqual((code, err), (0, ""))
+
+    def test_aviso_compara_con_texto_reemplazado(self):
+        self.preparar({"Atta": "Áta"})
+        self.fakes.drops = [6]
+        code, _, err = run(["video", "voz", "videos/demo"])
+        self.assertEqual(code, 0)
+        self.assertRegex(err, r"^Escena 1: la voz dice \d+% del guion\n$")
+
+    def test_valor_no_texto(self):
+        for valor in (5, None, True, [], {}, 1.5):
+            with self.subTest(valor=valor):
+                self.preparar({"Atta": valor})
+                code, out, err = run(["video", "voz", "videos/demo"])
+                self.assertEqual((code, out), (1, ""))
+                self.assertIn(
+                    "Cada pronunciación de config.json debe ser un texto: Atta", err
+                )
+                self.assertNotIn("Traceback", err)
+                self.assert_nada_escrito()
+                self.assertEqual(self.fakes.calls, [])
+
+    def test_primer_valor_no_texto_en_orden(self):
+        self.preparar({"ok": "x", "Zeta": 1, "Beta": 2})
+        _, _, err = run(["video", "voz", "videos/demo"])
+        self.assertIn("texto: Zeta", err)
+
+    def test_no_objeto(self):
+        for valor in ([], "x", 3, None):
+            with self.subTest(valor=valor):
+                self.preparar(valor)
+                code, out, err = run(["video", "voz", "videos/demo"])
+                self.assertEqual((code, out), (1, ""))
+                self.assertIn("pronunciacion de config.json debe ser un objeto", err)
+                self.assertNotIn("Traceback", err)
+                self.assert_nada_escrito()
+
+    def test_claves_con_caracteres_de_regex(self):
+        escribir("videos/demo/guion.md", "# G\n\n## Escena 1\n\nUsa C++ y a.b y ( ahora axb.\n")
+        self.config({"personaje": "luna", "pronunciacion": {"C++": "ce más más", "a.b": "a punto b", "(": "paréntesis"}})
+        code, _, err = run(["video", "voz", "videos/demo"])
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(self.textos_enviados(), ["Usa ce más más y a punto b y paréntesis ahora axb."])
+
+    def test_valor_se_inserta_literal(self):
+        for valor in (r"\1", r"\g<0>", "\\"):
+            with self.subTest(valor=valor):
+                self.preparar({"Atta": valor})
+                run(["video", "voz", "videos/demo"])
+                self.assertTrue(self.textos_enviados()[-1].startswith(valor + " es genial"))
+
+    def test_clave_vacia_o_espacios_se_ignora(self):
+        self.preparar({"": "X", "   ": "Y", "Atta": "Áta"})
+        code, _, err = run(["video", "voz", "videos/demo"])
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(
+            self.textos_enviados(), ["Áta es genial. Áta, Áta y Attalea y Atták."]
+        )
+
+    def test_valor_vacio_elimina_la_palabra(self):
+        escribir("videos/demo/guion.md", "# G\n\n## Escena 1\n\nHola Atta mundo.\n")
+        self.config({"personaje": "luna", "pronunciacion": {"Atta": ""}})
+        run(["video", "voz", "videos/demo"])
+        self.assertEqual(self.textos_enviados(), ["Hola  mundo."])
+
+    def test_una_sola_pasada(self):
+        escribir("videos/demo/guion.md", "# G\n\n## Escena 1\n\na b\n")
+        self.config({"personaje": "luna", "pronunciacion": {"a": "b", "b": "c"}})
+        run(["video", "voz", "videos/demo"])
+        self.assertEqual(self.textos_enviados(), ["b c"])
+
+    def test_nul_sin_traceback(self):
+        self.preparar({"At\x00ta": "x\x00y", "Atta": "Á\x00ta"})
+        code, _, err = run(["video", "voz", "videos/demo"])
+        self.assertNotIn("Traceback", err)
+        self.assertIn(code, (0, 1))
+
+    def test_sin_pronunciacion_o_vacia_no_cambia(self):
+        run(["video", "voz", "videos/demo"])
+        base = self.textos_enviados()
+        self.config({"personaje": "luna", "pronunciacion": {}})
+        self.fakes.requests.clear()
+        self.fakes.calls.clear()
+        self.fakes.dichos.clear()
+        run(["video", "voz", "videos/demo"])
+        self.assertEqual(self.textos_enviados(), base)
+
+
+class PronunciacionElevenLabsTest(PronunciacionMixin, VideoVozBase):
+    pass
+
+
+class PronunciacionLocalTest(PronunciacionMixin, VideoVozBase):
+    clave = None
+
+
+class PronunciacionRegresionTest(VideoVozBase):
+    def test_leer_config_no_valida_pronunciacion(self):
+        self.config({"personaje": "luna", "pronunciacion": [1]})
+        self.assertEqual(
+            video_voz._leer_config("videos/demo")["pronunciacion"], [1]
+        )
 
 
 class CliVozTest(unittest.TestCase):
