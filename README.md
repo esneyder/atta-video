@@ -160,6 +160,11 @@ hasta el fin de su última palabra más 0,5 s.
 - Color de acento: la palabra en curso dentro del trozo usa `"color_acento"`
   de `config.json` (`#RGB` o `#RRGGBB`); si falta, `#FFD400`. Un valor no
   válido es un error.
+- Movimiento: el personaje respira (su alto varía hasta un 1,5 % cada 3 s),
+  se balancea (±1,5° cada 4 s) y rebota 12 px hacia arriba al empezar cada
+  trozo de subtítulo. La pose, la boca y los ojos se mueven juntos. Está
+  activo por defecto; `"movimiento": false` en `config.json` lo apaga y deja
+  el video como antes. Cualquier otro valor es un error.
 - Correcciones: `"correcciones"` de `config.json` es un objeto con la palabra
   mal escrita como clave (una sola palabra, sin espacios; una clave con
   espacios no cambia nada) y la corrección como texto, por ejemplo
