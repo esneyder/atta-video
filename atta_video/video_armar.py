@@ -35,8 +35,8 @@ from atta_video.video_voz import Fallo, _isdir, _isfile, _leer_config, _ruta
 
 LIMITE_TROZO = 28
 CIERRES = ".?!:"
-# Seconds: about one frame. A short chunk is stretched to it, and no subtitle
-# starts more than this after its word.
+# Seconds: about one frame. Each word starts at least this after the previous
+# one and is highlighted at least this long, when the scene has room for it.
 MIN_SUBTITULO = 0.04
 ACENTO_DEFECTO = "#FFD400"
 ACENTO_RE = re.compile(r"#(?:[0-9A-Fa-f]{3}|[0-9A-Fa-f]{6})", re.ASCII)
@@ -328,75 +328,44 @@ def _ms(segundos):
     return round(segundos * 1000)
 
 
-def _piezas(trozo, base, a, b, minimo):
-    """[(word, start, end)] in ms covering [a, b) of one chunk.
+def _normalizar(palabras, base, limite):
+    """The words of one scene with the ms "a"-"b" during which each one is active.
 
-    Each element lasts until the next word starts. The first word gets up to
-    `minimo`, but never delays the second word by more than `minimo`; a later
-    word whose slot is shorter than `minimo` is absorbed by the previous
-    element, so no delay builds up between words. When the first word has no
-    slot left (its chunk was delayed past the next word's start), the next
-    words are absorbed by it, so the chunk still starts with its first word.
+    Each word starts at least MIN_SUBTITULO after the previous one and is
+    active until the next one starts; the last one until its own end, and at
+    least MIN_SUBTITULO. When those times do not fit before `limite` (the end
+    of the scene, in ms), they are scaled proportionally from the first
+    word's start so the last one ends at `limite`.
     """
-    piezas = []
-    cursor = a
-    for k, p in enumerate(trozo):
-        fin = _ms(base + trozo[k + 1]["inicio"]) if k + 1 < len(trozo) else b
-        fin = min(fin, b)
-        if not piezas:
-            fin = max(min(max(fin, cursor + minimo), fin + minimo, b), cursor)
-            piezas.append((p, cursor, fin))
-        elif fin - cursor >= minimo and piezas[-1][2] > piezas[-1][1]:
-            piezas.append((p, cursor, fin))
-        elif fin > cursor:
-            q, inicio, _ = piezas[-1]
-            piezas[-1] = (q, inicio, fin)
-        cursor = max(cursor, fin)
-    return [x for x in piezas if x[2] > x[1]]
-
-
-def _grupos(trozos, inicios, minimo):
-    """[[words, start ms]]: the chunks shown, with their start.
-
-    Each chunk is shown until the next one starts and, when it can, at least
-    `minimo`. A short chunk delays the next one, but no chunk starts more than
-    `minimo` after its first word, so the delay never builds up. A chunk that
-    would be shown for less than `minimo` because the next one starts at the
-    same instant is joined with it, so no word disappears; only such a joined
-    chunk can pass LIMITE_TROZO characters.
-    """
-    grupos = []
-    for c, trozo in enumerate(trozos):
-        inicio = inicios[c]
-        if grupos:
-            previo = grupos[-1][1]
-            inicio = max(inicio, min(previo + minimo, inicio + minimo))
-            if inicio - previo < minimo and inicios[c] == inicios[c - 1]:
-                grupos[-1][0] = grupos[-1][0] + trozo
-                continue
-        grupos.append([trozo, inicio])
-    return grupos
+    minimo = _ms(MIN_SUBTITULO)
+    marcas = []
+    for p in palabras:
+        t = _ms(base + p["inicio"])
+        marcas.append(max(t, marcas[-1] + minimo) if marcas else t)
+    if not marcas:
+        return []
+    marcas.append(max(_ms(base + palabras[-1]["fin"]), marcas[-1] + minimo))
+    primera, ultima = marcas[0], marcas[-1]
+    if ultima > limite:
+        marcas = [
+            primera + (t - primera) * (limite - primera) // (ultima - primera)
+            for t in marcas
+        ]
+    return [
+        dict(p, a=marcas[k], b=marcas[k + 1]) for k, p in enumerate(palabras)
+    ]
 
 
 def _capa_subtitulos(escenas, acento):
     lineas = []
     for esc in escenas:
-        trozos = _trozos(esc["palabras"])
-        if not trozos:
-            continue
         base = esc["inicio"]
-        limite = _ms(base + esc["vd"])
-        inicios = [_ms(base + t[0]["inicio"]) for t in trozos]
-        inicios.append(_ms(base + trozos[-1][-1]["fin"]))
-        # Nothing passes the end of the scene.
-        minimo = _ms(MIN_SUBTITULO)
-        grupos = _grupos(trozos, inicios, minimo)
-        arranques = [inicio for _, inicio in grupos]
-        arranques.append(max(inicios[-1], arranques[-1] + minimo))
-        arranques = [min(t, limite) for t in arranques]
-        for c, (trozo, _) in enumerate(grupos):
-            a, b = arranques[c], arranques[c + 1]
-            for p, inicio, fin in _piezas(trozo, base, a, b, minimo):
+        validas = [p for p in esc["palabras"] if p["palabra"].strip()]
+        palabras = _normalizar(validas, base, _ms(base + esc["vd"]))
+        for trozo in _trozos(palabras):
+            for p in trozo:
+                if p["b"] <= p["a"]:
+                    continue
                 texto = " ".join(
                     f'<span style="color:{acento}">{_e(q["palabra"])}</span>'
                     if q is p
@@ -405,8 +374,8 @@ def _capa_subtitulos(escenas, acento):
                 )
                 lineas.append(
                     '    <div id="{id}" class="clip subtitulo" data-role="subtitulo"'
-                    f' data-start="{_n(inicio / 1000)}"'
-                    f' data-duration="{_n((fin - inicio) / 1000)}"'
+                    f' data-start="{_n(p["a"] / 1000)}"'
+                    f' data-duration="{_n((p["b"] - p["a"]) / 1000)}"'
                     f' data-track-index="3">{texto}</div>'
                 )
     return lineas
