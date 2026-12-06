@@ -54,7 +54,8 @@ AYUDA = (
     f" {CLAVE} y rhubarb, y muestra cómo instalar lo que falta. Sale con 0 si"
     f" están todas las obligatorias ({CLAVE} y rhubarb son opcionales) y con 1"
     " si falta alguna."
-    " El modelo whisper small se busca en ~/.cache/atta-video/ggml-small.bin"
+    " El modelo whisper small se busca en este archivo:"
+    " ~/.cache/atta-video/ggml-small.bin"
     f" (o en {MODELO_ENV})."
 )
 

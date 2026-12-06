@@ -151,6 +151,9 @@ class DoctorOutputTest(unittest.TestCase):
             with mock.patch.dict(os.environ, {"COLUMNS": columns}):
                 code, out, err = run_cli(["doctor", "--help"])
             self.assertIn("rhubarb", out)
+            # No path or file name may be split across lines.
+            self.assertIn("~/.cache/atta-video/ggml-small.bin", out)
+            self.assertIn("ATTA_WHISPER_MODEL", out)
             for line in out.splitlines():
                 self.assertLessEqual(len(line), int(columns))
 
