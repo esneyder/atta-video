@@ -77,6 +77,18 @@ y `videos/demo/voz/escena-N.json` con
 `{"texto", "motor", "palabras": [{"palabra", "inicio", "fin"}]}` (tiempos en
 segundos). Volver a ejecutarlo reemplaza los archivos.
 
+Para regenerar solo algunas escenas (cada una cuesta voz), usa `--escena N`;
+se puede repetir y los demás archivos de `voz/` no se tocan:
+
+```
+atta-video video voz videos/demo --escena 2
+atta-video video voz videos/demo --escena 2 --escena 5
+```
+
+Imprime `Voz: ElevenLabs (<id>) — 1 escena` (cuenta solo las escenas pedidas).
+Si la escena no existe, termina con código 1 sin generar nada ni llamar a
+ElevenLabs: `La escena 9 no existe en guion.md: usa un número entre 1 y 6`.
+
 - Con `ELEVENLABS_API_KEY` en el entorno usa ElevenLabs (modelo multilingüe)
   e imprime `Voz: ElevenLabs (<id>) — 3 escenas`. `motor` vale `elevenlabs`.
 - Sin `ELEVENLABS_API_KEY` (o vacía) usa la voz local de macOS (`say`, voz

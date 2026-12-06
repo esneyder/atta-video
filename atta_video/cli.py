@@ -567,6 +567,16 @@ def _build_parser():
     voz.add_argument(
         "carpeta", help="Carpeta del video, por ejemplo videos/demo."
     )
+    voz.add_argument(
+        "--escena",
+        type=int,
+        action="append",
+        metavar="N",
+        dest="escena",
+        default=None,
+        help="Genera solo la escena N (se puede repetir); cada escena"
+        " cuesta voz. Las demás no se tocan.",
+    )
     bocas_help = "Genera la línea de tiempo de bocas de cada escena."
     bocas = video_cmds.add_parser(
         "bocas",
@@ -804,7 +814,7 @@ def main(argv=None):
     elif args.group == "video" and getattr(args, "command", None) == "nuevo":
         return video_nuevo(args.nombre, args.personaje)
     elif args.group == "video" and getattr(args, "command", None) == "voz":
-        return video_voz(args.carpeta)
+        return video_voz(args.carpeta, args.escena)
     elif args.group == "video" and getattr(args, "command", None) == "bocas":
         return video_bocas(args.carpeta)
     elif args.group == "video" and getattr(args, "command", None) == "armar":

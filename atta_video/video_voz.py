@@ -550,7 +550,8 @@ def _escena(n, texto, motor, voz, clave, rutas, tmp, carpeta_voz, mostrada,
         sys.stderr.write(f"Escena {n}: la voz dice {p}% del guion\n")
 
 
-def video_voz(carpeta):
+def video_voz(carpeta, escenas=None):
+    escenas_pedidas = escenas
     try:
         if not _isdir(carpeta):
             raise Fallo(
@@ -561,6 +562,15 @@ def video_voz(carpeta):
         pronunciacion = _leer_pronunciacion(config)
         velocidad = _leer_velocidad(config)
         escenas = _leer_escenas(carpeta)
+        if escenas_pedidas:
+            for n in sorted(set(escenas_pedidas)):
+                if not 1 <= n <= len(escenas):
+                    raise Fallo(
+                        f"La escena {n} no existe en guion.md:"
+                        f" usa un número entre 1 y {len(escenas)}"
+                    )
+            elegidas = set(escenas_pedidas)
+            escenas = [e for e in escenas if e[0] in elegidas]
         clave = os.environ.get(CLAVE, "")
         if clave:
             motor = "elevenlabs"
