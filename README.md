@@ -210,12 +210,12 @@ hasta el fin de su última palabra más 0,5 s.
   espacios no cambia nada) y la corrección como texto, por ejemplo
   `{"Yata": "Atta"}`. Al armar, cada palabra que reconoció la voz y coincide
   con una clave (sin distinguir mayúsculas, palabra completa) se escribe con
-  la corrección y conserva su puntuación: «Yata.» pasa a «Atta.», pero
-  «Yatagán» no cambia. Los signos pegados a la coincidencia por un borde se
-  conservan, salvo que la corrección ya los traiga en ese mismo borde, y
-  entonces no se repiten: con `{"Eres": "¿Eres"}`, tanto «Eres» como «¿Eres»
-  dan «¿Eres»; con `{"desarrollador": "desarrollador?"}`, «desarrollador?»
-  se queda en «desarrollador?». Los archivos de `voz/` no se modifican; quita la
+  la corrección: «Yata.» pasa a «Atta.», pero «Yatagán» no cambia. Los
+  signos que la palabra tiene pegados a la coincidencia por un borde se
+  conservan, salvo los que la corrección ya trae en ese mismo borde, que no
+  se repiten: con `{"Eres": "¿Eres"}`, tanto «Eres» como «¿Eres» dan
+  «¿Eres»; con `{"desarrollador": "desarrollador?"}`, «desarrollador?» se
+  queda en «desarrollador?». Los archivos de `voz/` no se modifican; quita la
   clave y vuelve a armar para recuperar el texto original. Un valor que no
   es texto es un error. Si dos claves coinciden con la misma palabra, gana
   la más larga (con `{"a": "X", "a-b": "Y"}`, «a-b» pasa a «Y»); entre
