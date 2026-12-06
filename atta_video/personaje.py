@@ -3,6 +3,9 @@
 import json
 import math
 import os
+import re
+import shutil
+import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 
 BOCAS = ("r", "A", "E", "I", "O", "U", "mbp", "FV", "L", "S")
@@ -228,3 +231,315 @@ def validar_personaje(ruta):
     if "voz" in data and (not isinstance(data["voz"], str) or not data["voz"]):
         errores.append("La voz debe ser un id de ElevenLabs (texto no vacío)")
     return res
+
+
+# --- personaje desde-svg ---------------------------------------------------
+
+LIENZO_ANCHO = 1080
+LIENZO_ALTO = 1920
+PERSONAJES = "personajes"
+FRENTE = "frente"
+# Mouth scale (width, height) factors, applied from the top edge.
+FACTORES_BOCA = {
+    "A": (1.00, 1.15),
+    "E": (1.05, 0.80),
+    "I": (1.08, 0.50),
+    "O": (0.70, 1.00),
+    "U": (0.50, 0.70),
+    "FV": (0.95, 0.32),
+    "L": (0.90, 0.85),
+    "S": (1.00, 0.38),
+    "r": (1.00, 0.55),
+}
+COLOR_TRAZO = "#5a1f1f"
+GROSOR_MBP = 0.12  # closed-mouth stroke width, as a fraction of the mouth height
+MIN_GROSOR_MBP = 2
+MAX_VALOR_BOCA = 32
+BLANCOS = ("#fff", "#ffffff", "white", "rgb(255,255,255)")
+FILL_ESTILO_RE = re.compile(r"(?:^|;)\s*fill\s*:\s*([^;]*)", re.IGNORECASE)
+
+
+class DesdeSvgError(Exception):
+    """A user-facing failure of `personaje desde-svg`; the message is stderr."""
+
+
+def _fmt_json(valor):
+    """A number rounded to 3 decimals, kept numeric for personaje.json."""
+    return float(f"{valor:.3f}") + 0.0
+
+
+def _parsear_zona(texto, corto):
+    fallo = DesdeSvgError(
+        "La zona de la boca debe ser x,y,ancho,alto con números y ancho y"
+        f" alto mayores que 0: {corto(texto)}. Escribe --boca x,y,ancho,alto"
+    )
+    from atta_video import bocas
+
+    partes = texto.split(",")
+    if len(partes) != 4:
+        raise fallo
+    valores = []
+    for parte in partes:
+        parte = parte.strip()
+        if len(parte) > MAX_VALOR_BOCA or not bocas.NUM_RE.fullmatch(parte):
+            raise fallo
+        valor = float(parte)
+        if not math.isfinite(valor):
+            raise fallo
+        valores.append(valor)
+    if valores[2] <= 0 or valores[3] <= 0:
+        raise fallo
+    return tuple(valores)
+
+
+def _leer_dibujo(dibujo, corto):
+    from atta_video import bocas
+
+    nombre = corto(dibujo)
+    try:
+        with open(dibujo, "rb") as f:
+            datos = f.read(bocas.MAX_BYTES + 1)
+    except FileNotFoundError:
+        raise DesdeSvgError(f"No se encontró el dibujo {nombre}: revisa la ruta")
+    except OSError as exc:
+        raise DesdeSvgError(
+            f"No se pudo leer el dibujo {nombre}: {exc.strerror or exc}."
+            " Revisa los permisos y vuelve a ejecutar"
+        )
+    corregir = f"No se pudo leer el dibujo {nombre}: %s. Corrige el SVG y vuelve a ejecutar"
+    try:
+        raiz = bocas.parsear_hoja(datos)
+        formas = bocas.listar_formas(raiz)
+    except bocas.BocasError as exc:
+        raise DesdeSvgError(corregir % corto(str(exc)))
+    except bocas._Unsupported as exc:
+        raise DesdeSvgError(corregir % f"no se admite {corto(str(exc))}")
+    except (RecursionError, ValueError, OverflowError) as exc:
+        raise DesdeSvgError(corregir % "el dibujo es demasiado complejo")
+    return raiz, formas
+
+
+def _tamano_dibujo(raiz):
+    """(x, y, ancho, alto) of the drawing from viewBox or width/height."""
+    from atta_video import bocas
+
+    try:
+        crudo = raiz.get("viewBox")
+        if crudo is not None:
+            valores = bocas._numeros(crudo, "viewBox")
+            if len(valores) == 4 and valores[2] > 0 and valores[3] > 0:
+                return tuple(valores)
+        if raiz.get("width") is not None and raiz.get("height") is not None:
+            ancho = bocas._numero(raiz.get("width"), "width")
+            alto = bocas._numero(raiz.get("height"), "height")
+            if ancho > 0 and alto > 0:
+                return (0.0, 0.0, ancho, alto)
+    except bocas._Unsupported:
+        pass
+    return None
+
+
+def _es_blanco(el):
+    relleno = el.get("fill")
+    m = None
+    for m in FILL_ESTILO_RE.finditer(el.get("style") or ""):
+        pass
+    if m is not None:
+        relleno = m.group(1)
+    if relleno is None:
+        return False
+    return re.sub(r"\s+", "", relleno).lower() in BLANCOS
+
+
+def _es_fondo(forma, tamano):
+    from atta_video import bocas
+
+    if bocas._local(forma.elemento.tag) != "rect" or not _es_blanco(forma.elemento):
+        return False
+    x, y, ancho, alto = tamano
+    x0, y0, x1, y1 = forma.caja
+    return x0 <= x and y0 <= y and x1 >= x + ancho and y1 >= y + alto
+
+
+def _dentro(caja, zona):
+    x, y, ancho, alto = zona
+    return (
+        x <= caja[0] and caja[2] <= x + ancho
+        and y <= caja[1] and caja[3] <= y + alto
+    )
+
+
+def _matriz(a, d, e, f):
+    def num(valor):
+        # More decimals than bocas._fmt: scale factors need them to stay
+        # within 0.01 px of the box on a 1080x1920 canvas.
+        texto = f"{valor:.6f}".rstrip("0").rstrip(".")
+        return "0" if texto in ("", "-0") else texto
+
+    return f"matrix({num(a)} 0 0 {num(d)} {num(e)} {num(f)})"
+
+
+def _svg_lienzo(raiz, conservar, indice, matriz=None, extra=None):
+    """A 1080x1920 transparent SVG with the kept shapes under `matriz`."""
+    from atta_video import bocas
+
+    svg = ET.Element(
+        "svg",
+        {
+            "xmlns": bocas.SVG_NS,
+            "width": str(LIENZO_ANCHO),
+            "height": str(LIENZO_ALTO),
+            "viewBox": f"0 0 {LIENZO_ANCHO} {LIENZO_ALTO}",
+        },
+    )
+    if extra is not None:
+        svg.append(extra)
+    elif conservar:
+        contenido = bocas._copiar_boca(raiz, conservar)
+        if contenido is not None:
+            defs = [
+                bocas._copiar_profundo(d)
+                for d in bocas._defs_necesarias(contenido, indice)
+            ]
+            defs = [d for d in defs if d is not None]
+            if defs:
+                nodo = ET.SubElement(svg, "defs")
+                for d in defs:
+                    nodo.append(d)
+            g = ET.SubElement(svg, "g", {"transform": matriz})
+            g.append(contenido)
+    return ET.tostring(svg, encoding="unicode") + "\n"
+
+
+def _calcular_desde_svg(raiz, formas, zona, nombre, dibujo_corto, zona_corta):
+    """Return ({relative path: text}, number of mouth pieces removed)."""
+    from atta_video import bocas
+
+    tamano = _tamano_dibujo(raiz)
+    if tamano is None:
+        raise DesdeSvgError(
+            f"El dibujo {dibujo_corto} no indica su tamaño."
+            " Agrega viewBox a la etiqueta <svg> y vuelve a ejecutar"
+        )
+    vx, vy, ancho, alto = tamano
+    formas = [f for f in formas if not _es_fondo(f, tamano)]
+    piezas = [f for f in formas if _dentro(f.caja, zona)]
+    if not piezas:
+        raise DesdeSvgError(
+            f"No hay piezas dentro de la zona de la boca {zona_corta}"
+        )
+    s = min(LIENZO_ANCHO / ancho, LIENZO_ALTO / alto)
+    # Drawing space -> canvas: centred; the mouth zone centre goes to the
+    # canvas centre in the mouth files.
+    tx = (LIENZO_ANCHO - ancho * s) / 2 - vx * s
+    ty = (LIENZO_ALTO - alto * s) / 2 - vy * s
+    zx, zy = zona[0] + zona[2] / 2, zona[1] + zona[3] / 2
+    boca = {"x": _fmt_json(s * zx + tx), "y": _fmt_json(s * zy + ty)}
+    centro_x, centro_y = LIENZO_ANCHO / 2, LIENZO_ALTO / 2
+    bx, by = centro_x - s * zx, centro_y - s * zy
+
+    indice = bocas._definiciones(raiz)
+    quitadas = {id(f.elemento) for f in piezas}
+    resto = {id(f.elemento) for f in formas} - quitadas
+    archivos = {
+        "pose_frente.svg": _svg_lienzo(raiz, resto, indice, _matriz(s, s, tx, ty)),
+        "boca_silencio.svg": _svg_lienzo(
+            raiz, quitadas, indice, _matriz(s, s, bx, by)
+        ),
+    }
+    u0 = min(f.caja[0] for f in piezas)
+    u1 = max(f.caja[2] for f in piezas)
+    v0 = min(f.caja[1] for f in piezas)
+    v1 = max(f.caja[3] for f in piezas)
+    ucx = (u0 + u1) / 2
+    for clave, (fx, fy) in FACTORES_BOCA.items():
+        # Top edge and horizontal centre of the pieces stay fixed.
+        archivos[f"boca_{clave}.svg"] = _svg_lienzo(
+            raiz, quitadas, indice,
+            _matriz(s * fx, s * fy, bx + s * ucx * (1 - fx), by + s * v0 * (1 - fy)),
+        )
+    mitad = (u1 - u0) * s / 2
+    cx, cy = bx + s * ucx, by + s * (v0 + v1) / 2
+    fmt = bocas._fmt
+    linea = ET.Element(
+        "line",
+        {
+            "x1": fmt(cx - mitad), "y1": fmt(cy),
+            "x2": fmt(cx + mitad), "y2": fmt(cy),
+            "stroke": COLOR_TRAZO,
+            "stroke-width": fmt(max(MIN_GROSOR_MBP, (v1 - v0) * s * GROSOR_MBP)),
+            "stroke-linecap": "round",
+            "fill": "none",
+        },
+    )
+    archivos["boca_mbp.svg"] = _svg_lienzo(raiz, None, indice, extra=linea)
+    archivos["ojos_cerrados.svg"] = _svg_lienzo(raiz, None, indice)
+    data = {
+        "nombre": nombre,
+        "poses": [
+            {
+                "nombre": FRENTE,
+                "archivo": "pose_frente.svg",
+                "boca": boca,
+                # Placeholder until the eyes are added: `validar` requires it.
+                "ojos": {"x": _fmt_json(centro_x), "y": _fmt_json(centro_y)},
+                "parpadea": False,
+            }
+        ],
+        "bocas": {
+            clave: f"boca_{clave}.svg" for clave in BOCAS + (SILENCIO,)
+        },
+        "ojos_cerrados": "ojos_cerrados.svg",
+    }
+    archivos["personaje.json"] = json.dumps(data, ensure_ascii=False, indent=2) + "\n"
+    return archivos, len(piezas)
+
+
+def crear_desde_svg(dibujo, zona_texto, nombre, base=PERSONAJES):
+    """Create base/<nombre> from the drawing; return (path, pieces removed).
+
+    Raises DesdeSvgError with the stderr line; nothing is left behind.
+    """
+    # Imported here: ejemplo and video_nuevo import this module at load time.
+    from atta_video.ejemplo import nombre_valido
+    from atta_video.video_nuevo import _corto
+
+    if not nombre_valido(nombre):
+        raise DesdeSvgError(
+            f"Nombre de personaje no válido: {_corto(nombre)}."
+            " Usa letras, números, guiones o guiones bajos."
+        )
+    dibujo_corto = _corto(dibujo)
+    if not dibujo.lower().endswith(".svg"):
+        raise DesdeSvgError(
+            f"El dibujo debe ser SVG: {dibujo_corto}."
+            " Vectorízalo primero con atta-video personaje vectorizar"
+        )
+    destino = os.path.join(base, nombre)
+    if os.path.lexists(destino):
+        raise DesdeSvgError(f"Ya existe el personaje {nombre}")
+    zona = _parsear_zona(zona_texto, _corto)
+    raiz, formas = _leer_dibujo(dibujo, _corto)
+    archivos, quitadas = _calcular_desde_svg(
+        raiz, formas, zona, nombre, dibujo_corto, _corto(zona_texto)
+    )
+    base_creada = not os.path.lexists(base)
+    try:
+        os.makedirs(base, exist_ok=True)
+        os.mkdir(destino)
+        for rel, texto in archivos.items():
+            with open(os.path.join(destino, rel), "w", encoding="utf-8") as f:
+                f.write(texto)
+    except OSError as exc:
+        if os.path.isdir(destino) and not os.path.islink(destino):
+            shutil.rmtree(destino, ignore_errors=True)
+        if base_creada and os.path.isdir(base):
+            try:
+                os.rmdir(base)
+            except OSError:
+                pass
+        raise DesdeSvgError(
+            f"No se pudo crear el personaje {nombre}: {exc.strerror or exc}."
+            " Revisa los permisos de personajes/ y vuelve a ejecutar"
+        )
+    return destino, quitadas

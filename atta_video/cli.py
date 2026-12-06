@@ -15,10 +15,10 @@ from atta_video.ejemplo import (
 from atta_video.estilo import EstiloError, crear_estilo, mostrar_id
 from atta_video.generar import GenerarError, generar_parte, mensaje_exito
 from atta_video.hoja import generar_hoja
-from atta_video.personaje import validar_personaje
+from atta_video.personaje import DesdeSvgError, crear_desde_svg, validar_personaje
 from atta_video.vectorizar import vectorizar
 from atta_video.video_nuevo import EJEMPLO as VIDEO_EJEMPLO
-from atta_video.video_nuevo import _mostrar, video_nuevo
+from atta_video.video_nuevo import _corto, _mostrar, video_nuevo
 from atta_video.video_armar import video_armar
 from atta_video.video_bocas import video_bocas
 from atta_video.video_render import video_render
@@ -262,6 +262,39 @@ def _build_parser():
         help=listar_help,
         description=listar_help,
         prog="atta-video personaje listar",
+    )
+    desde_svg_help = (
+        "Crea un personaje a partir de un SVG con boca: quita la boca del"
+        " dibujo y la usa para las 11 bocas."
+    )
+    desde_svg = commands.add_parser(
+        "desde-svg",
+        help=desde_svg_help,
+        description=(
+            desde_svg_help
+            + " --boca X,Y,ANCHO,ALTO es el rectángulo de la boca en las"
+            " unidades del SVG (las mismas que su viewBox, origen incluido):"
+            " se quitan las piezas que quedan completamente dentro. Las 10"
+            " bocas se derivan de la boca original, así que coinciden con el"
+            " estilo del dibujo. El dibujo se centra en un lienzo transparente"
+            " de 1080×1920. Los ojos se agregan después: el punto ojos queda"
+            " en el centro del lienzo como marcador y ojos_cerrados.svg queda"
+            " vacío. Crea personajes/<nombre>."
+        ),
+        prog="atta-video personaje desde-svg",
+    )
+    desde_svg.add_argument("dibujo", help="Dibujo SVG con la boca.")
+    desde_svg.add_argument(
+        "--boca",
+        required=True,
+        metavar="X,Y,ANCHO,ALTO",
+        help="Rectángulo de la boca, en las unidades del SVG.",
+    )
+    desde_svg.add_argument(
+        "--nombre",
+        required=True,
+        metavar="NOMBRE",
+        help="Nombre del personaje nuevo.",
     )
     validar_help = "Valida la carpeta de un personaje e informa lo que falta."
     validar = commands.add_parser(
@@ -598,6 +631,22 @@ def _crear(nombre):
     return 0
 
 
+def _desde_svg(args):
+    try:
+        _, quitadas = crear_desde_svg(args.dibujo, args.boca, args.nombre)
+    except DesdeSvgError as exc:
+        sys.stderr.write(f"{exc}\n")
+        return 1
+    if quitadas == 1:
+        piezas = "1 pieza de boca quitada"
+    else:
+        piezas = f"{quitadas} piezas de boca quitadas"
+    sys.stdout.write(
+        f"Personaje {args.nombre} creado desde {_corto(args.dibujo)}: {piezas}\n"
+    )
+    return 0
+
+
 def _listar():
     found = listar_personajes()
     if not found:
@@ -629,7 +678,7 @@ def main(argv=None):
             words[0] == "personaje"
             and words[1:2] in (
                 ["validar"], ["hoja"], ["crear"], ["listar"], ["bocas"],
-                ["vectorizar"], ["estilo"], ["generar"],
+                ["vectorizar"], ["estilo"], ["generar"], ["desde-svg"],
             )
         ) or (words[0] == "video" and words[1:2] in (["nuevo"], ["voz"], ["bocas"], ["armar"], ["render"]))
         if len(words) > 1 and not known:
@@ -656,6 +705,8 @@ def main(argv=None):
         return _estilo(args.personaje, args.imagenes, args.reemplazar)
     elif args.group == "personaje" and getattr(args, "command", None) == "generar":
         return _generar(args.tipo, args.personaje, args.cantidad)
+    elif args.group == "personaje" and getattr(args, "command", None) == "desde-svg":
+        return _desde_svg(args)
     elif getattr(args, "command", None) == "validar":
         return _validar(args.ruta)
     elif getattr(args, "command", None) == "hoja":

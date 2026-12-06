@@ -636,7 +636,7 @@ class DesdeSvgTest(DesdeSvgBase):
         data = json.loads(self.leer("personaje.json"))
         self.assertEqual(data["nombre"], "ana")
         self.assertEqual(data["ojos_cerrados"], "ojos_cerrados.svg")
-        self.assertEqual(sorted(data["bocas"]), sorted(BOCAS + ["silencio"]))
+        self.assertEqual(sorted(data["bocas"]), sorted(BOCAS + ("silencio",)))
         (p,) = data["poses"]
         self.assertEqual(p["nombre"], "frente")
         self.assertEqual(p["archivo"], "pose_frente.svg")
@@ -804,10 +804,10 @@ class DesdeSvgBordesTest(DesdeSvgBase):
         raiz = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         for modulo in ("atta_video.personaje", "atta_video.bocas",
                        "atta_video.ejemplo"):
+            codigo = f"import sys; sys.path.insert(0, sys.argv[1]); import {modulo}"
             r = subprocess.run(
-                [sys.executable, "-I", "-c", f"import {modulo}"],
-                cwd=raiz, capture_output=True, text=True,
-                env={**os.environ, "PYTHONPATH": raiz})
+                [sys.executable, "-I", "-c", codigo, raiz],
+                cwd=self.tmp, capture_output=True, text=True)
             self.assertEqual((r.returncode, r.stderr), (0, ""), modulo)
 
 
@@ -929,7 +929,7 @@ class DesdeSvgErroresTest(DesdeSvgBase):
                     (code, out, err),
                     (1, "", "La zona de la boca debe ser x,y,ancho,alto con"
                             " números y ancho y alto mayores que 0: "
-                            f"{zona}. Escribe --boca x,y,ancho,alto\n"))
+                            f"{zona or chr(34) * 2}. Escribe --boca x,y,ancho,alto\n"))
                 self.assertIsNone(self.estado())
 
     def test_boca_hostil(self):
