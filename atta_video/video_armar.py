@@ -29,6 +29,7 @@ from atta_video.animacion import (
 )
 from atta_video.ejemplo import PERSONAJES
 from atta_video.hoja import _tamano
+from atta_video.personaje import caja_valida
 from atta_video.video_bocas import Invalida, _numero, _validar, descubrir
 from atta_video.video_nuevo import _consejo, _corto, _err, _motivo, _mostrar
 from atta_video.video_voz import (
@@ -60,14 +61,22 @@ PREFIJO = IMAGENES + "/"
 DIGITOS_ESCENA = 6
 APOYO = "_apoyo"
 EXTENSIONES_APOYO = (".png", ".jpg", ".jpeg", ".svg")
-# Scene with a support image: the picture sits at the top of the frame and
-# the character is shown at half scale in the box below it.
+# Subtitles: anchored to the bottom, up to two lines (chunks of at most
+# LIMITE_TROZO characters wrap at most once).
+SUBTITULO_ABAJO = 200
+SUBTITULO_LETRA = 84
+SUBTITULO_INTERLINEA = 1.2
+SUBTITULO_LINEAS = 2
+SUBTITULO_ARRIBA = (
+    ALTO - SUBTITULO_ABAJO - SUBTITULO_LINEAS * SUBTITULO_LETRA * SUBTITULO_INTERLINEA
+)
+# Scene with a support image: the picture is drawn large from the top of the
+# frame, centred; the character is scaled to fit between it and the subtitles.
 PISTA_APOYO = 6
-MARGEN = 40
-APOYO_ANCHO, APOYO_ALTO = 1000, 560
-PERSONAJE_X, PERSONAJE_Y = 270, 620
-PERSONAJE_ANCHO, PERSONAJE_ALTO = 540, 960
-REDUCCION = PERSONAJE_ANCHO / ANCHO
+APOYO_ARRIBA = 60
+APOYO_ALTO_MAX = 1056
+APOYO_ANCHO_MAX = 972
+SEPARACION = 40
 
 
 class _Error(Exception):
@@ -424,6 +433,60 @@ def _al_cuadro(encaje, x, y):
     return dx + x * factor, dy + y * factor, factor
 
 
+def _apoyo(origen):
+    """(style, height) of the support image of a scene.
+
+    The picture is as large as the limits allow, whole and undistorted,
+    centred, from APOYO_ARRIBA. An unreadable size (JPG, bare SVG) gets the
+    maximum box and `object-fit: contain` does the fitting.
+    """
+    tamano = _tamano(os.path.dirname(origen), os.path.basename(origen), {})
+    if tamano:
+        ancho, alto = tamano
+        factor = min(APOYO_ANCHO_MAX / ancho, APOYO_ALTO_MAX / alto)
+        ancho, alto = ancho * factor, alto * factor
+        izquierda = _n((ANCHO - ancho) / 2)
+        medidas = f"width:{_n(ancho)}px;height:{_n(alto)}px"
+        arriba = _n(APOYO_ARRIBA)
+    else:
+        ancho, alto = APOYO_ANCHO_MAX, APOYO_ALTO_MAX
+        izquierda = (ANCHO - ancho) // 2
+        medidas = f"width:{ancho}px;height:{alto}px"
+        arriba = APOYO_ARRIBA
+    estilo = (
+        f"position:absolute;left:{izquierda}px;top:{arriba}px;{medidas};"
+        "object-fit:contain"
+    )
+    return estilo, alto
+
+
+def _caja_de(personaje, nombre_pose):
+    """The `caja` of the first pose called `nombre_pose`, or None."""
+    for pose in personaje["poses"]:
+        if isinstance(pose, dict) and pose.get("nombre") == nombre_pose:
+            caja = pose.get("caja")
+            if "caja" in pose and not caja_valida(caja):
+                raise _Error(
+                    f"La caja de la pose {_corto(nombre_pose)} de"
+                    " personaje.json no es válida: ejecuta atta-video"
+                    " personaje validar"
+                )
+            return caja
+    return None
+
+
+def _colocar(region, libre):
+    """(scale, cx, cy, yc): `region` = (cx, cy, width, height) in pose pixels.
+
+    The region is scaled to fit the free band `libre` = (top, bottom), at
+    full frame width, and its centre lands on the middle of that band.
+    """
+    cx, cy, ancho, alto = region
+    arriba, abajo = libre
+    factor = min(ANCHO / ancho, (abajo - arriba) / alto)
+    return factor, cx, cy, (arriba + abajo) / 2
+
+
 def _capa_personaje(nombre, personaje, pose, escenas, usadas, mapa, apoyos):
     lineas = []
     tamanos = {}
@@ -449,24 +512,46 @@ def _capa_personaje(nombre, personaje, pose, escenas, usadas, mapa, apoyos):
         pose_src = _imagen(nombre, pose_img["archivo"], usadas)
         reducido = int(esc["n"]) in apoyos
         atributos = f'class="pose" src="{_e(pose_src)}" alt=""'
+        encaje = _encaje(nombre, pose_img["archivo"], tamanos)
         if reducido:
-            clave = apoyos[int(esc["n"])][0]
+            clave, origen = apoyos[int(esc["n"])]
+            estilo_apoyo, alto_apoyo = _apoyo(origen)
             lineas.append(
                 _etiqueta_img(
                     f'class="apoyo" src="{_e(PREFIJO + clave)}" alt=""'
-                    f' style="{ESTILO_APOYO}"',
+                    f' style="{estilo_apoyo}"',
                     inicio, fin, PISTA_APOYO,
                 )
             )
-            atributos += f' style="{ESTILO_PERSONAJE}"'
+            # Without a readable size the pose is taken as the full frame.
+            tam = _tamano(os.path.join(PERSONAJES, nombre),
+                          pose_img["archivo"], tamanos) or (ANCHO, ALTO)
+            caja = _caja_de(personaje, datos["pose"])
+            if caja is None:
+                region = (tam[0] / 2, tam[1] / 2, tam[0], tam[1])
+            else:
+                region = (
+                    caja["x"] + caja["ancho"] / 2,
+                    caja["y"] + caja["alto"] / 2,
+                    caja["ancho"], caja["alto"],
+                )
+            libre = (APOYO_ARRIBA + alto_apoyo + SEPARACION, SUBTITULO_ARRIBA)
+            factor_p, cx, cy, yc = _colocar(region, libre)
+            atributos += (
+                f' style="left:{_n(ANCHO / 2 - cx * factor_p)}px;'
+                f"top:{_n(yc - cy * factor_p)}px;"
+                f"width:{_n(tam[0] * factor_p)}px;"
+                f'height:{_n(tam[1] * factor_p)}px;object-fit:contain"'
+            )
         lineas.append(_etiqueta_img(atributos, inicio, fin, 0))
-        encaje = _encaje(nombre, pose_img["archivo"], tamanos)
         for ini, fn, (boca, x, y, escala) in _tramos(bocas, fin):
             src = _imagen(nombre, boca, usadas)
-            x, y, factor = _al_cuadro(encaje, x, y)
             if reducido:
-                x, y = PERSONAJE_X + x * REDUCCION, PERSONAJE_Y + y * REDUCCION
-                factor *= REDUCCION
+                x = ANCHO / 2 + (x - cx) * factor_p
+                y = yc + (y - cy) * factor_p
+                factor = factor_p
+            else:
+                x, y, factor = _al_cuadro(encaje, x, y)
             estilo = (
                 f"left:{_n(x)}px;top:{_n(y)}px;"
                 f"transform:translate(-50%,-50%) scale({_n(escala * factor)})"
@@ -481,10 +566,12 @@ def _capa_personaje(nombre, personaje, pose, escenas, usadas, mapa, apoyos):
             if cerrados is None:
                 continue
             src = _imagen(nombre, cerrados, usadas)
-            x, y, factor = _al_cuadro(encaje, x, y)
             if reducido:
-                x, y = PERSONAJE_X + x * REDUCCION, PERSONAJE_Y + y * REDUCCION
-                factor *= REDUCCION
+                x = ANCHO / 2 + (x - cx) * factor_p
+                y = yc + (y - cy) * factor_p
+                factor = factor_p
+            else:
+                x, y, factor = _al_cuadro(encaje, x, y)
             estilo = (
                 f"left:{_n(x)}px;top:{_n(y)}px;transform:translate(-50%,-50%)"
             )
@@ -497,16 +584,6 @@ def _capa_personaje(nombre, personaje, pose, escenas, usadas, mapa, apoyos):
                 )
             )
     return [x for x in lineas if x]
-
-
-ESTILO_APOYO = (
-    f"position:absolute;left:{MARGEN}px;top:{MARGEN}px;"
-    f"width:{APOYO_ANCHO}px;height:{APOYO_ALTO}px;object-fit:contain"
-)
-ESTILO_PERSONAJE = (
-    f"left:{PERSONAJE_X}px;top:{PERSONAJE_Y}px;"
-    f"width:{PERSONAJE_ANCHO}px;height:{PERSONAJE_ALTO}px;object-fit:contain"
-)
 
 
 def _etiqueta_img(atributos, inicio, fin, pista):
@@ -678,8 +755,8 @@ ESTILO = f"""    html, body {{ margin: 0; background: #000; }}
     .pose {{ position: absolute; left: 0; top: 0; width: 100%; height: 100%;
       object-fit: contain; }}
     .boca, .ojos {{ position: absolute; }}
-    .subtitulo {{ position: absolute; left: 0; right: 0; bottom: 200px;
-      text-align: center; font: 700 84px/1.2 sans-serif;
+    .subtitulo {{ position: absolute; left: 0; right: 0; bottom: {SUBTITULO_ABAJO}px;
+      text-align: center; font: 700 {SUBTITULO_LETRA}px/{SUBTITULO_INTERLINEA} sans-serif;
       padding: 0 70px; overflow-wrap: anywhere;
       text-shadow: 0 0 8px #000, 0 0 3px #000; }}"""
 

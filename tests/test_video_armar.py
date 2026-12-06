@@ -1243,7 +1243,7 @@ class ImagenPorEscena(Base):
     def test_pose_mas_imagen(self):
         doc = self.ok(**{"3": {"pose": "saluda", "imagen": "apoyo/bandeja.png"}})
         self.assertIn('src="personaje/poses/saluda.svg" alt=""'
-                      ' style="left:270px;', doc)
+                      ' style="left:', doc)
         self.assertEqual(len(self.apoyos(doc)), 1)
         self.assertIn("personaje/_apoyo/escena-3.png", doc)
 
