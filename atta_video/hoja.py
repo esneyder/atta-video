@@ -234,12 +234,13 @@ def _partes(pose, data, columna):
     if columna == OJOS_CERRADOS:
         if not pose.get("parpadea", True):
             return None
-        return data["ojos_cerrados"], pose["ojos"], None
+        return pose.get("ojos_cerrados", data["ojos_cerrados"]), pose["ojos"], None
     if columna == REPOSO:
         if "reposo" not in pose:
             return None
         return pose["reposo"], pose["boca"], escala
-    return data["bocas"][columna], pose["boca"], escala
+    propias = pose.get("bocas", {})
+    return propias.get(columna, data["bocas"][columna]), pose["boca"], escala
 
 
 def _tabla(ruta, data, poses, marcas):
@@ -391,8 +392,20 @@ def _forma_valida(data):
         and _escala_valida(p["boca"])
         and ("reposo" not in p or (isinstance(p["reposo"], str) and p["reposo"]))
         and ("parpadea" not in p or isinstance(p["parpadea"], bool))
+        and ("ojos_cerrados" not in p or _ruta_valida(p["ojos_cerrados"]))
+        and ("bocas" not in p or _bocas_validas(p["bocas"]))
         and ("caja" not in p or caja_valida(p["caja"]))
         for p in poses
+    )
+
+
+def _ruta_valida(valor):
+    return isinstance(valor, str) and bool(valor)
+
+
+def _bocas_validas(bocas):
+    return isinstance(bocas, dict) and all(
+        _ruta_valida(bocas[b]) for b in BOCAS if b in bocas
     )
 
 

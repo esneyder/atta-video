@@ -1016,3 +1016,106 @@ class DesdeSvgErroresTest(DesdeSvgBase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+SONIDOS = "r, A, E, I, O, U, mbp, FV, L, S, silencio"
+
+
+class BocasPorPoseTest(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.base = os.path.join(self._tmp.name, "luna")
+        os.makedirs(self.base)
+
+    def preparar(self, extra, archivos=(), data=None):
+        data = data or datos()
+        data["poses"][1].update(extra)
+        crear(self.base, data)
+        for rel in archivos:
+            touch(self.base, rel)
+
+    def errores(self):
+        code, out, err = run(["personaje", "validar", self.base])
+        self.assertEqual(code, 1)
+        self.assertEqual(out, "")
+        self.assertNotIn("Traceback", err)
+        return err.splitlines()
+
+    def test_valid_pose_fields(self):
+        self.preparar(
+            {"bocas": {"A": "bocas/perfil/A.svg"},
+             "ojos_cerrados": "ojos/perfil.svg"},
+            ["bocas/perfil/A.svg", "ojos/perfil.svg"],
+        )
+        code, out, err = run(["personaje", "validar", self.base])
+        self.assertEqual((code, err), (0, ""))
+
+    def test_unknown_sound(self):
+        self.preparar({"bocas": {"Z": "bocas/z.svg"}}, ["bocas/z.svg"])
+        self.assertEqual(self.errores(), [
+            f"La pose camina define la boca Z, que no es un sonido válido ({SONIDOS})"
+        ])
+
+    def test_missing_file(self):
+        self.preparar({"bocas": {"A": "bocas/perfil/A.svg"}})
+        self.assertEqual(self.errores(), [
+            "La boca A de la pose camina apunta a bocas/perfil/A.svg, que no existe"
+        ])
+
+    def test_outside_and_extension(self):
+        self.preparar({"bocas": {"A": "../A.svg", "E": "bocas/E.txt"}}, ["bocas/E.txt"])
+        self.assertEqual(self.errores(), [
+            "La boca A de la pose camina apunta a ../A.svg, que está fuera de la carpeta del personaje",
+            "La boca E de la pose camina usa bocas/E.txt, que no es SVG ni PNG",
+        ])
+
+    def test_bocas_not_object(self):
+        self.preparar({"bocas": ["A"]})
+        self.assertEqual(self.errores(), [
+            "Las bocas de la pose camina deben ser un objeto con una imagen por sonido"
+        ])
+
+    def test_value_not_text(self):
+        self.preparar({"bocas": {"A": 3, "E": ""}})
+        self.assertEqual(self.errores(), [
+            "La boca A de la pose camina debe ser la ruta de una imagen",
+            "La boca E de la pose camina debe ser la ruta de una imagen",
+        ])
+
+    def test_ojos_cerrados_errors(self):
+        self.preparar({"ojos_cerrados": 3})
+        self.assertEqual(self.errores(), [
+            "Los ojos cerrados de la pose camina deben ser la ruta de una imagen"
+        ])
+        self.preparar({"ojos_cerrados": "ojos/x.svg"})
+        self.assertEqual(self.errores(), [
+            "Los ojos cerrados de la pose camina apuntan a ojos/x.svg, que no existe"
+        ])
+
+    def test_all_errors_reported_together(self):
+        self.preparar({"bocas": {"Z": "a.svg", "A": "bocas/x.svg"},
+                       "ojos_cerrados": ""}, ["a.svg"])
+        self.assertEqual(len(self.errores()), 3)
+
+    def test_character_level_requirements_stay(self):
+        data = datos()
+        del data["bocas"]["silencio"]
+        del data["ojos_cerrados"]
+        self.preparar(
+            {"bocas": {"silencio": "s.svg"}, "ojos_cerrados": "o.svg"},
+            ["s.svg", "o.svg"], data,
+        )
+        self.assertEqual(self.errores(), [
+            "Falta la boca silencio", "Falta la imagen de ojos cerrados"
+        ])
+
+    def test_long_and_control_characters_no_traceback(self):
+        clave = "Z" * 5000 + "\x1b[31m\0\n"
+        ruta = "d/" * 3000 + "\x07\0.svg"
+        self.preparar({"bocas": {clave: "a.svg", "A": ruta}})
+        code, out, err = run(["personaje", "validar", self.base])
+        self.assertEqual(code, 1)
+        self.assertNotIn("Traceback", err)
+        self.assertIn("La pose camina define la boca", err)
+        self.assertIn("La boca A de la pose camina", err)

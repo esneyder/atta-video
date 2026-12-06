@@ -2,6 +2,8 @@
 
 import math
 
+from atta_video.personaje import BOCAS, SILENCIO
+
 INICIO_PARPADEO = 2.0
 PERIODO_PARPADEO = 4.0
 DURACION_PARPADEO = 0.15
@@ -92,6 +94,32 @@ def _reposo(encontrada):
     )
 
 
+def _bocas_pose(encontrada):
+    """Mouth images the pose overrides, keyed by sound; unknown keys are ignored."""
+    if "bocas" not in encontrada:
+        return {}
+    bocas = encontrada["bocas"]
+    nombre = encontrada["nombre"]
+    if not isinstance(bocas, dict):
+        raise ValueError(
+            f"Las bocas de la pose {nombre} deben ser un objeto; corrige personaje.json"
+        )
+    return {
+        clave: _texto(bocas[clave], f"La boca {clave} de la pose {nombre}")
+        for clave in BOCAS + (SILENCIO,)
+        if clave in bocas
+    }
+
+
+def _ojos_pose(encontrada):
+    if "ojos_cerrados" not in encontrada:
+        return None
+    return _texto(
+        encontrada["ojos_cerrados"],
+        f"Los ojos cerrados de la pose {encontrada['nombre']}",
+    )
+
+
 def _parpadea(encontrada):
     valor = encontrada.get("parpadea", True)
     if not isinstance(valor, bool):
@@ -179,19 +207,29 @@ def cuadro(personaje, escena, t):
     escala = _escala(cruda)
     reposo = _reposo(cruda)
     parpadea = _parpadea(cruda)
+    de_pose = _bocas_pose(cruda)
+    ojos_pose = _ojos_pose(cruda)
     linea = _validar_linea(escena["bocas"], bocas)
-    if reposo is None:
-        silencio = _texto(bocas["silencio"], "La boca silencio")
-    else:
+    if reposo is not None:
         silencio = reposo
-    cerrados = _texto(personaje["ojos_cerrados"], "La imagen de ojos cerrados")
+    elif SILENCIO in de_pose:
+        silencio = de_pose[SILENCIO]
+    else:
+        silencio = _texto(bocas["silencio"], "La boca silencio")
+    if ojos_pose is not None:
+        cerrados = ojos_pose
+    else:
+        cerrados = _texto(personaje["ojos_cerrados"], "La imagen de ojos cerrados")
 
     local = t - voz_inicio
     boca = silencio
     if 0 <= local < voz_duracion:
         for inicio, clave in linea:
             if inicio <= local:
-                boca = _texto(bocas[clave], f"La boca {clave}")
+                if clave in de_pose:
+                    boca = de_pose[clave]
+                else:
+                    boca = _texto(bocas[clave], f"La boca {clave}")
                 if reposo is not None and clave in ("r", "silencio"):
                     boca = reposo
             else:

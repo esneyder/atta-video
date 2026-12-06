@@ -179,6 +179,40 @@ def _check_pose(base, pose, errores):
                 errores.append(error)
     if "parpadea" in pose and not isinstance(pose["parpadea"], bool):
         errores.append(f"El parpadeo de la pose {nombre} debe ser true o false")
+    if "bocas" in pose:
+        _check_bocas_pose(base, nombre, pose["bocas"], errores)
+    if "ojos_cerrados" in pose:
+        ojos = pose["ojos_cerrados"]
+        sujeto = f"Los ojos cerrados de la pose {nombre}"
+        if not isinstance(ojos, str) or not ojos:
+            errores.append(f"{sujeto} deben ser la ruta de una imagen")
+        else:
+            error = _check_file(base, ojos, sujeto, plural=True)
+            if error:
+                errores.append(error)
+
+
+def _check_bocas_pose(base, nombre, bocas, errores):
+    if not isinstance(bocas, dict):
+        errores.append(
+            f"Las bocas de la pose {nombre} deben ser un objeto con una imagen por sonido"
+        )
+        return
+    validos = BOCAS + (SILENCIO,)
+    for clave, rel in bocas.items():
+        if clave not in validos:
+            errores.append(
+                f"La pose {nombre} define la boca {clave}, que no es un sonido "
+                f"válido ({', '.join(validos)})"
+            )
+            continue
+        sujeto = f"La boca {clave} de la pose {nombre}"
+        if not isinstance(rel, str) or not rel:
+            errores.append(f"{sujeto} debe ser la ruta de una imagen")
+            continue
+        error = _check_file(base, rel, sujeto)
+        if error:
+            errores.append(error)
 
 
 def validar_personaje(ruta):
