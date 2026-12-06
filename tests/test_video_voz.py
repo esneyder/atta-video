@@ -669,8 +669,11 @@ class HerramientasTest(VideoVozBase):
         otra = os.path.join(self._tmp.name, "otra")
         os.makedirs(otra)
         os.chdir(otra)
-        escribir(os.path.join(self._tmp.name, "videos/demo/extra.txt"), "x")
-        code, _, _ = run(["video", "voz", os.path.join(self._tmp.name, "videos/demo")])
+        escribir("personajes/luna/personaje.json", json.dumps({"nombre": "Luna", "voz": "abc123"}))
+        escribir("videos/demo/guion.md", GUION)
+        escribir("videos/demo/config.json", json.dumps({"personaje": "luna"}))
+        self.assertFalse(os.path.exists("modelos"))
+        code, _, _ = run(["video", "voz", "videos/demo"])
         self.assertEqual(code, 0)
         whisper = [c for c in self.fakes.calls if c[0].endswith("whisper-cli")][0]
         self.assertEqual(whisper[whisper.index("-m") + 1], self.modelo)

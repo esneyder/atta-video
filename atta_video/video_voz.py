@@ -26,7 +26,14 @@ from atta_video.video_nuevo import _consejo, _corto, _err, _mostrar, _motivo
 
 CLAVE = "ELEVENLABS_API_KEY"
 MODELO_ENV = "ATTA_WHISPER_MODEL"
-MODELO = os.path.join("modelos", "ggml-small.bin")
+
+
+def modelo_predeterminado():
+    return os.path.join(
+        os.path.expanduser("~"), ".cache", "atta-video", "ggml-small.bin"
+    )
+
+
 VOZ_RE = re.compile(r"[A-Za-z0-9_-]{1,64}")
 URL = "https://api.elevenlabs.io/v1/text-to-speech/{}?output_format=mp3_44100_128"
 MODELO_TTS = "eleven_multilingual_v2"
@@ -256,7 +263,7 @@ def _herramientas(local):
                     f"Falta {nombre}: instálalo ({INSTALAR[nombre]})"
                     " y vuelve a ejecutar"
                 )
-    modelo = os.environ.get(MODELO_ENV) or MODELO
+    modelo = os.environ.get(MODELO_ENV) or modelo_predeterminado()
     if not _isfile(modelo):
         faltan.append(
             f"Falta el modelo small de whisper en {_mostrar(modelo)}:"
