@@ -92,21 +92,27 @@ SEPARACION = 40
 # the constants above; `lado` puts the character in the left half and the
 # support image in the right one, `siempre` places the character even in a
 # scene without a support image (the vertical one fills the frame).
+# `separacion_subtitulo` is the gap kept between the character and the
+# subtitles; `holgura` sizes the character so its body movement (sway,
+# breathing and bounce) stays inside its zone, `separacion` from the sides.
 Formato = namedtuple(
     "Formato",
     "ancho alto sufijo subtitulo_abajo subtitulo_letra apoyo_arriba"
-    " apoyo_alto_max apoyo_ancho_max separacion lado siempre",
+    " apoyo_alto_max apoyo_ancho_max separacion lado siempre"
+    " separacion_subtitulo holgura",
 )
 FORMATOS = {
     "vertical": Formato(
         ANCHO, ALTO, "", SUBTITULO_ABAJO, SUBTITULO_LETRA, APOYO_ARRIBA,
-        APOYO_ALTO_MAX, APOYO_ANCHO_MAX, SEPARACION, False, False,
+        APOYO_ALTO_MAX, APOYO_ANCHO_MAX, SEPARACION, False, False, 0, False,
     ),
     "horizontal": Formato(
         1920, 1080, "-horizontal", 40, 72, 40, 740, 880, 40, True, True,
+        40, True,
     ),
     "cuadrado": Formato(
         1080, 1080, "-cuadrado", 40, 64, 30, 360, 960, 30, False, True,
+        30, True,
     ),
 }
 VERTICAL = FORMATOS["vertical"]
@@ -156,16 +162,21 @@ class _Error(Exception):
     """A user-facing problem; the message is already the final text."""
 
 
+class FormatoInvalido(_Error):
+    """The `formato` of config.json is not one of the three names."""
+
+
 def validar_formato(valor=AUSENTE):
     """The format name for the `formato` value of config.json (or its absence).
 
-    Absent means `vertical`; anything but the three exact strings is an error.
+    Absent means `vertical`; anything but the three exact strings raises
+    FormatoInvalido with MENSAJE_FORMATO.
     """
     if valor is AUSENTE:
         return "vertical"
     if isinstance(valor, str) and valor in FORMATOS:
         return valor
-    raise _Error(MENSAJE_FORMATO)
+    raise FormatoInvalido(MENSAJE_FORMATO)
 
 
 def _subtitulo_arriba(fmt):
@@ -176,11 +187,9 @@ def _subtitulo_arriba(fmt):
 
 
 def _libre_abajo(fmt):
-    """Bottom of the band the character may use (a gap above the subtitles
-    in the new formats; the vertical one keeps today's value)."""
-    if fmt is VERTICAL:
-        return _subtitulo_arriba(fmt)
-    return _subtitulo_arriba(fmt) - fmt.separacion
+    """Bottom of the band the character may use, `separacion_subtitulo`
+    above the subtitles."""
+    return _subtitulo_arriba(fmt) - fmt.separacion_subtitulo
 
 
 def _centro_x(fmt):
@@ -832,13 +841,42 @@ def _colocar(region, libre, fmt=VERTICAL):
 
     The region is scaled to fit the free band `libre` = (top, bottom), at
     the width of the character zone, and its centre lands on the middle of
-    that band.
+    that band. With `fmt.holgura` the region is sized so the body movement
+    keeps it inside the band and `fmt.separacion` from the zone sides.
     """
     cx, cy, ancho, alto = region
     arriba, abajo = libre
     zona = fmt.ancho / 2 if fmt.lado else fmt.ancho
-    factor = min(zona / ancho, (abajo - arriba) / alto)
-    return factor, cx, cy, (arriba + abajo) / 2
+    if not fmt.holgura:
+        factor = min(zona / ancho, (abajo - arriba) / alto)
+        return factor, cx, cy, (arriba + abajo) / 2
+    return _colocar_con_holgura(cx, cy, ancho, alto, arriba, abajo,
+                                zona, fmt.separacion)
+
+
+def _colocar_con_holgura(cx, cy, ancho, alto, arriba, abajo, zona, margen):
+    """`_colocar` for a body that moves around the bottom centre of its region.
+
+    At the extremes (sway ±BALANCEO, scale 1 + RESPIRACION, bounce REBOTE)
+    a region of `ancho` x `alto` scaled by `factor` reaches
+    escala * factor * (ancho/2 cos a + alto sin a) to each side, its bottom
+    corners dip escala * factor * ancho/2 sin a and its top rises
+    escala * factor * (alto cos a + ancho/2 sin a) + REBOTE. The factor is the
+    largest that keeps that envelope inside the zone and the band, and the
+    envelope is centred vertically in the band.
+    """
+    a = math.radians(BALANCEO)
+    escala = 1 + RESPIRACION
+    lado = escala * (ancho / 2 * math.cos(a) + alto * math.sin(a))
+    hondo = escala * ancho / 2 * math.sin(a)
+    alzado = escala * (alto * math.cos(a) + ancho / 2 * math.sin(a))
+    factor = min(
+        (zona / 2 - margen) / lado,
+        (abajo - arriba - REBOTE) / (alzado + hondo),
+    )
+    sobra = abajo - arriba - REBOTE - factor * (alzado + hondo)
+    base = abajo - factor * hondo - sobra / 2
+    return factor, cx, cy, base - factor * alto / 2
 
 
 def _cuadros_de_movimiento(numero, inicio, vd, inicios):
@@ -882,9 +920,9 @@ def _zona_de_pose(encaje, caja, reducida, fmt=VERTICAL):
     if encaje is None:
         # No readable size: the pose fills the frame, so its `caja` (already
         # validated by the caller) cannot be placed and the frame is the zone.
-        return fmt.ancho / 2, fmt.alto
+        return _centro_x(fmt), fmt.alto
     if caja is None:
-        return fmt.ancho / 2, fmt.alto - encaje[2]
+        return _centro_x(fmt), fmt.alto - encaje[2]
     x, y, _ = _al_cuadro(encaje, caja["x"] + caja["ancho"] / 2, caja["y"] + caja["alto"])
     return x, y
 

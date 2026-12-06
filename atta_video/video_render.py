@@ -26,7 +26,9 @@ import shutil
 import subprocess
 
 from atta_video.doctor import INSTALAR_HYPERFRAMES
-from atta_video.video_armar import AUSENTE, FORMATOS, _Error, validar_formato
+from atta_video.video_armar import (
+    AUSENTE, FORMATOS, FormatoInvalido, validar_formato,
+)
 from atta_video.video_nuevo import _consejo, _corto, _err, _motivo, _mostrar
 from atta_video.video_voz import INSTALAR, _isdir, _isfile
 
@@ -119,7 +121,7 @@ def _formato(carpeta):
         return VERTICAL
     try:
         return FORMATOS[validar_formato(config.get("formato", AUSENTE))]
-    except _Error as exc:
+    except FormatoInvalido as exc:
         raise Fallo(str(exc)) from None
 
 
