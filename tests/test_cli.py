@@ -169,7 +169,7 @@ class PersonajeCliTest(unittest.TestCase):
         self.assertIn("<comando>", out)
         flat = " ".join(out.split())
         for nombre in ("crear", "listar", "validar", "hoja", "bocas",
-                       "vectorizar", "estilo", "generar"):
+                       "vectorizar", "estilo", "generar", "desde-svg"):
             self.assertRegex(flat, rf"<comando> .*\b{nombre} [A-Z]")
 
     def test_variante_is_known_and_listed(self):
@@ -192,6 +192,15 @@ class PersonajeCliTest(unittest.TestCase):
         code, out, err = run(["personaje", "girar"])
         self.assertEqual((code, out), (2, ""))
         self.assertEqual(err, "Comando desconocido: girar\n")
+
+    def test_desde_svg_help_in_spanish(self):
+        code, out, err = run(["personaje", "desde-svg", "--help"])
+        self.assertEqual((code, err), (0, ""))
+        flat = " ".join(out.split())
+        self.assertIn("atta-video personaje desde-svg", flat)
+        for texto in ("--boca X,Y,ANCHO,ALTO", "--nombre NOMBRE", "viewBox",
+                      "ojos", "10 bocas"):
+            self.assertIn(texto, flat)
 
     def test_validar_extra_argument_in_spanish(self):
         code, out, err = run(["personaje", "validar", "a", "b"])
