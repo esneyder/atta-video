@@ -29,6 +29,21 @@ def _is_scale(value):
     return _is_number(value) and math.isfinite(value) and value > 0
 
 
+ROTACION_MAXIMA = 45
+
+
+def _is_rotation(value):
+    return (
+        _is_number(value)
+        and _is_finite(value)
+        and -ROTACION_MAXIMA <= value <= ROTACION_MAXIMA
+    )
+
+
+def _is_positive(value):
+    return _is_number(value) and _is_finite(value) and value > 0
+
+
 def _is_point(value):
     return (
         isinstance(value, dict)
@@ -167,6 +182,15 @@ def _check_pose(base, pose, errores):
     if _is_point(boca) and "escala" in boca and not _is_scale(boca["escala"]):
         errores.append(
             f"La escala de la boca de la pose {nombre} debe ser un número mayor que 0"
+        )
+    if _is_point(boca) and "rotacion" in boca and not _is_rotation(boca["rotacion"]):
+        errores.append(
+            f"La rotación de la boca de la pose {nombre} debe estar entre"
+            f" -{ROTACION_MAXIMA} y {ROTACION_MAXIMA} grados"
+        )
+    if _is_point(boca) and "escala_x" in boca and not _is_positive(boca["escala_x"]):
+        errores.append(
+            f"La escala_x de la boca de la pose {nombre} debe ser un número mayor que 0"
         )
     if "reposo" in pose:
         reposo = pose["reposo"]

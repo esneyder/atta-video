@@ -2,7 +2,7 @@
 
 import math
 
-from atta_video.personaje import BOCAS, SILENCIO
+from atta_video.personaje import BOCAS, ROTACION_MAXIMA, SILENCIO
 
 INICIO_PARPADEO = 2.0
 PERIODO_PARPADEO = 4.0
@@ -83,6 +83,41 @@ def _escala(encontrada):
             "un número mayor que 0; corrige personaje.json"
         )
     return valor
+
+
+def _numero_de_pose(encontrada, parte, campo, defecto, sujeto, condicion, requisito):
+    """Optional number `campo` of the pose's `parte` point, or `defecto`."""
+    punto = encontrada.get(parte)
+    if not isinstance(punto, dict) or campo not in punto:
+        return defecto
+    valor = punto[campo]
+    # Huge ints cannot go through math.isfinite (OverflowError).
+    if (
+        isinstance(valor, bool)
+        or not isinstance(valor, (int, float))
+        or (isinstance(valor, float) and not math.isfinite(valor))
+        or not condicion(valor)
+    ):
+        raise ValueError(
+            f"{sujeto} de la pose {encontrada['nombre']} {requisito}; "
+            "corrige personaje.json"
+        )
+    return valor
+
+
+def _rotacion(encontrada, parte, sujeto):
+    return _numero_de_pose(
+        encontrada, parte, "rotacion", 0, sujeto,
+        lambda v: -ROTACION_MAXIMA <= v <= ROTACION_MAXIMA,
+        f"debe estar entre -{ROTACION_MAXIMA} y {ROTACION_MAXIMA} grados",
+    )
+
+
+def _escala_x(encontrada):
+    return _numero_de_pose(
+        encontrada, "boca", "escala_x", 1, "La escala_x de la boca",
+        lambda v: v > 0, "debe ser un número mayor que 0",
+    )
 
 
 def _reposo(encontrada):
@@ -205,6 +240,9 @@ def cuadro(personaje, escena, t):
     cruda = _pose_cruda(personaje, nombre_pose)
     pose = _buscar_pose(cruda)
     escala = _escala(cruda)
+    rotacion = _rotacion(cruda, "boca", "La rotación de la boca")
+    escala_x = _escala_x(cruda)
+    ojos_rotacion = _rotacion(cruda, "ojos", "La rotación de los ojos")
     reposo = _reposo(cruda)
     parpadea = _parpadea(cruda)
     de_pose = _bocas_pose(cruda)
@@ -238,6 +276,9 @@ def cuadro(personaje, escena, t):
         "pose": pose,
         "boca": boca,
         "escala": escala,
+        "rotacion": rotacion,
+        "escala_x": escala_x,
+        "ojos_rotacion": ojos_rotacion,
         "ojos": (
             cerrados if parpadea and _ojos_cerrados(t, duracion) else None
         ),

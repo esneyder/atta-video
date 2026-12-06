@@ -367,6 +367,29 @@ class PersonajeTest(unittest.TestCase):
                     "La escala de la boca de la pose piensa debe ser un número mayor que 0"
                 ])
 
+    def _boca_con(self, campo, valor):
+        data = datos([pose("inclinada")])
+        data["poses"][0]["boca"] = {"x": 7, "y": 9, campo: valor}
+        crear(self.base, data)
+
+    def test_enteros_enormes_se_rechazan_sin_desbordar(self):
+        # json.loads refuses 5000-digit ints, so this goes through the check.
+        from atta_video.personaje import _check_pose
+        casos = (
+            ("rotacion", 1, "La rotación de la boca de la pose inclinada"
+             " debe estar entre -45 y 45 grados"),
+            ("rotacion", -1, "La rotación de la boca de la pose inclinada"
+             " debe estar entre -45 y 45 grados"),
+            ("escala_x", -1, "La escala_x de la boca de la pose inclinada"
+             " debe ser un número mayor que 0"),
+        )
+        for campo, signo, mensaje in casos:
+            errores = []
+            boca = {"x": 7, "y": 9, campo: signo * 10 ** 5000}
+            _check_pose(self.base, {"nombre": "inclinada", "boca": boca,
+                                    "ojos": {"x": 1, "y": 1}}, errores)
+            self.assertIn(mensaje, errores)
+
     def test_rotacion_y_escala_x_validas_pasan(self):
         for rot in (-45, 45, 0, -8, 44.9999):
             with self.subTest(rot=rot):
@@ -380,12 +403,10 @@ class PersonajeTest(unittest.TestCase):
 
     def test_rotacion_invalida_mensaje_y_codigo_1(self):
         malos = (-45.0001, 45.0001, 46, "8", True, None,
-                 float("nan"), float("inf"), 10 ** 5000)
+                 float("nan"), float("inf"))
         for i, malo in enumerate(malos):
             with self.subTest(i=i):
-                data = datos([pose("inclinada")])
-                data["poses"][0]["boca"] = {"x": 7, "y": 9, "rotacion": malo}
-                crear(self.base, data)
+                self._boca_con("rotacion", malo)
                 self.assertEqual(self.errores(), [
                     "La rotación de la boca de la pose inclinada debe estar"
                     " entre -45 y 45 grados"
@@ -393,13 +414,10 @@ class PersonajeTest(unittest.TestCase):
                 self.assertEqual(self.validar()[0], 1)
 
     def test_escala_x_invalida_mensaje_y_codigo_1(self):
-        malos = (0, -1, "0.9", True, None, float("nan"), float("inf"),
-                 -(10 ** 5000))
+        malos = (0, -1, "0.9", True, None, float("nan"), float("inf"))
         for i, malo in enumerate(malos):
             with self.subTest(i=i):
-                data = datos([pose("inclinada")])
-                data["poses"][0]["boca"] = {"x": 7, "y": 9, "escala_x": malo}
-                crear(self.base, data)
+                self._boca_con("escala_x", malo)
                 self.assertEqual(self.errores(), [
                     "La escala_x de la boca de la pose inclinada debe ser un"
                     " número mayor que 0"
