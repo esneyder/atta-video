@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from decimal import Decimal
 from unittest import mock
 
 from atta_video import video_armar
@@ -463,12 +464,18 @@ class Feliz(Base):
                 self.html())
         ]
 
+    def subs_crudos(self):
+        return re.findall(
+            r'<div[^>]*data-role="subtitulo"[^>]*data-start="([\d.]+)"'
+            r'[^>]*data-duration="([\d.]+)"[^>]*>(.*?)</div>',
+            self.html())
+
     def trozos(self):
-        """Plain chunk texts in order (consecutive equal texts are one chunk)."""
+        """Plain chunk texts in order; a chunk starts where its first word is active."""
         salida = []
         for _, _, c in self.subs():
             texto = re.sub(r"</?span[^>]*>", "", c)
-            if not salida or salida[-1] != texto:
+            if not salida or c.startswith("<span"):
                 salida.append(texto)
         return salida
 
@@ -508,7 +515,35 @@ class Feliz(Base):
         self.escena_texto("Hola, soy Atta. Soy una".split())
         subs = self.subs()[:-1]
         for (i, d, _), (j, _, _) in zip(subs, subs[1:]):
-            self.assertAlmostEqual(i + d, j, places=2)
+            self.assertAlmostEqual(i + d, j, places=6)
+
+    def test_subtitulos_tiempos_redondeados_encajan_exactos(self):
+        self.escena(1, palabras=[
+            {"palabra": "Hola", "inicio": 0.1004, "fin": 0.2},
+            {"palabra": "mundo", "inicio": 0.3016, "fin": 0.5},
+        ])
+        self.armar()
+        (i1, d1, _), (i2, _, _) = self.subs_crudos()[:2]
+        self.assertEqual(Decimal(i1) + Decimal(d1), Decimal(i2))
+
+    def test_subtitulos_palabra_de_duracion_cero_se_ve(self):
+        self.escena(1, palabras=[
+            {"palabra": "Hola.", "inicio": 0.1, "fin": 0.1},
+            {"palabra": "soy", "inicio": 0.1, "fin": 0.5},
+        ])
+        code, _, _ = self.armar()
+        self.assertEqual(code, 0)
+        self.assertEqual(self.trozos(), ["Hola.", "soy", "adiós"])
+        subs = self.subs()
+        self.assertEqual(len(subs), 3)
+        for _, dur, _ in subs:
+            self.assertGreaterEqual(dur, 0.04 - 1e-9)
+        for (i, d, _), (j, _, _) in zip(subs, subs[1:]):
+            self.assertLessEqual(i + d, j + 1e-9)
+
+    def test_subtitulos_textos_iguales_son_trozos_distintos(self):
+        self.escena_texto(["Sí.", "Sí."])
+        self.assertEqual(self.trozos(), ["Sí.", "Sí.", "adiós"])
 
     def test_subtitulo_dura_hasta_el_inicio_de_la_siguiente(self):
         self.escena(1, palabras=[
@@ -526,6 +561,11 @@ class Feliz(Base):
         self.assertEqual(self.trozos(), ["a" * 28, "b"] + ["adiós"])
         self.escena_texto(["a" * 28])
         self.assertEqual(self.trozos(), ["a" * 28] + ["adiós"])
+        self.escena_texto(["a" * 13, "b" * 14, "c"])
+        self.assertEqual(self.trozos(),
+                         ["a" * 13 + " " + "b" * 14, "c", "adiós"])
+        self.escena_texto(["a" * 13, "b" * 15])
+        self.assertEqual(self.trozos(), ["a" * 13, "b" * 15, "adiós"])
 
     def test_subtitulos_palabra_larga_ocupa_su_trozo(self):
         self.escena_texto(["Hola", "a" * 40, "mundo"])
