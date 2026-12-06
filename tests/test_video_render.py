@@ -447,5 +447,111 @@ class Cli(Base):
         self.assertIn("No existe la carpeta de video", err)
 
 
+MENSAJE_FORMATO = (
+    'formato de config.json debe ser "vertical", "horizontal" o "cuadrado"\n'
+)
+
+
+class Formato(Base):
+    def config(self, texto):
+        with open("videos/demo/config.json", "w", encoding="utf-8") as f:
+            f.write(texto if isinstance(texto, str) else json.dumps(texto))
+
+    def salidas(self):
+        salida = "videos/demo/out"
+        return sorted(os.listdir(salida)) if os.path.isdir(salida) else []
+
+    def test_horizontal_y_cuadrado_cambian_el_nombre_y_la_medida(self):
+        casos = (
+            ("horizontal", 1920, 1080, "-horizontal"),
+            ("cuadrado", 1080, 1080, "-cuadrado"),
+        )
+        for formato, ancho, alto, sufijo in casos:
+            with self.subTest(formato=formato):
+                self.armar()
+                self.config({"personaje": "luna", "formato": formato})
+                code, out, err = self.correr(
+                    Simulado(probe=probe_json(ancho, alto))
+                )
+                self.assertEqual((code, err), (0, ""))
+                self.assertEqual(
+                    out,
+                    f"Video listo: videos/demo/out/demo{sufijo}.mp4"
+                    " (12.4 s)\n",
+                )
+                self.assertEqual(self.salidas(), [f"demo{sufijo}.mp4"])
+                os.remove(f"videos/demo/out/demo{sufijo}.mp4")
+
+    def test_medida_de_otro_formato_no_publica(self):
+        self.armar()
+        self.config({"personaje": "luna", "formato": "horizontal"})
+        code, out, err = self.correr(Simulado(probe=probe_json(1080, 1920)))
+        self.assertEqual((code, out), (1, ""))
+        self.assertIn("1080×1920", err)
+        self.assertIn("se esperaba 1920×1080", err)
+        self.assertEqual(self.salidas(), [])
+
+    def test_vertical_rechaza_un_video_horizontal(self):
+        self.armar()
+        self.config({"personaje": "luna", "formato": "vertical"})
+        code, out, err = self.correr(Simulado(probe=probe_json(1920, 1080)))
+        self.assertEqual((code, out), (1, ""))
+        self.assertIn("se esperaba 1080×1920", err)
+        self.assertEqual(self.salidas(), [])
+
+    def test_no_toca_el_mp4_de_otro_formato_y_sobrescribe_el_propio(self):
+        self.armar()
+        self.config({"personaje": "luna", "formato": "horizontal"})
+        os.makedirs("videos/demo/out")
+        for nombre in ("demo.mp4", "demo-horizontal.mp4"):
+            with open(f"videos/demo/out/{nombre}", "wb") as f:
+                f.write(b"viejo")
+        code, _, _ = self.correr(Simulado(probe=probe_json(1920, 1080)))
+        self.assertEqual(code, 0)
+        with open("videos/demo/out/demo.mp4", "rb") as f:
+            self.assertEqual(f.read(), b"viejo")
+        with open("videos/demo/out/demo-horizontal.mp4", "rb") as f:
+            self.assertEqual(f.read(), b"final")
+        self.assertEqual(self.salidas(), ["demo-horizontal.mp4", "demo.mp4"])
+
+    def test_config_ausente_ilegible_o_sin_formato_es_vertical(self):
+        casos = (None, "{", "[]", "null", '"x"', '{"personaje": "luna"}')
+        for texto in casos:
+            with self.subTest(config=texto):
+                self.armar()
+                if os.path.exists("videos/demo/config.json"):
+                    os.remove("videos/demo/config.json")
+                if texto is not None:
+                    self.config(texto)
+                code, out, err = self.correr(Simulado())
+                self.assertEqual((code, err), (0, ""))
+                self.assertEqual(
+                    out, "Video listo: videos/demo/out/demo.mp4 (12.4 s)\n"
+                )
+                os.remove("videos/demo/out/demo.mp4")
+
+    def test_config_binaria_o_directorio_es_vertical(self):
+        self.armar()
+        with open("videos/demo/config.json", "wb") as f:
+            f.write(b"\xff\xfe\x00")
+        code, _, err = self.correr(Simulado())
+        self.assertEqual((code, err), (0, ""))
+        os.remove("videos/demo/config.json")
+        os.mkdir("videos/demo/config.json")
+        code, _, err = self.correr(Simulado())
+        self.assertEqual((code, err), (0, ""))
+
+    def test_formato_invalido_no_ejecuta_nada(self):
+        for valor in ("panorámico", None, 5, "Horizontal", "", []):
+            with self.subTest(valor=valor):
+                self.armar()
+                self.config({"personaje": "luna", "formato": valor})
+                sim = Simulado()
+                code, out, err = self.correr(sim)
+                self.assertEqual((code, out, err), (1, "", MENSAJE_FORMATO))
+                self.assertEqual(sim.llamadas, [])
+                self.assertEqual(self.salidas(), [])
+
+
 if __name__ == "__main__":
     unittest.main()
