@@ -567,6 +567,16 @@ def _build_parser():
     voz.add_argument(
         "carpeta", help="Carpeta del video, por ejemplo videos/demo."
     )
+    voz.add_argument(
+        "--escena",
+        type=int,
+        action="append",
+        metavar="N",
+        dest="escena",
+        default=None,
+        help="Genera solo la escena N (se puede repetir); cada escena"
+        " cuesta voz. Las demás no se tocan.",
+    )
     bocas_help = "Genera la línea de tiempo de bocas de cada escena."
     bocas = video_cmds.add_parser(
         "bocas",
@@ -577,7 +587,11 @@ def _build_parser():
     bocas.add_argument(
         "carpeta", help="Carpeta del video, por ejemplo videos/demo."
     )
-    armar_help = "Arma index.html con el personaje, los subtítulos y la música."
+    armar_help = (
+        "Arma index.html con el personaje, los subtítulos y la música. El"
+        ' campo "formato" de config.json elige vertical (por defecto),'
+        " horizontal o cuadrado."
+    )
     armar = video_cmds.add_parser(
         "armar",
         help=armar_help,
@@ -587,7 +601,12 @@ def _build_parser():
     armar.add_argument(
         "carpeta", help="Carpeta del video, por ejemplo videos/demo."
     )
-    render_help = "Exporta out/<nombre>.mp4 en 1080×1920 con audio normalizado."
+    render_help = (
+        "Exporta el mp4 con audio normalizado según el campo \"formato\" de"
+        " config.json: out/<nombre>.mp4 en 1080×1920 (vertical, por defecto),"
+        " out/<nombre>-horizontal.mp4 en 1920×1080 u"
+        " out/<nombre>-cuadrado.mp4 en 1080×1080."
+    )
     render = video_cmds.add_parser(
         "render",
         help=render_help,
@@ -795,7 +814,7 @@ def main(argv=None):
     elif args.group == "video" and getattr(args, "command", None) == "nuevo":
         return video_nuevo(args.nombre, args.personaje)
     elif args.group == "video" and getattr(args, "command", None) == "voz":
-        return video_voz(args.carpeta)
+        return video_voz(args.carpeta, args.escena)
     elif args.group == "video" and getattr(args, "command", None) == "bocas":
         return video_bocas(args.carpeta)
     elif args.group == "video" and getattr(args, "command", None) == "armar":

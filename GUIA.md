@@ -1,10 +1,11 @@
 # Guía paso a paso: tu video con un personaje que habla
 
-Con `atta-video` haces un video vertical (1080×1920, formato de redes) en el que
-un personaje tuyo habla con voz, mueve la boca al ritmo de lo que dice y lleva
-subtítulos por trozos de frase, con la palabra que se dice resaltada. Esta guía
-es para quien no programa: cada paso dice qué escribir en la Terminal y qué
-deberías ver.
+Con `atta-video` haces un video en el que un personaje tuyo habla con voz,
+mueve la boca al ritmo de lo que dice y lleva subtítulos por trozos de frase,
+con la palabra que se dice resaltada. Por defecto es vertical (1080×1920,
+formato de redes); con `formato` en `config.json` también puede ser
+horizontal o cuadrado. Esta guía es para quien no programa: cada paso dice qué
+escribir en la Terminal y qué deberías ver.
 
 > **Cómo leer los comandos:** copia cada línea en la Terminal tal cual y pulsa
 > Enter. Donde veas `luna` (el personaje) o `demo` (el video), puedes poner tus
@@ -96,6 +97,8 @@ Lo normal es combinar: la pose sale de A o B, y las bocas de C o D.
 
 1. Pide o exporta la pose **sin boca**, en SVG. Si el video es vertical, lo
    ideal es un lienzo de 1080×1920 con el personaje ya ubicado y su fondo.
+   Mejor aún: deja la pose con fondo transparente y pon el color en `"fondo"`
+   de `config.json`; así, al moverse el personaje, no se ven esquinas.
 2. Cópiala a `personajes/luna/poses/` (por ejemplo `frente.svg`).
 3. Abre `personajes/luna/personaje.json` con un editor de texto y, en la pose,
    cambia `"archivo"` por la ruta de tu imagen (`"poses/frente.svg"`).
@@ -248,11 +251,15 @@ Consejos: frases cortas, 3 a 6 escenas, unos 10 segundos por escena.
 | `voz` | El id de la voz en ElevenLabs (en ElevenLabs: tu voz → *Copy voice ID*). Si no lo pones, se usa la voz del personaje |
 | `color_acento` | El color con que se resalta la palabra que se está diciendo |
 | `velocidad` | Opcional. El ritmo de la voz de ElevenLabs en este video: un número entre `0.7` (más lenta) y `1.2` (más rápida); `1` es la normal. La voz local la ignora. Si la cambias, repite `voz`, `bocas`, `armar` y `render` |
+| `formato` | Opcional. El tamaño del video: `"vertical"` (por defecto, 1080×1920, sale como `out/<nombre>.mp4`), `"horizontal"` (1920×1080, el personaje a la izquierda, la imagen de apoyo a la derecha y los subtítulos abajo, sale como `out/<nombre>-horizontal.mp4`) o `"cuadrado"` (1080×1080, sale como `out/<nombre>-cuadrado.mp4`). Cualquier otro valor es un error: `formato de config.json debe ser "vertical", "horizontal" o "cuadrado"`. En horizontal y cuadrado cada trozo de subtítulo admite como mucho 28 caracteres: una corrección más larga hace fallar `armar` con un error que nombra la escena. Después de cambiarlo, repite `armar` y `render` |
+| `fondo` | Opcional. El color del cuadro detrás del personaje (`#RGB` o `#RRGGBB`); si falta, `#1a1a1a`. Úsalo con una pose transparente. Un valor no válido es un error |
+| `color_subtitulos` | Opcional. El color del texto de los subtítulos (`#RGB` o `#RRGGBB`); si falta, blanco. Con un color oscuro el contorno pasa a blanco; con uno claro sigue oscuro. Úsalo con un `fondo` claro. Un valor no válido es un error |
 | `movimiento` | Opcional. `true` (por defecto) hace que el personaje respire, se balancee y rebote al empezar cada trozo de subtítulo; `false` lo deja quieto, como antes. Cualquier otro valor es un error: usa `true` o `false`, o quita la clave |
+| `bocas` | Opcional. `"texto"` (por defecto) deduce las bocas del texto; `"audio"` las calcula del audio con Rhubarb (`rhubarb` opcional: en el PATH o en `ATTA_RHUBARB`, versión 1.14.0 desde https://github.com/DanielSWolf/rhubarb-lip-sync/releases; necesita también `ffmpeg`). Sin `rhubarb` verás `Falta rhubarb: …`; cualquier otro valor da `bocas de config.json debe ser "texto" o "audio"`. Si la cambias, repite `bocas`, `armar` y `render` |
 | `apertura_por_volumen` | Opcional. `true` (por defecto) abre la boca más o menos según el volumen de la voz de cada escena (entre el 85 % y el 115 % de alto; no afecta a `mbp`, `silencio`, `r` ni al reposo de la pose); `false` deja las bocas como antes. Cualquier otro valor es un error: usa `true` o `false`, o quita la clave |
 | `reducir_ruido` | Opcional. `true` limpia el ruido de fondo del audio al ejecutar `video render` (útil si la voz de ElevenLabs trae ruido en las pausas); `false` o sin la clave (por defecto) no lo toca. No cambia los mp3 de `voz/`. Cualquier otro valor es un error: usa `true` o `false`, o quita la clave |
-| `correcciones` | Opcional. Las palabras que la voz escribe mal, con la palabra mal escrita como clave (una sola palabra, sin espacios) y la corrección como texto, por ejemplo `{"Yata": "Atta"}`. Una clave con espacios no cambia nada. Se aplican al armar el video y no cambian los archivos de `voz/`. Si dos claves coinciden con la misma palabra, gana la más larga. Un valor vacío (`""`) borra la palabra del subtítulo sin mover los tiempos de las demás. Una corrección de más de 28 caracteres ocupa sola un trozo y puede salir cortada |
-| `escenas` | Opcional. La pose y la imagen de apoyo de cada escena, por número de escena. Las escenas sin entrada usan la primera pose del personaje y no muestran imagen |
+| `correcciones` | Opcional. Las palabras que la voz escribe mal, con la palabra mal escrita como clave (una sola palabra, sin espacios) y la corrección como texto, por ejemplo `{"Yata": "Atta"}`. Una clave con espacios no cambia nada. Se aplican al armar el video y no cambian los archivos de `voz/`. Si dos claves coinciden con la misma palabra, gana la más larga. Un valor vacío (`""`) borra la palabra del subtítulo sin mover los tiempos de las demás. En vertical, una corrección de más de 28 caracteres ocupa sola un trozo y puede salir cortada; en horizontal y cuadrado `armar` falla con un error, que se resuelve acortando la corrección o el guion, o usando `"formato": "vertical"` |
+| `escenas` | Opcional. La pose (`"pose"`), el gesto (`"gesto"`, poses que alternan) y la imagen de apoyo (`"imagen"`) de cada escena, por número de escena. Una escena usa `"pose"` o `"gesto"`, no ambos. Las escenas sin entrada usan la primera pose del personaje y no muestran imagen |
 
 Por ejemplo, para que la escena 3 use la pose `saluda`:
 
@@ -272,6 +279,16 @@ en la misma escena:
 { "personaje": "luna", "escenas": { "2": { "imagen": "apoyo/bandeja.png" } } }
 ```
 
+Para que el personaje alterne poses dentro de una escena, usa `gesto` en lugar
+de `pose`. `"gesto"` es una lista de al menos 2 poses que alternan en orden (la
+última vuelve a la primera). `"cada"` son los segundos que dura cada pose, de
+`0.1` a `2` (`0.5` si lo omites). No se combina con `"pose"` en la misma
+escena; sí con `"imagen"`:
+
+```json
+{ "personaje": "luna", "escenas": { "1": { "gesto": ["saluda", "saluda-2"], "cada": 0.4 } } }
+```
+
 ## Paso 3. La voz y el movimiento de la boca
 
 ```bash
@@ -282,11 +299,24 @@ atta-video video bocas videos/demo
 Debes ver `Voz: ElevenLabs (…) — 3 escenas` y `Bocas: 3 escenas`. Sin clave de
 ElevenLabs se usa la voz del Mac.
 
+Para que la boca siga el audio y no el texto, pon `"bocas": "audio"` en
+`config.json` e instala `rhubarb` (opcional, versión 1.14.0 desde
+https://github.com/DanielSWolf/rhubarb-lip-sync/releases; déjalo en el PATH o
+define `ATTA_RHUBARB`). Este modo también necesita `ffmpeg`. Si falta
+`rhubarb` verás `Falta rhubarb: …` y no se escribe nada; si `bocas` no es
+`"texto"` ni `"audio"`, verás `bocas de config.json debe ser "texto" o "audio"`.
+
 - Si un nombre se pronuncia mal, escríbelo como se dice en `guion.md` (por
   ejemplo `Áta`) y repite este paso.
 - Si aparece `Escena 2: la voz dice 82% del guion`, escucha esa escena: la voz
   se saltó o cambió palabras.
 - Cada vez que cambies el guion o la voz, repite este paso y el siguiente.
+- Si solo cambiaste algunas escenas, regenera solo esas y no pagues la voz de
+  todas: `atta-video video voz videos/demo --escena 2` o
+  `atta-video video voz videos/demo --escena 2 --escena 5`. Debes ver
+  `Voz: ElevenLabs (…) — 1 escena` (o `2 escenas`). Si la escena no existe
+  (`La escena 9 no existe en guion.md: usa un número entre 1 y 6`), el comando
+  termina sin generar nada.
 
 ## Paso 4. Armar y exportar
 
@@ -327,9 +357,6 @@ veces quieras.
 
 ## Lo que todavía no hace
 
-- Una pose por escena, no por frase: el personaje no cambia de postura a mitad
-  de una escena.
-- No muestra imágenes de apoyo (capturas, fotos) por escena.
 - Solo español y solo Mac.
 
 Para el detalle técnico de cada comando, mira el [README](README.md).

@@ -20,11 +20,13 @@ imprime una línea por dependencia, en este orden: `✓ <nombre>` si está o
 | `hyperframes` | `hyperframes` en el PATH | `npm install -g hyperframes@0.10.11` (paquete oficial, versión fijada) |
 | `voz local` | `say` y la voz Paulina o Mónica en `say -v ?` | Ajustes del Sistema > Accesibilidad > Contenido hablado > Voz del sistema |
 | `ELEVENLABS_API_KEY` | que la variable exista y no esté vacía (opcional) | `export ELEVENLABS_API_KEY=<tu clave>` |
+| `rhubarb` | `rhubarb` en el PATH o el archivo ejecutable de `ATTA_RHUBARB` (opcional; solo para `"bocas": "audio"`) | descarga la versión 1.14.0 desde https://github.com/DanielSWolf/rhubarb-lip-sync/releases y deja `rhubarb` en el PATH o define `ATTA_RHUBARB` |
 
 La última línea es `Todo listo.` y el código de salida 0 cuando están las
 cinco obligatorias; si falta alguna, `Faltan dependencias obligatorias: <n>.`
 y código 1. `ELEVENLABS_API_KEY` es opcional (sin ella se usa la voz local) y
-su valor nunca se muestra: `doctor` solo mira si existe.
+su valor nunca se muestra: `doctor` solo mira si existe. `rhubarb` también es
+opcional: su ausencia no cambia el código de salida.
 
 ### Instalar lo que falta (macOS)
 
@@ -76,6 +78,18 @@ Genera, para cada `## Escena N` de `guion.md`, `videos/demo/voz/escena-N.mp3`
 y `videos/demo/voz/escena-N.json` con
 `{"texto", "motor", "palabras": [{"palabra", "inicio", "fin"}]}` (tiempos en
 segundos). Volver a ejecutarlo reemplaza los archivos.
+
+Para regenerar solo algunas escenas (cada una cuesta voz), usa `--escena N`;
+se puede repetir y los demás archivos de `voz/` no se tocan:
+
+```
+atta-video video voz videos/demo --escena 2
+atta-video video voz videos/demo --escena 2 --escena 5
+```
+
+Imprime `Voz: ElevenLabs (<id>) — 1 escena` (cuenta solo las escenas pedidas).
+Si la escena no existe, termina con código 1 sin generar nada ni llamar a
+ElevenLabs: `La escena 9 no existe en guion.md: usa un número entre 1 y 6`.
 
 - Con `ELEVENLABS_API_KEY` en el entorno usa ElevenLabs (modelo multilingüe)
   e imprime `Voz: ElevenLabs (<id>) — 3 escenas`. `motor` vale `elevenlabs`.
@@ -140,6 +154,20 @@ la escena y `boca` es una de `r`, `A`, `E`, `I`, `O`, `U`, `mbp`, `FV`, `L`,
   videos/demo` y termina con código 1. Si algún `escena-N.json` no se puede
   usar, no escribe ningún archivo.
 - Volver a ejecutarlo reemplaza los `.bocas.json` con el mismo resultado.
+- `"bocas": "texto"` en `config.json` (o sin la clave) deduce las bocas del
+  texto, como se describe arriba. Con `"bocas": "audio"` analiza el audio de
+  cada escena (`voz/escena-N.mp3`) con
+  [Rhubarb Lip Sync](https://github.com/DanielSWolf/rhubarb-lip-sync/releases)
+  1.14.0 (`--recognizer phonetic`, sin depender del idioma). `rhubarb` es
+  opcional: se busca en el PATH o en la ruta de `ATTA_RHUBARB` (si está
+  definida, solo vale esa ruta). El modo audio también necesita `ffmpeg`.
+  El archivo tiene el mismo formato y solo las 11 bocas de siempre: A→`mbp`,
+  B→`S`, C→`E`, D→`A`, E→`O`, F→`U`, G→`FV`, H→`L`, X→`silencio`.
+- Errores, todos con código 1 y sin escribir nada: sin `rhubarb`,
+  `Falta rhubarb: instálalo desde
+  https://github.com/DanielSWolf/rhubarb-lip-sync/releases (versión 1.14.0) o
+  define ATTA_RHUBARB`; con otro valor, `bocas de config.json debe ser "texto"
+  o "audio"`.
 
 ## Armar el video
 
@@ -168,6 +196,26 @@ hasta el fin de su última palabra más 0,5 s.
 - Color de acento: la palabra en curso dentro del trozo usa `"color_acento"`
   de `config.json` (`#RGB` o `#RRGGBB`); si falta, `#FFD400`. Un valor no
   válido es un error.
+- Formato: `"formato"` en `config.json` elige el tamaño del video:
+  `"vertical"` (por defecto, 1080×1920, `out/<nombre>.mp4`), `"horizontal"`
+  (1920×1080, el personaje a la izquierda, la imagen de apoyo a la derecha y
+  los subtítulos abajo, `out/<nombre>-horizontal.mp4`) o `"cuadrado"`
+  (1080×1080, `out/<nombre>-cuadrado.mp4`). Otro valor es un error:
+  `formato de config.json debe ser "vertical", "horizontal" o "cuadrado"`.
+  En horizontal y cuadrado la banda de subtítulos guarda sitio para tres
+  líneas y cada trozo admite como mucho 28 caracteres: una corrección o una
+  palabra más larga hace fallar `video armar` con un error que nombra la
+  escena, para que el texto no tape al personaje.
+- Color de los subtítulos: el texto base de los subtítulos (blanco por
+  defecto) usa `"color_subtitulos"` de `config.json` (`#RGB` o `#RRGGBB`). Con
+  un color oscuro (luminancia relativa menor que 0,5) el contorno pasa a
+  blanco para que se lea sobre un fondo claro; con uno claro se queda oscuro.
+  Si falta, el video sale igual que antes. Un valor no válido es un error.
+- Fondo: el color del cuadro detrás del personaje es `"fondo"` de
+  `config.json` (`#RGB` o `#RRGGBB`); si falta, `#1a1a1a`. Un valor no válido
+  es un error. Con el movimiento activo la pose debe ser transparente (sin
+  fondo propio) y el fondo va en `"fondo"`; si la pose trae su propio fondo,
+  al moverse se ven esquinas del color por defecto.
 - Movimiento: el personaje respira (su alto varía hasta un 1,5 % cada 3 s),
   se balancea (±1,5° cada 4 s) y rebota 12 px hacia arriba al empezar cada
   trozo de subtítulo. La pose, la boca y los ojos se mueven juntos. Está
@@ -198,15 +246,22 @@ hasta el fin de su última palabra más 0,5 s.
   espacios no cambia nada) y la corrección como texto, por ejemplo
   `{"Yata": "Atta"}`. Al armar, cada palabra que reconoció la voz y coincide
   con una clave (sin distinguir mayúsculas, palabra completa) se escribe con
-  la corrección y conserva su puntuación: «Yata.» pasa a «Atta.», pero
-  «Yatagán» no cambia. Los archivos de `voz/` no se modifican; quita la
+  la corrección: «Yata.» pasa a «Atta.», pero «Yatagán» no cambia. Los
+  signos que la palabra tiene pegados a la coincidencia por un borde se
+  conservan, salvo los que la corrección ya trae en ese mismo borde, que no
+  se repiten: con `{"Eres": "¿Eres"}`, tanto «Eres» como «¿Eres» dan
+  «¿Eres»; con `{"desarrollador": "desarrollador?"}`, «desarrollador?» se
+  queda en «desarrollador?». Los archivos de `voz/` no se modifican; quita la
   clave y vuelve a armar para recuperar el texto original. Un valor que no
   es texto es un error. Si dos claves coinciden con la misma palabra, gana
   la más larga (con `{"a": "X", "a-b": "Y"}`, «a-b» pasa a «Y»); entre
   claves iguales sin distinguir mayúsculas, la primera de `config.json`. Un
   valor vacío (`""`) borra la palabra del subtítulo; las demás palabras
-  conservan sus tiempos. Una corrección de más de 28 caracteres ocupa sola
-  un trozo del subtítulo y puede salir cortada en el video.
+  conservan sus tiempos. En vertical, una corrección de más de 28
+  caracteres ocupa sola un trozo del subtítulo y puede salir cortada en el
+  video; en horizontal y cuadrado `video armar` falla con un error, que se
+  resuelve acortando la corrección o el guion, o usando
+  `"formato": "vertical"`.
 - Música: si hay `videos/demo/musica.*` (varios: el primero por orden
   alfabético), suena con volumen 1.0 y baja a 0.15 mientras habla la voz. Sin
   ese archivo el video se arma sin música.
@@ -225,18 +280,26 @@ hasta el fin de su última palabra más 0,5 s.
 atta-video video render videos/demo
 ```
 
-Deja `videos/demo/out/demo.mp4` en 1080×1920 con el audio en AAC a 48 kHz y
-unos 192 kbps, con el volumen normalizado en dos pasadas (`loudnorm`: primero
-se mide y luego se aplica lo medido; el video se copia sin recodificar). Hay que ejecutar antes
+Deja `videos/demo/out/demo.mp4` con el audio en AAC a 48 kHz y unos 192 kbps,
+con el volumen normalizado en dos pasadas (`loudnorm`: primero se mide y
+luego se aplica lo medido), en 1080×1920
+(o `demo-horizontal.mp4` en 1920×1080 o `demo-cuadrado.mp4` en 1080×1080
+según el campo `formato` de `config.json`; los mp4 de otros formatos no se
+tocan)
+(el video se copia sin recodificar). Hay que ejecutar antes
 `video armar`. Pasos, en este orden, y se detiene en el primero que falle:
 
 1. `hyperframes check`.
 2. `hyperframes snapshot`.
 3. `hyperframes render` a un archivo temporal en `out/`; la resolución
-   1080×1920 la fija la composición que arma `video armar`.
+   la fija la composición que arma `video armar` según el formato.
 4. `ffmpeg` mide el volumen y después lo normaliza y exporta el audio en AAC.
-5. `ffprobe` comprueba que mide 1080×1920 y lee la duración.
-6. El resultado reemplaza `out/demo.mp4`.
+5. `ffprobe` comprueba que mide lo que pide el formato (1080×1920,
+   1920×1080 o 1080×1080) y lee la duración. Si no coincide, el error nombra
+   el formato de `config.json` y pide repetir `video armar` y `video render`.
+6. El resultado reemplaza `out/demo.mp4` (`out/demo-horizontal.mp4` o
+   `out/demo-cuadrado.mp4` con otro formato). Si `formato` no es válido,
+   termina con código 1 antes de ejecutar nada.
 
 - Éxito: `Video listo: videos/demo/out/demo.mp4 (12.4 s)`.
 - `reducir_ruido` (opcional en `config.json`, apagado por defecto): con
