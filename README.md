@@ -165,6 +165,20 @@ hasta el fin de su última palabra más 0,5 s.
   trozo de subtítulo. La pose, la boca y los ojos se mueven juntos. Está
   activo por defecto; `"movimiento": false` en `config.json` lo apaga y deja
   el video como antes. Cualquier otro valor es un error.
+- Gestos: en `"escenas"` de `config.json`, `"gesto"` es una lista de al menos
+  2 poses que alternan en orden durante la escena (la última vuelve a la
+  primera), por ejemplo `{"1": {"gesto": ["saluda", "saluda-2"], "cada": 0.4}}`.
+  `"cada"` son los segundos que dura cada pose, de 0,1 a 2 (0,5 si falta);
+  el primer cambio llega a los `cada` segundos del inicio de la escena. No se
+  combina con `"pose"` en la misma escena, y sí con `"imagen"` y con el
+  movimiento. La boca y los ojos siguen la pose visible en cada instante (su
+  punto, su escala y su `caja`); el punto de giro del movimiento sale de la
+  primera pose del gesto. Errores (código 1, sin escribir `index.html`):
+  - `El gesto de la escena 1 usa la pose baila, que no existe en el personaje hormiga. Poses: saluda, saluda-2`
+  - `El gesto de la escena 1 necesita al menos 2 poses`
+  - `"cada" del gesto de la escena 1 debe estar entre 0,1 y 2 segundos`
+  - `La escena 1 tiene "pose" y "gesto": usa solo uno`
+  - `El gesto de la escena 1 debe ser una lista de nombres de pose; corrígelo en config.json`
 - Correcciones: `"correcciones"` de `config.json` es un objeto con la palabra
   mal escrita como clave (una sola palabra, sin espacios; una clave con
   espacios no cambia nada) y la corrección como texto, por ejemplo
