@@ -135,7 +135,7 @@ atta-video video armar videos/demo
 
 Genera `videos/demo/index.html` (composición de HyperFrames) con tres capas:
 el personaje (la primera pose de `personaje.json`, con las bocas y los ojos
-cerrados que calcula `animacion.cuadro`), los subtítulos palabra por palabra y
+cerrados que calcula `animacion.cuadro`), los subtítulos por trozos de frase (hasta 28 caracteres, que terminan antes en `.`, `?`, `!` o `:`) y
 la música. Hay que ejecutar antes `video voz` y `video bocas`. Las escenas van
 una tras otra y cada una dura hasta el fin de su última palabra más 0,5 s.
 
@@ -143,7 +143,7 @@ una tras otra y cada una dura hasta el fin de su última palabra más 0,5 s.
   ojos cerrados y reposo) en `videos/demo/personaje/`, y `index.html` las
   usa con rutas `personaje/...`. HyperFrames no acepta rutas fuera de la
   carpeta del video. Volver a armar reemplaza esa copia.
-- Color de acento: la palabra en curso usa `"color_acento"` de `config.json`
+- Color de acento: la palabra en curso dentro del trozo usa `"color_acento"` de `config.json`
   (`#RGB` o `#RRGGBB`); si falta, `#FFD400`. Un valor no válido es un error.
 - Música: si hay `videos/demo/musica.*` (varios: el primero por orden
   alfabético), suena con volumen 1.0 y baja a 0.15 mientras habla la voz. Sin

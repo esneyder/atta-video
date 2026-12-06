@@ -487,7 +487,7 @@ class Feliz(Base):
                           .split())
         self.assertEqual(
             self.trozos(),
-            ["Hola, soy Atta.", "Soy una hormiga cortadora de", "hojas."])
+            ["Hola, soy Atta.", "Soy una hormiga cortadora de", "hojas.", "adiós"])
         for t in self.trozos():
             self.assertLessEqual(len(t), 28)
 
@@ -495,8 +495,8 @@ class Feliz(Base):
         palabras = "Hola, soy Atta. Soy una hormiga".split()
         self.escena_texto(palabras, color_acento="#0af")
         subs = self.subs()
-        self.assertEqual(len(subs), len(palabras))
-        for (_, _, c), palabra in zip(subs, palabras):
+        self.assertEqual(len(subs), len(palabras) + 1)
+        for (_, _, c), palabra in zip(subs[:-1], palabras):
             spans = re.findall(r'<span style="color:#0af">(.*?)</span>', c)
             self.assertEqual(spans, [palabra])
             self.assertEqual(c.count("<span"), 1)
@@ -506,7 +506,7 @@ class Feliz(Base):
 
     def test_subtitulos_el_trozo_cambia_con_la_primera_palabra(self):
         self.escena_texto("Hola, soy Atta. Soy una".split())
-        subs = self.subs()
+        subs = self.subs()[:-1]
         for (i, d, _), (j, _, _) in zip(subs, subs[1:]):
             self.assertAlmostEqual(i + d, j, places=2)
 
@@ -523,18 +523,18 @@ class Feliz(Base):
 
     def test_subtitulos_limite_de_28_caracteres(self):
         self.escena_texto(["a" * 28, "b"])
-        self.assertEqual(self.trozos(), ["a" * 28, "b"])
+        self.assertEqual(self.trozos(), ["a" * 28, "b"] + ["adiós"])
         self.escena_texto(["a" * 28])
-        self.assertEqual(self.trozos(), ["a" * 28])
+        self.assertEqual(self.trozos(), ["a" * 28] + ["adiós"])
 
     def test_subtitulos_palabra_larga_ocupa_su_trozo(self):
         self.escena_texto(["Hola", "a" * 40, "mundo"])
-        self.assertEqual(self.trozos(), ["Hola", "a" * 40, "mundo"])
+        self.assertEqual(self.trozos(), ["Hola", "a" * 40, "mundo"] + ["adiós"])
         self.assertIn("a" * 40, self.html())
 
     def test_subtitulos_los_dos_puntos_cierran_el_trozo(self):
         self.escena_texto(["Lista:", "uno"])
-        self.assertEqual(self.trozos(), ["Lista:", "uno"])
+        self.assertEqual(self.trozos(), ["Lista:", "uno"] + ["adiós"])
 
     def test_subtitulos_no_cruzan_escenas(self):
         self.escena(1, palabras=[{"palabra": "Hola", "inicio": 0.1, "fin": 0.5}])
@@ -544,14 +544,14 @@ class Feliz(Base):
 
     def test_subtitulos_palabras_vacias_no_cuentan(self):
         self.escena_texto(["Hola", "", "  ", "mundo"])
-        self.assertEqual(len(self.subs()), 2)
-        self.assertEqual(self.trozos(), ["Hola mundo"])
+        self.assertEqual(len(self.subs()), 3)
+        self.assertEqual(self.trozos(), ["Hola mundo"] + ["adiós"])
 
     def test_subtitulos_escena_sin_palabras(self):
         self.escena(1, palabras=[])
         code, _, _ = self.armar()
         self.assertEqual(code, 0)
-        self.assertEqual(self.trozos(), ["Hola mundo"])
+        self.assertEqual(self.trozos(), ["adiós"])
         self.assertEqual(len(re.findall(r'data-role="voz"', self.html())), 2)
 
     def test_subtitulos_ids_unicos(self):

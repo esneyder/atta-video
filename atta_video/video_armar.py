@@ -4,8 +4,9 @@ Joins three layers into `videos/<nombre>/index.html`:
 
 - character: the pose of the character plus the mouth and closed-eyes images
   that `animacion.cuadro` returns at every mouth change and blink;
-- subtitles: one word at a time, in the accent colour (`color_acento` in
-  `config.json`, `#RGB` or `#RRGGBB`, default `#FFD400`);
+- subtitles: phrase chunks of up to 28 characters, with the spoken word in the
+  accent colour (`color_acento` in `config.json`, `#RGB` or `#RRGGBB`,
+  default `#FFD400`);
 - music: `musica.*` of the video folder, lowered while the voice speaks.
 
 Scenes play one after another; each lasts the end of its last word plus a
@@ -32,6 +33,8 @@ from atta_video.video_bocas import Invalida, _numero, _validar, descubrir
 from atta_video.video_nuevo import _consejo, _err, _motivo, _mostrar
 from atta_video.video_voz import Fallo, _isdir, _isfile, _leer_config, _ruta
 
+LIMITE_TROZO = 28
+CIERRES = ".?!:"
 ACENTO_DEFECTO = "#FFD400"
 ACENTO_RE = re.compile(r"#(?:[0-9A-Fa-f]{3}|[0-9A-Fa-f]{6})", re.ASCII)
 COLA = 0.5
@@ -292,19 +295,49 @@ def _etiqueta_img(atributos, inicio, fin, pista):
     )
 
 
+def _trozos(palabras):
+    """Group non-empty words into chunks of at most LIMITE_TROZO characters."""
+    trozos = []
+    actual = []
+    for p in palabras:
+        if not p["palabra"].strip():
+            continue
+        if actual and len(" ".join(q["palabra"] for q in actual + [p])) > LIMITE_TROZO:
+            trozos.append(actual)
+            actual = []
+        actual.append(p)
+        if p["palabra"][-1] in CIERRES:
+            trozos.append(actual)
+            actual = []
+    if actual:
+        trozos.append(actual)
+    return trozos
+
+
 def _capa_subtitulos(escenas, acento):
     lineas = []
     for esc in escenas:
-        for p in esc["palabras"]:
+        trozos = _trozos(esc["palabras"])
+        todas = [p for trozo in trozos for p in trozo]
+        for k, p in enumerate(todas):
             inicio = esc["inicio"] + p["inicio"]
-            fin = esc["inicio"] + p["fin"]
+            if k + 1 < len(todas):
+                fin = esc["inicio"] + todas[k + 1]["inicio"]
+            else:
+                fin = esc["inicio"] + p["fin"]
             if fin - inicio < 0.001:
                 continue
+            trozo = next(t for t in trozos if any(q is p for q in t))
+            texto = " ".join(
+                f'<span style="color:{acento}">{_e(q["palabra"])}</span>'
+                if q is p
+                else _e(q["palabra"])
+                for q in trozo
+            )
             lineas.append(
                 '    <div id="{id}" class="clip subtitulo" data-role="subtitulo"'
                 f' data-start="{_n(inicio)}" data-duration="{_n(fin - inicio)}"'
-                f' data-track-index="3" style="color:{acento}">'
-                f"{_e(p['palabra'])}</div>"
+                f' data-track-index="3">{texto}</div>'
             )
     return lineas
 
