@@ -108,7 +108,8 @@ Formato = namedtuple(
     "nombre ancho alto sufijo subtitulo_abajo subtitulo_letra"
     " subtitulo_lineas trozo_max apoyo_arriba"
     " apoyo_alto_max apoyo_ancho_max separacion lado siempre"
-    " separacion_subtitulo holgura",
+    " separacion_subtitulo holgura derecha",
+    defaults=(False,),
 )
 FORMATOS = {
     "vertical": Formato(
@@ -138,6 +139,9 @@ FORMATOS = {
 }
 VERTICAL = FORMATOS["vertical"]
 AUSENTE = object()
+MENSAJE_LADO = (
+    'lado_personaje de config.json debe ser "izquierda" o "derecha"'
+)
 MENSAJE_FORMATO = (
     'formato de config.json debe ser "vertical", "horizontal" o "cuadrado"'
 )
@@ -200,6 +204,19 @@ def validar_formato(valor=AUSENTE):
     raise FormatoInvalido(MENSAJE_FORMATO)
 
 
+def validar_lado(valor=AUSENTE):
+    """The side of the character for the `lado_personaje` value of config.json.
+
+    Absent means `izquierda`; anything but the two exact strings raises
+    _Error with MENSAJE_LADO.
+    """
+    if valor is AUSENTE:
+        return "izquierda"
+    if isinstance(valor, str) and valor in ("izquierda", "derecha"):
+        return valor
+    raise _Error(MENSAJE_LADO)
+
+
 def _subtitulo_arriba(fmt):
     return (
         fmt.alto - fmt.subtitulo_abajo
@@ -213,14 +230,32 @@ def _libre_abajo(fmt):
     return _subtitulo_arriba(fmt) - fmt.separacion_subtitulo
 
 
+def _zona(fmt):
+    """Width of the character zone: with the support image beside it, what
+    is left of the frame after the image (`apoyo_ancho_max`, `separacion`
+    from the right edge) and a `separacion` gap; half the frame (960 px) by
+    default, less with a wider `apoyo_ancho`. The whole frame otherwise."""
+    if fmt.lado:
+        return fmt.ancho - fmt.apoyo_ancho_max - 2 * fmt.separacion
+    return fmt.ancho
+
+
 def _centro_x(fmt):
-    """Centre x of the character zone: the left half in horizontal."""
-    return fmt.ancho // 4 if fmt.lado else fmt.ancho / 2
+    """Centre x of the character zone: the left part in horizontal (the
+    right part with `fmt.derecha`); its width shrinks with `apoyo_ancho`."""
+    if fmt.lado and fmt.derecha:
+        return fmt.ancho - _zona(fmt) // 2
+    return _zona(fmt) // 2 if fmt.lado else fmt.ancho / 2
 
 
 def _centro_apoyo(fmt):
-    """Centre x of the support image: the right half in horizontal."""
-    return fmt.ancho * 3 // 4 if fmt.lado else fmt.ancho // 2
+    """Centre x of the support image: against the right margin in
+    horizontal (against the left margin with `fmt.derecha`)."""
+    if fmt.lado and fmt.derecha:
+        return fmt.separacion + fmt.apoyo_ancho_max // 2
+    if fmt.lado:
+        return fmt.ancho - fmt.separacion - fmt.apoyo_ancho_max // 2
+    return fmt.ancho // 2
 
 
 def _n(valor):
@@ -297,6 +332,36 @@ def _color_subtitulos(config):
             ' #RGB o #RRGGBB, por ejemplo "#1a1a1a", o quita la clave'
         )
     return valor
+
+
+APOYO_ANCHO_MAXIMO = 1200
+MENSAJE_APOYO_ANCHO = (
+    'apoyo_ancho de config.json debe ser un número entero entre {minimo} y'
+    ' {maximo} (solo con "formato": "horizontal")'
+)
+
+
+def _con_apoyo_ancho(config, fmt):
+    """`fmt` with the `apoyo_ancho` of config.json as its support width.
+
+    Optional; only for a format with the image beside the character. The
+    height cap stays: horizontal's already reaches the subtitle band. The
+    cap on the width (APOYO_ANCHO_MAXIMO) leaves the character a zone of at
+    least 640 px, and a 16:10 image stops growing at 1184 px (height cap).
+    """
+    if "apoyo_ancho" not in config:
+        return fmt
+    valor = config["apoyo_ancho"]
+    if (
+        not fmt.lado
+        or isinstance(valor, bool)
+        or not isinstance(valor, int)
+        or not fmt.apoyo_ancho_max <= valor <= APOYO_ANCHO_MAXIMO
+    ):
+        raise _Error(MENSAJE_APOYO_ANCHO.format(
+            minimo=FORMATOS["horizontal"].apoyo_ancho_max,
+            maximo=APOYO_ANCHO_MAXIMO))
+    return fmt._replace(apoyo_ancho_max=valor)
 
 
 def _luminancia(color):
@@ -934,7 +999,7 @@ def _colocar(region, libre, fmt=VERTICAL):
     """
     cx, cy, ancho, alto = region
     arriba, abajo = libre
-    zona = fmt.ancho / 2 if fmt.lado else fmt.ancho
+    zona = float(_zona(fmt))
     if not fmt.holgura:
         factor = min(zona / ancho, (abajo - arriba) / alto)
         return factor, cx, cy, (arriba + abajo) / 2
@@ -1597,6 +1662,11 @@ def video_armar(carpeta):
     try:
         config = _leer_config(carpeta)
         fmt = FORMATOS[validar_formato(config.get("formato", AUSENTE))]
+        if fmt.lado and validar_lado(
+            config.get("lado_personaje", AUSENTE)
+        ) == "derecha":
+            fmt = fmt._replace(derecha=True)
+        fmt = _con_apoyo_ancho(config, fmt)
         acento = _acento(config)
         fondo = _fondo(config)
         color_subtitulos = _color_subtitulos(config)
