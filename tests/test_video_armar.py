@@ -2408,6 +2408,56 @@ class Correcciones(Base):
         self.assertIn("Atta.", textos)
         self.assertNotIn("yata.", textos)
 
+    def test_no_duplica_el_signo_inicial(self):
+        textos = self.armado("¿Eres", correcciones={"Eres": "¿Eres"})
+        self.assertIn("¿Eres", textos)
+        self.assertNotIn("¿¿Eres", textos)
+
+    def test_anade_el_signo_inicial_de_la_correccion(self):
+        textos = self.armado("Eres", correcciones={"Eres": "¿Eres"})
+        self.assertIn("¿Eres", textos)
+
+    def test_no_duplica_el_signo_final(self):
+        textos = self.armado(
+            "desarrollador?", correcciones={"desarrollador": "desarrollador?"}
+        )
+        self.assertIn("desarrollador?", textos)
+        self.assertNotIn("desarrollador??", textos)
+
+    def test_clave_con_punto_no_cambia_la_palabra_con_signo(self):
+        textos = self.armado(
+            "desarrollador?", correcciones={"desarrollador.": "desarrollador?"}
+        )
+        self.assertIn("desarrollador?", textos)
+
+    def test_conserva_el_signo_final_de_la_palabra(self):
+        textos = self.armado("¿Eres?", correcciones={"Eres": "¿Eres"})
+        self.assertEqual(textos, {"¿Eres?"})
+
+    def test_ambos_signos_ya_vienen_en_la_correccion(self):
+        textos = self.armado("Eres?", correcciones={"Eres": "¿Eres?"})
+        self.assertEqual(textos, {"¿Eres?"})
+
+    def test_yata_con_punto_sigue_igual(self):
+        textos = self.armado("Yata.", correcciones={"Yata": "Atta"})
+        self.assertEqual(textos, {"Atta."})
+
+    def test_dos_coincidencias_en_la_misma_palabra(self):
+        textos = self.armado("Yata.Yata", correcciones={"Yata": "Atta"})
+        self.assertEqual(textos, {"Atta.Atta"})
+
+    def test_dos_coincidencias_con_signos_entre_ambas(self):
+        textos = self.armado("Eres?¿Eres", correcciones={"Eres": "¿Eres?"})
+        self.assertEqual(textos, {"¿Eres?¿Eres?"})
+
+    def test_no_duplica_el_signo_inicial_tras_otro_signo(self):
+        textos = self.armado("(¿Eres", correcciones={"Eres": "¿Eres"})
+        self.assertEqual(textos, {"(¿Eres"})
+
+    def test_no_duplica_el_signo_final_antes_de_otro_signo(self):
+        textos = self.armado("Eres?!", correcciones={"Eres": "Eres?"})
+        self.assertEqual(textos, {"Eres?!"})
+
     def test_solo_palabras_completas(self):
         textos = self.armado("Yatagán", "Yata", correcciones={"Yata": "Atta"})
         self.assertIn("Yatagán Atta", textos)

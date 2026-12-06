@@ -458,11 +458,41 @@ def _corregir(escenas, reemplazos):
     valores = [valor for _, valor in orden]
     for esc in escenas:
         esc["palabras"] = [
-            dict(p, reconocida=p["palabra"], palabra=patron.sub(
-                lambda m: valores[m.lastindex - 1], p["palabra"]
-            ))
+            dict(p, reconocida=p["palabra"],
+                 palabra=_sustituir(patron, valores, p["palabra"]))
             for p in esc["palabras"]
         ]
+
+
+def _sustituir(patron, valores, texto):
+    """Replace each match; punctuation the value already carries at an edge
+    is not written twice. Of the word's run of non-alphanumerics glued to an
+    edge of the match, the longest part next to the match that the value
+    already starts (left edge) or ends (right edge) with is dropped."""
+    salida = []
+    cursor = 0
+    for m in patron.finditer(texto):
+        valor = valores[m.lastindex - 1]
+        ini, fin = m.start(), m.end()
+        izq = ini
+        while izq > cursor and not texto[izq - 1].isalnum():
+            izq -= 1
+        der = fin
+        while der < len(texto) and not texto[der].isalnum():
+            der += 1
+        for corte in range(izq, ini):
+            if valor.startswith(texto[corte:ini]):
+                ini = corte
+                break
+        for corte in range(der, fin, -1):
+            if valor.endswith(texto[fin:corte]):
+                fin = corte
+                break
+        salida.append(texto[cursor:ini])
+        salida.append(valor)
+        cursor = fin
+    salida.append(texto[cursor:])
+    return "".join(salida)
 
 
 def _leer_json(ruta):
