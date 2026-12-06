@@ -168,7 +168,12 @@ hasta el fin de su última palabra más 0,5 s.
   la corrección y conserva su puntuación: «Yata.» pasa a «Atta.», pero
   «Yatagán» no cambia. Los archivos de `voz/` no se modifican; quita la
   clave y vuelve a armar para recuperar el texto original. Un valor que no
-  es texto es un error.
+  es texto es un error. Si dos claves coinciden con la misma palabra, gana
+  la más larga (con `{"a": "X", "a-b": "Y"}`, «a-b» pasa a «Y»); entre
+  claves iguales sin distinguir mayúsculas, la primera de `config.json`. Un
+  valor vacío (`""`) borra la palabra del subtítulo; las demás palabras
+  conservan sus tiempos. Una corrección de más de 28 caracteres ocupa sola
+  un trozo del subtítulo y puede salir cortada en el video.
 - Música: si hay `videos/demo/musica.*` (varios: el primero por orden
   alfabético), suena con volumen 1.0 y baja a 0.15 mientras habla la voz. Sin
   ese archivo el video se arma sin música.
