@@ -2683,3 +2683,208 @@ class BocasPorPose(Base):
         self.guardar_personaje()
         err = self.assertFalla("personajes/luna/personaje.json")
         self.assertIn("atta-video personaje validar personajes/luna", err)
+
+
+MENSAJE_APERTURA = (
+    'El "apertura_por_volumen" de config.json no es válido: usa true o false,'
+    " o quita la clave"
+)
+
+
+def audio(ruta, partes):
+    """Write an mp3 made of (seconds, volume) parts of a 220 Hz sine."""
+    os.makedirs(os.path.dirname(ruta), exist_ok=True)
+    entradas, filtros = [], []
+    for i, (segundos, volumen) in enumerate(partes):
+        fuente = (
+            f"sine=frequency=220:duration={segundos}" if volumen > 0
+            else f"anullsrc=r=44100:cl=mono:d={segundos}"
+        )
+        entradas += ["-f", "lavfi", "-i", fuente]
+        filtros.append(f"[{i}]volume={volumen}[a{i}]")
+    union = "".join(f"[a{i}]" for i in range(len(partes)))
+    filtros.append(f"{union}concat=n={len(partes)}:v=0:a=1[s]")
+    subprocess.run(
+        ["ffmpeg", "-loglevel", "error", "-y", *entradas,
+         "-filter_complex", ";".join(filtros), "-map", "[s]",
+         "-c:a", "libmp3lame", ruta],
+        check=True, capture_output=True, timeout=60,
+    )
+
+
+def bocas_dibujadas(html, clave):
+    """[(start, x, y, rest)] of every clip of the mouth image `clave`."""
+    patron = (
+        rf'src="personaje/bocas/{clave}\.svg" alt="" style="([^"]*)"'
+        r' data-start="([\d.]+)"'
+    )
+    salida = []
+    for estilo, inicio in re.findall(patron, html):
+        m = re.search(r"scale\(([\d.]+)(?:, ([\d.]+))?\)", estilo)
+        x = float(m.group(1))
+        y = float(m.group(2)) if m.group(2) else x
+        salida.append((float(inicio), x, y, estilo.replace(m.group(0), "")))
+    return salida
+
+
+class VentanaDeVolumen(unittest.TestCase):
+    PERSONAJE = {"poses": [{"nombre": "p"}]}
+
+    def test_cada_ventana_se_lee_en_su_instante_con_inicios_no_alineados(self):
+        factores = [round(0.85 + 0.01 * (i % 31), 2) for i in range(80)]
+        vd = len(factores) * video_armar.VOLUMEN_VENTANA
+        linea = [[0.0, "A"]]
+        for inicio in (0.1, 0.3, 0.7, 1.23, 17.9):
+            cambios = set(video_armar._cambios(inicio, vd, linea, None, factores))
+            for i in range(1, len(factores)):
+                t = inicio + i * video_armar.VOLUMEN_VENTANA
+                with self.subTest(inicio=inicio, i=i):
+                    self.assertIn(t, cambios)
+                    self.assertEqual(
+                        video_armar._volumen_de_boca(
+                            self.PERSONAJE, "p", "bocas/A.svg", linea,
+                            factores, inicio, t, vd),
+                        factores[i])
+                    self.assertEqual(
+                        video_armar._volumen_de_boca(
+                            self.PERSONAJE, "p", "bocas/A.svg", linea,
+                            factores, inicio, t - 1e-6, vd),
+                        factores[i - 1])
+
+
+@unittest.skipUnless(shutil.which("ffmpeg"), "ffmpeg no instalado")
+class AperturaPorVolumen(Base):
+    LINEA = [[0.0, "silencio"], [0.2, "A"], [0.8, "silencio"],
+             [1.7, "A"], [2.4, "silencio"]]
+
+    def setUp(self):
+        super().setUp()
+        self.escena(1)
+        self.bocas(self.LINEA)
+        audio("videos/demo/voz/escena-1.mp3", [(1.5, 0.9), (1.5, 0.1)])
+
+    def bocas(self, linea):
+        escribir("videos/demo/voz/escena-1.bocas.json",
+                 json.dumps({"bocas": linea}))
+
+    def armado(self, **extra):
+        self.config(**extra)
+        code, _, err = self.armar()
+        self.assertEqual((code, err), (0, ""))
+        return self.html()
+
+    def apagada(self):
+        return self.armado(apertura_por_volumen=False)
+
+    def test_la_altura_sigue_el_volumen_y_el_ancho_no(self):
+        base = bocas_dibujadas(self.apagada(), "A")
+        self.assertEqual(len(base), 2)
+        _, x0, y0, _ = base[0]
+        tramos = bocas_dibujadas(self.armado(), "A")
+        fuertes = [t for t in tramos if t[0] < 1.5]
+        suaves = [t for t in tramos if t[0] >= 1.5]
+        self.assertTrue(fuertes and suaves)
+        for _, x, y, _ in fuertes:
+            self.assertAlmostEqual(y / y0, 1.15, delta=0.02)
+            self.assertEqual(x, x0)
+        for _, x, y, _ in suaves:
+            self.assertAlmostEqual(y / y0, 0.85, delta=0.02)
+            self.assertEqual(x, x0)
+
+    def test_sin_la_clave_y_con_true_da_lo_mismo(self):
+        sin = self.armado()
+        self.assertEqual(self.armado(apertura_por_volumen=True), sin)
+        self.assertNotEqual(sin, self.apagada())
+
+    def test_mbp_r_y_silencio_no_se_escalan(self):
+        self.bocas([[0.0, "mbp"], [0.3, "r"], [0.6, "silencio"], [1.0, "A"],
+                    [1.7, "mbp"], [2.0, "r"], [2.3, "silencio"], [2.6, "A"]])
+        apagada = self.apagada()
+        activa = self.armado()
+        for clave in ("mbp", "r", "silencio"):
+            esperado = bocas_dibujadas(apagada, clave)
+            self.assertTrue(esperado)
+            real = bocas_dibujadas(activa, clave)
+            self.assertEqual({t[1:] for t in real}, {t[1:] for t in esperado})
+        self.assertNotEqual(bocas_dibujadas(activa, "A"),
+                            bocas_dibujadas(apagada, "A"))
+
+    def test_el_reposo_de_la_pose_no_se_escala(self):
+        self.pj["poses"][0]["reposo"] = "bocas/reposo.svg"
+        self.guardar_personaje()
+        escribir("personajes/luna/bocas/reposo.svg")
+        self.bocas([[0.0, "silencio"], [0.2, "A"], [0.8, "r"],
+                    [1.7, "A"], [2.4, "silencio"]])
+        apagada = self.apagada()
+        activa = self.armado()
+        esperado = bocas_dibujadas(apagada, "reposo")
+        self.assertTrue(esperado)
+        self.assertEqual({t[1:] for t in bocas_dibujadas(activa, "reposo")},
+                         {t[1:] for t in esperado})
+        self.assertNotEqual(bocas_dibujadas(activa, "A"),
+                            bocas_dibujadas(apagada, "A"))
+
+    def test_apagada_es_como_con_factor_uno_y_no_llama_a_ffmpeg(self):
+        with mock.patch.object(video_armar.subprocess, "run") as run_:
+            apagada = self.apagada()
+        run_.assert_not_called()
+        with mock.patch.object(video_armar.subprocess, "run",
+                               side_effect=OSError("sin ffmpeg")):
+            self.config()
+            code, _, err = self.armar()
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(self.html(), apagada)
+
+    def test_se_combina_con_escala_x_y_rotacion_de_la_pose(self):
+        self.pj["poses"][0]["boca"].update(
+            {"escala": 2, "escala_x": 0.5, "rotacion": 10})
+        self.guardar_personaje()
+        _, x0, y0, resto0 = bocas_dibujadas(self.apagada(), "A")[0]
+        self.assertAlmostEqual(x0, 1.0)
+        self.assertAlmostEqual(y0, 2.0)
+        for _, x, y, resto in bocas_dibujadas(self.armado(), "A"):
+            self.assertEqual(x, x0)
+            self.assertEqual(resto, resto0)
+            self.assertIn(round(y, 3), (2.3, 1.7, *[2 * f / 100 for f in range(85, 116)]))
+
+    def test_valor_invalido_error_exacto(self):
+        for valor in ("si", 1, None, 0, [], "x" * 5000, "a\x1bb"):
+            with self.subTest(valor=valor):
+                self.config(apertura_por_volumen=valor)
+                err = self.assertFalla(MENSAJE_APERTURA)
+                self.assertEqual(err, MENSAJE_APERTURA + "\n")
+
+    def test_ffmpeg_que_falla_deja_la_boca_como_hoy(self):
+        apagada = self.apagada()
+        fallos = [
+            mock.Mock(side_effect=OSError("sin ffmpeg")),
+            mock.Mock(side_effect=subprocess.TimeoutExpired("ffmpeg", 1)),
+            mock.Mock(return_value=subprocess.CompletedProcess([], 1, b"", b"")),
+            mock.Mock(return_value=subprocess.CompletedProcess([], 0, b"", b"")),
+        ]
+        for fallo in fallos:
+            with self.subTest(fallo=fallo):
+                with mock.patch.object(video_armar.subprocess, "run", fallo):
+                    self.assertEqual(self.armado(), apagada)
+                fallo.assert_called_once()
+
+    def test_ffmpeg_se_lanza_sin_stdin_y_con_timeout(self):
+        real = subprocess.run
+        with mock.patch.object(video_armar.subprocess, "run",
+                               wraps=real) as run_:
+            self.armado()
+        orden, kwargs = run_.call_args
+        self.assertIn("-nostdin", orden[0])
+        self.assertIsNotNone(kwargs.get("timeout"))
+
+    def test_mp3_falso_deja_la_boca_como_hoy(self):
+        escribir("videos/demo/voz/escena-1.mp3", "no es un mp3")
+        apagada = self.apagada()
+        self.assertEqual(self.armado(), apagada)
+
+    def test_volumen_constante_o_silencio_no_cambian_nada(self):
+        for partes in ([(3.0, 0.5)], [(3.0, 0)]):
+            with self.subTest(partes=partes):
+                audio("videos/demo/voz/escena-1.mp3", partes)
+                apagada = self.apagada()
+                self.assertEqual(self.armado(), apagada)
