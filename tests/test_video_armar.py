@@ -735,9 +735,14 @@ class ImagenPorEscena(Base):
             (format(270 + float(x) * 0.5, ".3f"),
              format(620 + float(y) * 0.5, ".3f"), format(float(e) * 0.5, ".3f")))
         # the other scenes and the rest of the clips do not change
+        def en_escena(l):
+            m = re.search(r'<img .*data-start="([^"]*)"', l)
+            return bool(m) and float(inicio) <= float(m.group(1)) < (
+                float(inicio) + float(dur) - 0.0005)
+
         reducidas = lambda t: [
-            l for l in t.splitlines()
-            if "apoyo" not in l and f'data-start="{inicio}"' not in l]
+            re.sub(r' id="clip-\d+"', "", l) for l in t.splitlines()
+            if not en_escena(l)]
         self.assertEqual(reducidas(doc), reducidas(sin))
         with open("videos/demo/personaje/_apoyo/escena-2.png") as f:
             self.assertEqual(f.read(), "PNGDATA")
@@ -745,15 +750,18 @@ class ImagenPorEscena(Base):
         self.assertEqual(len(ids), len(set(ids)))
 
     def test_ojos_reducidos(self):
+        # a short scene 1 puts the first blink (t=2.0 s) inside scene 2
+        self.escena(1, palabras=[{"palabra": "Hola", "inicio": 0.1,
+                                  "fin": 0.5}])
         sin = self.ok()
         doc = self.ok(**{"2": {"imagen": "apoyo/bandeja.png"}})
-        inicio = self.inicio2(sin)[0]
         busca = lambda t: re.findall(
-            r'class="clip ojos" src="[^"]*" alt="" style="left:([\d.]+)px;'
-            r'top:([\d.]+)px;transform:translate\(-50%,-50%\)([^"]*)"'
-            rf' data-start="{inicio}"', t)
-        self.assertEqual(busca(sin)[0], ("30.000", "40.000", ""))
-        self.assertEqual(busca(doc)[0], ("285.000", "640.000", " scale(0.500)"))
+            r'class="clip ojos" src="[^"]*" alt="" style="([^"]*)"', t)
+        normal = "left:30.000px;top:40.000px;transform:translate(-50%,-50%)"
+        reducido = ("left:285.000px;top:640.000px;"
+                    "transform:translate(-50%,-50%) scale(0.500)")
+        self.assertEqual(busca(sin), [normal])
+        self.assertEqual(busca(doc), [reducido])
 
     def test_sin_imagen_no_deja_rastro(self):
         sin = self.ok()
