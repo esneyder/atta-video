@@ -489,6 +489,10 @@ class Formato(Base):
         self.assertEqual((code, out), (1, ""))
         self.assertIn("1080×1920", err)
         self.assertIn("se esperaba 1920×1080", err)
+        self.assertIn(
+            "se esperaba 1920×1080 por el formato horizontal de config.json;"
+            " no se publicó el mp4. Ejecuta de nuevo atta-video video armar"
+            " y luego atta-video video render", err)
         self.assertEqual(self.salidas(), [])
 
     def test_vertical_rechaza_un_video_horizontal(self):

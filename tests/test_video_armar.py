@@ -2936,11 +2936,56 @@ class Formato(Base):
         apoyo = [_estilo(s) for s, t in apoyos if abs(float(t) - inicio) < 1e-6]
         return pose, apoyo
 
-    def banda(self, doc, alto):
+    # A chunk has at most LIMITE_TROZO characters in horizontal and square
+    # (longer ones are rejected). Even with every glyph 1 em wide and one
+    # line lost to word wrapping, it takes at most this many lines there.
+    LINEAS_MAXIMAS = 3
+
+    def banda(self, doc, alto, lineas=LINEAS_MAXIMAS):
         m = re.search(r"font: 700 (\d+)px/([\d.]+)", doc)
         abajo = float(re.search(r"bottom: (\d+)px", doc).group(1))
-        altura = 2 * float(m.group(1)) * float(m.group(2))
+        altura = lineas * float(m.group(1)) * float(m.group(2))
         return alto - abajo - altura, altura
+
+    def test_el_trozo_mas_largo_cabe_en_las_lineas_de_la_banda(self):
+        for nombre in ("horizontal", "cuadrado"):
+            with self.subTest(formato=nombre):
+                fmt = video_armar.FORMATOS[nombre]
+                util = fmt.ancho - 2 * 70
+                lineas = math.ceil(
+                    video_armar.LIMITE_TROZO * fmt.subtitulo_letra / util) + 1
+                self.assertLessEqual(lineas, self.LINEAS_MAXIMAS)
+
+    def larga(self, formato, correccion):
+        self.escena(1, [{"palabra": "Yata", "inicio": 0.1, "fin": 0.6}])
+        self.config(formato=formato, correcciones={"Yata": correccion})
+        return self.armar()
+
+    def test_trozo_demasiado_largo_falla_en_horizontal_y_cuadrado(self):
+        correccion = "Atta" + "a" * 25
+        for formato in ("horizontal", "cuadrado"):
+            with self.subTest(formato=formato):
+                code, out, err = self.larga(formato, correccion)
+                self.assertEqual((code, out), (1, ""))
+                self.assertEqual(
+                    err,
+                    f"La escena 1 tiene un subtítulo de 29 caracteres"
+                    f" ({correccion}) y en formato {formato} caben como"
+                    " mucho 28: acórtalo con las correcciones de"
+                    ' config.json o usa "formato": "vertical"\n',
+                )
+                self.assertFalse(os.path.exists("videos/demo/index.html"))
+
+    def test_trozo_de_28_caracteres_cabe_en_horizontal_y_cuadrado(self):
+        for formato in ("horizontal", "cuadrado"):
+            with self.subTest(formato=formato):
+                code, out, err = self.larga(formato, "A" * 28)
+                self.assertEqual((code, err), (0, ""))
+
+    def test_trozo_largo_sigue_valiendo_en_vertical(self):
+        code, out, err = self.larga("vertical", "A" * 60)
+        self.assertEqual((code, err), (0, ""))
+        self.assertIn("A" * 60, self.html())
 
     def tiempos(self, doc):
         return sorted({
