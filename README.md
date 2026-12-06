@@ -174,6 +174,10 @@ hasta el fin de su última palabra más 0,5 s.
   los subtítulos abajo, `out/<nombre>-horizontal.mp4`) o `"cuadrado"`
   (1080×1080, `out/<nombre>-cuadrado.mp4`). Otro valor es un error:
   `formato de config.json debe ser "vertical", "horizontal" o "cuadrado"`.
+  En horizontal y cuadrado la banda de subtítulos guarda sitio para tres
+  líneas y cada trozo admite como mucho 28 caracteres: una corrección o una
+  palabra más larga hace fallar `video armar` con un error que nombra la
+  escena, para que el texto no tape al personaje.
 - Movimiento: el personaje respira (su alto varía hasta un 1,5 % cada 3 s),
   se balancea (±1,5° cada 4 s) y rebota 12 px hacia arriba al empezar cada
   trozo de subtítulo. La pose, la boca y los ojos se mueven juntos. Está
@@ -244,7 +248,8 @@ tocan)
    la fija la composición que arma `video armar` según el formato.
 4. `ffmpeg` normaliza el audio.
 5. `ffprobe` comprueba que mide lo que pide el formato (1080×1920,
-   1920×1080 o 1080×1080) y lee la duración.
+   1920×1080 o 1080×1080) y lee la duración. Si no coincide, el error nombra
+   el formato de `config.json` y pide repetir `video armar` y `video render`.
 6. El resultado reemplaza `out/demo.mp4` (`out/demo-horizontal.mp4` o
    `out/demo-cuadrado.mp4` con otro formato). Si `formato` no es válido,
    termina con código 1 antes de ejecutar nada.
