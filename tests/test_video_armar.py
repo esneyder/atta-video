@@ -454,17 +454,123 @@ class Feliz(Base):
             err = self.assertFalla("color_acento")
             self.assertIn("#RRGGBB", err)
 
+    def subs(self):
+        return [
+            (float(i), float(d), c)
+            for i, d, c in re.findall(
+                r'<div[^>]*data-role="subtitulo"[^>]*data-start="([\d.]+)"'
+                r'[^>]*data-duration="([\d.]+)"[^>]*>(.*?)</div>',
+                self.html())
+        ]
+
+    def trozos(self):
+        """Plain chunk texts in order (consecutive equal texts are one chunk)."""
+        salida = []
+        for _, _, c in self.subs():
+            texto = re.sub(r"</?span[^>]*>", "", c)
+            if not salida or salida[-1] != texto:
+                salida.append(texto)
+        return salida
+
+    def escena_texto(self, textos, **extra):
+        self.escena(1, palabras=[
+            {"palabra": t, "inicio": 0.1 * i, "fin": 0.1 * i + 0.09}
+            for i, t in enumerate(textos)
+        ])
+        if extra:
+            self.config(**extra)
+        code, _, _ = self.armar()
+        self.assertEqual(code, 0)
+
+    def test_subtitulos_por_trozos_de_frase(self):
+        self.escena_texto("Hola, soy Atta. Soy una hormiga cortadora de hojas."
+                          .split())
+        self.assertEqual(
+            self.trozos(),
+            ["Hola, soy Atta.", "Soy una hormiga cortadora de", "hojas."])
+        for t in self.trozos():
+            self.assertLessEqual(len(t), 28)
+
+    def test_subtitulos_resaltan_la_palabra_activa(self):
+        palabras = "Hola, soy Atta. Soy una hormiga".split()
+        self.escena_texto(palabras, color_acento="#0af")
+        subs = self.subs()
+        self.assertEqual(len(subs), len(palabras))
+        for (_, _, c), palabra in zip(subs, palabras):
+            spans = re.findall(r'<span style="color:#0af">(.*?)</span>', c)
+            self.assertEqual(spans, [palabra])
+            self.assertEqual(c.count("<span"), 1)
+        etiqueta = re.search(
+            r'<div[^>]*data-role="subtitulo"[^>]*>', self.html()).group(0)
+        self.assertNotIn("color:", etiqueta)
+
+    def test_subtitulos_el_trozo_cambia_con_la_primera_palabra(self):
+        self.escena_texto("Hola, soy Atta. Soy una".split())
+        subs = self.subs()
+        for (i, d, _), (j, _, _) in zip(subs, subs[1:]):
+            self.assertAlmostEqual(i + d, j, places=2)
+
+    def test_subtitulo_dura_hasta_el_inicio_de_la_siguiente(self):
+        self.escena(1, palabras=[
+            {"palabra": "Hola", "inicio": 0.1, "fin": 0.3},
+            {"palabra": "mundo", "inicio": 0.7, "fin": 1.0},
+        ])
+        self.armar()
+        (i1, d1, _), (i2, d2, _) = self.subs()[:2]
+        self.assertAlmostEqual(i1, 0.1, places=3)
+        self.assertAlmostEqual(d1, 0.6, places=3)
+        self.assertAlmostEqual(i2 + d2, 1.0, places=3)
+
+    def test_subtitulos_limite_de_28_caracteres(self):
+        self.escena_texto(["a" * 28, "b"])
+        self.assertEqual(self.trozos(), ["a" * 28, "b"])
+        self.escena_texto(["a" * 28])
+        self.assertEqual(self.trozos(), ["a" * 28])
+
+    def test_subtitulos_palabra_larga_ocupa_su_trozo(self):
+        self.escena_texto(["Hola", "a" * 40, "mundo"])
+        self.assertEqual(self.trozos(), ["Hola", "a" * 40, "mundo"])
+        self.assertIn("a" * 40, self.html())
+
+    def test_subtitulos_los_dos_puntos_cierran_el_trozo(self):
+        self.escena_texto(["Lista:", "uno"])
+        self.assertEqual(self.trozos(), ["Lista:", "uno"])
+
+    def test_subtitulos_no_cruzan_escenas(self):
+        self.escena(1, palabras=[{"palabra": "Hola", "inicio": 0.1, "fin": 0.5}])
+        self.escena(2, palabras=[{"palabra": "mundo", "inicio": 0.1, "fin": 0.5}])
+        self.armar()
+        self.assertEqual(self.trozos(), ["Hola", "mundo"])
+
+    def test_subtitulos_palabras_vacias_no_cuentan(self):
+        self.escena_texto(["Hola", "", "  ", "mundo"])
+        self.assertEqual(len(self.subs()), 2)
+        self.assertEqual(self.trozos(), ["Hola mundo"])
+
+    def test_subtitulos_escena_sin_palabras(self):
+        self.escena(1, palabras=[])
+        code, _, _ = self.armar()
+        self.assertEqual(code, 0)
+        self.assertEqual(self.trozos(), ["Hola mundo"])
+        self.assertEqual(len(re.findall(r'data-role="voz"', self.html())), 2)
+
+    def test_subtitulos_ids_unicos(self):
+        self.escena_texto("Hola, soy Atta. Soy una hormiga".split())
+        ids = re.findall(r'<(?:div|img|audio)[^>]*\bid="([^"]+)"[^>]*data-start',
+                         self.html())
+        self.assertGreater(len(ids), 5)
+        self.assertEqual(len(ids), len(set(ids)))
+
     def test_subtitulos_una_palabra_a_la_vez(self):
         self.armar()
-        html = self.html()
-        subs = re.findall(
-            r'<div[^>]*data-role="subtitulo"[^>]*data-start="([\d.]+)"'
-            r'[^>]*data-duration="([\d.]+)"[^>]*>(.*?)</div>', html)
-        self.assertEqual([s[2] for s in subs].count("Hola"), 1)
+        subs = self.subs()
+        activas = [c for _, _, c in subs
+                   if '<span style="color:#FFD400">Hola</span>' in c]
+        self.assertEqual(len(activas), 1)
         previo = 0.0
         for inicio, dur, _ in subs:
-            self.assertGreaterEqual(float(inicio), previo - 1e-9)
-            previo = float(inicio) + float(dur)
+            self.assertGreaterEqual(inicio, previo - 1e-9)
+            previo = inicio + dur
 
     def test_escape_de_subtitulos(self):
         peligrosas = ['<script>alert(1)</script>', '"&\'', "</script>", "a<b>c"]
