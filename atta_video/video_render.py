@@ -150,8 +150,9 @@ def _medir(ruta, fmt=VERTICAL):
     if (ancho, alto) != (fmt.ancho, fmt.alto):
         raise Fallo(
             f"El video exportado mide {_corto(str(ancho))}×{_corto(str(alto))}"
-            f" y se esperaba {fmt.ancho}×{fmt.alto}; no se publicó el mp4."
-            " Revisa la composición y vuelve a ejecutar"
+            f" y se esperaba {fmt.ancho}×{fmt.alto} por el formato"
+            f" {fmt.nombre} de config.json; no se publicó el mp4. Ejecuta de"
+            " nuevo atta-video video armar y luego atta-video video render"
         )
     return duracion
 

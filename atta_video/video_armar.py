@@ -72,8 +72,8 @@ PREFIJO = IMAGENES + "/"
 DIGITOS_ESCENA = 6
 APOYO = "_apoyo"
 EXTENSIONES_APOYO = (".png", ".jpg", ".jpeg", ".svg")
-# Subtitles: anchored to the bottom, up to two lines (chunks of at most
-# LIMITE_TROZO characters wrap at most once).
+# Subtitles of the vertical format: anchored to the bottom, up to two lines
+# (chunks of at most LIMITE_TROZO characters wrap at most once).
 SUBTITULO_ABAJO = 200
 SUBTITULO_LETRA = 84
 SUBTITULO_INTERLINEA = 1.2
@@ -92,30 +92,40 @@ SEPARACION = 40
 # `separacion_subtitulo` is the gap kept between the character and the
 # subtitles; `holgura` sizes the character so its body movement (sway,
 # breathing and bounce) stays inside its zone, `separacion` from the sides.
+# `subtitulo_lineas` is the height of the subtitle band in lines and
+# `trozo_max` the longest chunk allowed (None: no limit). A chunk of
+# LIMITE_TROZO characters takes at most three lines in horizontal and square
+# even with 1 em glyphs and one line lost to word wrapping; a longer one (a
+# long correction or word) is rejected there instead of covering the
+# character. The vertical format keeps its two lines and no limit.
 Formato = namedtuple(
     "Formato",
-    "ancho alto sufijo subtitulo_abajo subtitulo_letra apoyo_arriba"
+    "nombre ancho alto sufijo subtitulo_abajo subtitulo_letra"
+    " subtitulo_lineas trozo_max apoyo_arriba"
     " apoyo_alto_max apoyo_ancho_max separacion lado siempre"
     " separacion_subtitulo holgura",
 )
 FORMATOS = {
     "vertical": Formato(
-        ancho=ANCHO, alto=ALTO, sufijo="",
+        nombre="vertical", ancho=ANCHO, alto=ALTO, sufijo="",
         subtitulo_abajo=SUBTITULO_ABAJO, subtitulo_letra=SUBTITULO_LETRA,
+        subtitulo_lineas=SUBTITULO_LINEAS, trozo_max=None,
         apoyo_arriba=APOYO_ARRIBA, apoyo_alto_max=APOYO_ALTO_MAX,
         apoyo_ancho_max=APOYO_ANCHO_MAX, separacion=SEPARACION,
         lado=False, siempre=False, separacion_subtitulo=0, holgura=False,
     ),
     "horizontal": Formato(
-        ancho=1920, alto=1080, sufijo="-horizontal",
+        nombre="horizontal", ancho=1920, alto=1080, sufijo="-horizontal",
         subtitulo_abajo=40, subtitulo_letra=72,
+        subtitulo_lineas=3, trozo_max=LIMITE_TROZO,
         apoyo_arriba=40, apoyo_alto_max=740, apoyo_ancho_max=880,
         separacion=40,
         lado=True, siempre=True, separacion_subtitulo=40, holgura=True,
     ),
     "cuadrado": Formato(
-        ancho=1080, alto=1080, sufijo="-cuadrado",
+        nombre="cuadrado", ancho=1080, alto=1080, sufijo="-cuadrado",
         subtitulo_abajo=40, subtitulo_letra=64,
+        subtitulo_lineas=3, trozo_max=LIMITE_TROZO,
         apoyo_arriba=30, apoyo_alto_max=360, apoyo_ancho_max=960,
         separacion=30,
         lado=False, siempre=True, separacion_subtitulo=30, holgura=True,
@@ -188,7 +198,7 @@ def validar_formato(valor=AUSENTE):
 def _subtitulo_arriba(fmt):
     return (
         fmt.alto - fmt.subtitulo_abajo
-        - SUBTITULO_LINEAS * fmt.subtitulo_letra * SUBTITULO_INTERLINEA
+        - fmt.subtitulo_lineas * fmt.subtitulo_letra * SUBTITULO_INTERLINEA
     )
 
 
@@ -1206,6 +1216,23 @@ def _trozos_de_escena(esc):
     return _trozos(palabras)
 
 
+def _comprobar_trozos(escenas, fmt):
+    """Reject a chunk longer than the format allows (see `trozo_max`)."""
+    if fmt.trozo_max is None:
+        return
+    for esc in escenas:
+        for trozo in _trozos_de_escena(esc):
+            texto = " ".join(p["palabra"] for p in trozo)
+            if len(texto) > fmt.trozo_max:
+                raise _Error(
+                    f"La escena {int(esc['n'])} tiene un subtítulo de"
+                    f" {len(texto)} caracteres ({_corto(texto, 60)}) y en"
+                    f" formato {fmt.nombre} caben como mucho {fmt.trozo_max}:"
+                    " acórtalo con las correcciones de config.json o usa"
+                    ' "formato": "vertical"'
+                )
+
+
 def _inicio_de_trozo(trozo):
     """The ms "a" of the first word of a chunk that is shown, or None.
 
@@ -1489,6 +1516,7 @@ def video_armar(carpeta):
         apertura = _apertura_activa(config)
         escenas, total = _reunir(carpeta, base)
         _corregir(escenas, reemplazos)
+        _comprobar_trozos(escenas, fmt)
         nombre = config["personaje"]
         personaje, pose = _personaje(nombre)
         mapa, apoyos, gestos = _poses_por_escena(
