@@ -252,7 +252,7 @@ Consejos: frases cortas, 3 a 6 escenas, unos 10 segundos por escena.
 | `bocas` | Opcional. `"texto"` (por defecto) deduce las bocas del texto; `"audio"` las calcula del audio con Rhubarb (`rhubarb` opcional: en el PATH o en `ATTA_RHUBARB`, versión 1.14.0 desde https://github.com/DanielSWolf/rhubarb-lip-sync/releases; necesita también `ffmpeg`). Sin `rhubarb` verás `Falta rhubarb: …`; cualquier otro valor da `bocas de config.json debe ser "texto" o "audio"`. Si la cambias, repite `bocas`, `armar` y `render` |
 | `apertura_por_volumen` | Opcional. `true` (por defecto) abre la boca más o menos según el volumen de la voz de cada escena (entre el 85 % y el 115 % de alto; no afecta a `mbp`, `silencio`, `r` ni al reposo de la pose); `false` deja las bocas como antes. Cualquier otro valor es un error: usa `true` o `false`, o quita la clave |
 | `correcciones` | Opcional. Las palabras que la voz escribe mal, con la palabra mal escrita como clave (una sola palabra, sin espacios) y la corrección como texto, por ejemplo `{"Yata": "Atta"}`. Una clave con espacios no cambia nada. Se aplican al armar el video y no cambian los archivos de `voz/`. Si dos claves coinciden con la misma palabra, gana la más larga. Un valor vacío (`""`) borra la palabra del subtítulo sin mover los tiempos de las demás. Una corrección de más de 28 caracteres ocupa sola un trozo y puede salir cortada |
-| `escenas` | Opcional. La pose y la imagen de apoyo de cada escena, por número de escena. Las escenas sin entrada usan la primera pose del personaje y no muestran imagen |
+| `escenas` | Opcional. La pose (`"pose"`), el gesto (`"gesto"`, poses que alternan) y la imagen de apoyo (`"imagen"`) de cada escena, por número de escena. Una escena usa `"pose"` o `"gesto"`, no ambos. Las escenas sin entrada usan la primera pose del personaje y no muestran imagen |
 
 Por ejemplo, para que la escena 3 use la pose `saluda`:
 
@@ -270,6 +270,16 @@ en la misma escena:
 
 ```json
 { "personaje": "luna", "escenas": { "2": { "imagen": "apoyo/bandeja.png" } } }
+```
+
+Para que el personaje alterne poses dentro de una escena, usa `gesto` en lugar
+de `pose`. `"gesto"` es una lista de al menos 2 poses que alternan en orden (la
+última vuelve a la primera). `"cada"` son los segundos que dura cada pose, de
+`0.1` a `2` (`0.5` si lo omites). No se combina con `"pose"` en la misma
+escena; sí con `"imagen"`:
+
+```json
+{ "personaje": "luna", "escenas": { "1": { "gesto": ["saluda", "saluda-2"], "cada": 0.4 } } }
 ```
 
 ## Paso 3. La voz y el movimiento de la boca
@@ -340,9 +350,6 @@ veces quieras.
 
 ## Lo que todavía no hace
 
-- Una pose por escena, no por frase: el personaje no cambia de postura a mitad
-  de una escena.
-- No muestra imágenes de apoyo (capturas, fotos) por escena.
 - Solo español y solo Mac.
 
 Para el detalle técnico de cada comando, mira el [README](README.md).
