@@ -316,7 +316,7 @@ Errores (código 1):
 
 ## Formato de personaje
 
-Cada pose de `personaje.json` puede traer tres campos opcionales:
+Cada pose de `personaje.json` puede traer estos campos opcionales:
 
 ```json
 {
@@ -335,6 +335,21 @@ Cada pose de `personaje.json` puede traer tres campos opcionales:
   `r` de esa pose. Las demás bocas no cambian.
 - `parpadea` (por defecto `true`): con `false` la pose nunca muestra ojos
   cerrados y `personaje hoja` deja vacía su celda de ojos cerrados.
+- `bocas` y `ojos_cerrados`: imágenes propias de la pose (por ejemplo, un
+  perfil necesita otras bocas que el frente). Son opcionales y parciales: lo
+  que la pose no define se toma del personaje, y solo sobrescriben esa pose.
+  `reposo` mantiene la prioridad sobre `silencio` y `r`.
+
+```json
+{
+  "nombre": "perfil",
+  "archivo": "poses/perfil.svg",
+  "boca": {"x": 700, "y": 900},
+  "ojos": {"x": 640, "y": 520},
+  "bocas": {"A": "bocas/perfil/A.svg", "O": "bocas/perfil/O.svg"},
+  "ojos_cerrados": "ojos/perfil-cerrados.svg"
+}
+```
 
 **Anclaje de la boca:** el centro de la imagen de la boca se dibuja en el punto
 `boca` de la pose, multiplicada por su `escala`. Los ojos cerrados siguen
@@ -354,6 +369,12 @@ usa los puntos tal cual, como píxeles del cuadro.
 - `La boca de reposo de la pose triste apunta a bocas/triste-quieta.svg, que no existe`
 - `La boca de reposo de la pose triste debe ser la ruta de una imagen`
 - `El parpadeo de la pose triste debe ser true o false`
+- `Las bocas de la pose perfil deben ser un objeto con una imagen por sonido`
+- `La pose perfil define la boca Z, que no es un sonido válido (r, A, E, I, O, U, mbp, FV, L, S, silencio)`
+- `La boca A de la pose perfil debe ser la ruta de una imagen`
+- `La boca A de la pose perfil apunta a bocas/perfil/A.svg, que no existe`
+- `Los ojos cerrados de la pose perfil deben ser la ruta de una imagen`
+- `Los ojos cerrados de la pose perfil apuntan a ojos/perfil-cerrados.svg, que no existe`
 - `La caja de la pose triste debe tener x, y, ancho y alto numéricos, con ancho y alto mayores que 0 y x e y no negativos`
 - `La caja de la pose triste se sale de la imagen (1080×1920)`
 
@@ -383,6 +404,8 @@ cerrados» y, si alguna pose tiene `reposo`, «reposo». Los encabezados nombran
 la pose y la boca. Todas las celdas miden 240 px de alto, escalan la pose sin
 deformarla y tienen borde y fondo de cuadros para ver la transparencia. Una
 celda sin imagen (pose con `"parpadea": false` o sin `reposo`) queda vacía.
+Cada celda de boca y de ojos cerrados usa la imagen de la pose si la define
+(`bocas`, `ojos_cerrados`) y la del personaje si no.
 Las celdas miden como máximo 960 px de ancho: una pose más ancha que 4:1 se
 reduce entera (pose, boca y marcas) hasta caber, y queda centrada en la celda.
 Los encabezados de pose y de boca se quedan visibles al desplazarse.

@@ -1678,3 +1678,32 @@ class Cli(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class BocasPorPose(Base):
+    def setUp(self):
+        super().setUp()
+        self.escena(1)
+
+    def test_usa_las_imagenes_de_la_pose_y_las_copia(self):
+        self.pj["poses"][0]["bocas"] = {"A": "bocas/frente/A.svg"}
+        self.pj["poses"][0]["ojos_cerrados"] = "ojos/frente.svg"
+        self.guardar_personaje()
+        escribir("personajes/luna/bocas/frente/A.svg", "pose-A")
+        escribir("personajes/luna/ojos/frente.svg", "pose-ojos")
+        code, out, err = self.armar()
+        self.assertEqual((code, err), (0, ""))
+        html = self.html()
+        self.assertIn('src="personaje/bocas/frente/A.svg"', html)
+        self.assertNotIn('src="personaje/bocas/A.svg"', html)
+        self.assertIn('src="personaje/bocas/U.svg"', html)
+        self.assertIn('src="personaje/ojos/frente.svg"', html)
+        self.assertNotIn('src="personaje/ojos/cerrados.svg"', html)
+        with open("videos/demo/personaje/bocas/frente/A.svg") as f:
+            self.assertEqual(f.read(), "pose-A")
+
+    def test_bocas_mal_formadas_error_limpio(self):
+        self.pj["poses"][0]["bocas"] = "A"
+        self.guardar_personaje()
+        err = self.assertFalla("personajes/luna/personaje.json")
+        self.assertIn("atta-video personaje validar personajes/luna", err)
