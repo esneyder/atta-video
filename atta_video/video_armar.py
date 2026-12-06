@@ -78,9 +78,6 @@ SUBTITULO_ABAJO = 200
 SUBTITULO_LETRA = 84
 SUBTITULO_INTERLINEA = 1.2
 SUBTITULO_LINEAS = 2
-SUBTITULO_ARRIBA = (
-    ALTO - SUBTITULO_ABAJO - SUBTITULO_LINEAS * SUBTITULO_LETRA * SUBTITULO_INTERLINEA
-)
 # Scene with a support image: the picture is drawn large from the top of the
 # frame, centred; the character is scaled to fit between it and the subtitles.
 PISTA_APOYO = 6
@@ -103,16 +100,25 @@ Formato = namedtuple(
 )
 FORMATOS = {
     "vertical": Formato(
-        ANCHO, ALTO, "", SUBTITULO_ABAJO, SUBTITULO_LETRA, APOYO_ARRIBA,
-        APOYO_ALTO_MAX, APOYO_ANCHO_MAX, SEPARACION, False, False, 0, False,
+        ancho=ANCHO, alto=ALTO, sufijo="",
+        subtitulo_abajo=SUBTITULO_ABAJO, subtitulo_letra=SUBTITULO_LETRA,
+        apoyo_arriba=APOYO_ARRIBA, apoyo_alto_max=APOYO_ALTO_MAX,
+        apoyo_ancho_max=APOYO_ANCHO_MAX, separacion=SEPARACION,
+        lado=False, siempre=False, separacion_subtitulo=0, holgura=False,
     ),
     "horizontal": Formato(
-        1920, 1080, "-horizontal", 40, 72, 40, 740, 880, 40, True, True,
-        40, True,
+        ancho=1920, alto=1080, sufijo="-horizontal",
+        subtitulo_abajo=40, subtitulo_letra=72,
+        apoyo_arriba=40, apoyo_alto_max=740, apoyo_ancho_max=880,
+        separacion=40,
+        lado=True, siempre=True, separacion_subtitulo=40, holgura=True,
     ),
     "cuadrado": Formato(
-        1080, 1080, "-cuadrado", 40, 64, 30, 360, 960, 30, False, True,
-        30, True,
+        ancho=1080, alto=1080, sufijo="-cuadrado",
+        subtitulo_abajo=40, subtitulo_letra=64,
+        apoyo_arriba=30, apoyo_alto_max=360, apoyo_ancho_max=960,
+        separacion=30,
+        lado=False, siempre=True, separacion_subtitulo=30, holgura=True,
     ),
 }
 VERTICAL = FORMATOS["vertical"]
@@ -1321,9 +1327,6 @@ def _estilo(fmt):
       text-align: center; font: 700 {fmt.subtitulo_letra}px/{SUBTITULO_INTERLINEA} sans-serif;
       padding: 0 70px; overflow-wrap: anywhere;
       text-shadow: 0 0 8px #000, 0 0 3px #000; }}"""
-
-
-ESTILO = _estilo(VERTICAL)
 
 
 ESTILO_CUERPO = """    .cuerpo { position: absolute; left: 0; top: 0; width: 100%; height: 100%; }"""
