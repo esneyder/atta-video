@@ -1225,6 +1225,139 @@ class ImagenPorEscena(Base):
             self.assertEqual(f.read(), "PNGDATA")
 
 
+class Correcciones(Base):
+    FORMA = (
+        'El "correcciones" de config.json debe ser un objeto con la palabra'
+        " mal escrita como clave y la corrección como texto; corrígelo o"
+        " quita la clave"
+    )
+
+    def palabras(self, *textos):
+        return [
+            {"palabra": t, "inicio": 0.1 + 0.6 * k, "fin": 0.6 + 0.6 * k}
+            for k, t in enumerate(textos)
+        ]
+
+    def textos(self):
+        crudo = re.findall(r'class="clip subtitulo"[^>]*>(.*?)</div>', self.html())
+        return {re.sub(r"<[^>]+>", "", t) for t in crudo}
+
+    def armado(self, *textos, **extra):
+        self.escena(1, self.palabras(*textos))
+        self.config(**extra)
+        code, out, err = self.armar()
+        self.assertEqual((code, err), (0, ""))
+        return self.textos()
+
+    def test_corrige_con_mayusculas_y_puntuacion(self):
+        textos = self.armado("yata.", correcciones={"Yata": "Atta"})
+        self.assertIn("Atta.", textos)
+        self.assertNotIn("yata.", textos)
+
+    def test_solo_palabras_completas(self):
+        textos = self.armado("Yatagán", "Yata", correcciones={"Yata": "Atta"})
+        self.assertIn("Yatagán Atta", textos)
+
+    def test_voz_no_cambia_y_quitar_la_correccion_restaura(self):
+        self.escena(1, self.palabras("Yata."))
+        rutas = ["videos/demo/voz/escena-1.json",
+                 "videos/demo/voz/escena-1.bocas.json"]
+        antes = [open(r, "rb").read() for r in rutas]
+        self.config(correcciones={"Yata": "Atta"})
+        self.assertEqual(self.armar()[0], 0)
+        self.assertIn("Atta.", self.textos())
+        self.assertEqual(antes, [open(r, "rb").read() for r in rutas])
+        self.config()
+        self.assertEqual(self.armar()[0], 0)
+        self.assertIn("Yata.", self.textos())
+
+    def test_valor_no_texto_mensaje_exacto(self):
+        self.escena(1)
+        for valor in (1, None, True, [], {}):
+            self.config(correcciones={"Yata": valor})
+            code, out, err = self.armar()
+            self.assertEqual(
+                (code, out, err),
+                (1, "", "Cada corrección de config.json debe ser un texto: Yata\n"),
+            )
+            self.assertFalse(os.path.exists("videos/demo/index.html"))
+
+    def test_una_pasada_y_gana_la_primera_clave(self):
+        textos = self.armado("Yata", correcciones={"Yata": "Atta", "Atta": "Otra"})
+        self.assertIn("Atta", textos)
+        textos = self.armado("Yata", correcciones={"Yata": "Uno", "yata": "Dos"})
+        self.assertIn("Uno", textos)
+
+    def test_clave_vacia_se_ignora(self):
+        textos = self.armado("Hola", correcciones={"": "x"})
+        self.assertIn("Hola", textos)
+        self.config(correcciones={"": 3})
+        err = self.assertFalla()
+        self.assertEqual(
+            err, 'Cada corrección de config.json debe ser un texto: ""\n'
+        )
+
+    def test_correcciones_que_no_es_objeto(self):
+        self.escena(1)
+        for valor in ([], "x", 3, None):
+            self.config(correcciones=valor)
+            code, out, err = self.armar()
+            self.assertEqual((code, out, err), (1, "", self.FORMA + "\n"))
+            self.assertFalse(os.path.exists("videos/demo/index.html"))
+
+    def test_valor_con_nul_mismo_mensaje(self):
+        self.escena(1)
+        self.config(correcciones={"Yata": "A\u0000b"})
+        code, out, err = self.armar()
+        self.assertEqual(
+            (code, err),
+            (1, "Cada corrección de config.json debe ser un texto: Yata\n"),
+        )
+
+    def test_clave_hostil_mensaje_acotado(self):
+        self.escena(1)
+        casos = [
+            ("a" * 20, "a" * 20),
+            ("a" * 21, "a" * 20 + "…"),
+            ("a" * 5000, "a" * 20 + "…"),
+            ("a\nb", "'a\\nb'"),
+        ]
+        for clave, mostrada in casos:
+            self.config(correcciones={clave: 1})
+            code, out, err = self.armar()
+            self.assertEqual(code, 1)
+            self.assertNotIn("Traceback", err)
+            self.assertEqual(
+                err,
+                f"Cada corrección de config.json debe ser un texto: {mostrada}\n",
+            )
+
+    def test_correccion_antes_que_voz(self):
+        self.config(correcciones=3)
+        code, out, err = self.armar()
+        self.assertEqual((code, err), (1, self.FORMA + "\n"))
+
+    def test_sin_correcciones_html_igual(self):
+        self.escena(1, self.palabras("Yata", "<b>"))
+        self.config()
+        self.assertEqual(self.armar()[0], 0)
+        base = self.html()
+        self.config(correcciones={})
+        self.assertEqual(self.armar()[0], 0)
+        self.assertEqual(self.html(), base)
+
+    def test_valores_se_escapan(self):
+        self.armado("Yata", correcciones={"Yata": "<b>&"})
+        self.assertIn("&lt;b&gt;&amp;", self.html())
+
+    def test_trozo_con_palabra_corregida(self):
+        larga = "L" * 30
+        textos = self.armado("Hola", "Yata", correcciones={"Yata": larga})
+        self.assertIn("Hola", textos)
+        self.assertIn(larga, textos)
+        self.assertNotIn("Hola " + larga, textos)
+
+
 class Hostiles(Base):
     def prueba(self, texto_json, nombre="escena-1.json"):
         self.escena(1)
