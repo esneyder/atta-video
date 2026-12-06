@@ -2727,6 +2727,31 @@ def bocas_dibujadas(html, clave):
     return salida
 
 
+class VentanaDeVolumen(unittest.TestCase):
+    PERSONAJE = {"poses": [{"nombre": "p"}]}
+
+    def test_cada_ventana_se_lee_en_su_instante_con_inicios_no_alineados(self):
+        factores = [round(0.85 + 0.01 * (i % 31), 2) for i in range(80)]
+        vd = len(factores) * video_armar.VOLUMEN_VENTANA
+        linea = [[0.0, "A"]]
+        for inicio in (0.1, 0.3, 0.7, 1.23, 17.9):
+            cambios = set(video_armar._cambios(inicio, vd, linea, None, factores))
+            for i in range(1, len(factores)):
+                t = inicio + i * video_armar.VOLUMEN_VENTANA
+                with self.subTest(inicio=inicio, i=i):
+                    self.assertIn(t, cambios)
+                    self.assertEqual(
+                        video_armar._volumen_de_boca(
+                            self.PERSONAJE, "p", "bocas/A.svg", linea,
+                            factores, inicio, t, vd),
+                        factores[i])
+                    self.assertEqual(
+                        video_armar._volumen_de_boca(
+                            self.PERSONAJE, "p", "bocas/A.svg", linea,
+                            factores, inicio, t - 1e-6, vd),
+                        factores[i - 1])
+
+
 @unittest.skipUnless(shutil.which("ffmpeg"), "ffmpeg no instalado")
 class AperturaPorVolumen(Base):
     LINEA = [[0.0, "silencio"], [0.2, "A"], [0.8, "silencio"],
