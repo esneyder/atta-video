@@ -123,9 +123,12 @@ class VideoVozBase(unittest.TestCase):
         escribir("personajes/luna/personaje.json", json.dumps({"nombre": "Luna", "voz": "abc123"}))
         escribir("videos/demo/guion.md", GUION)
         escribir("videos/demo/config.json", json.dumps({"personaje": "luna"}))
-        escribir("modelos/ggml-small.bin", "modelo")
+        self.home = os.path.join(self._tmp.name, "home")
+        self.modelo = os.path.join(self.home, ".cache", "atta-video", "ggml-small.bin")
+        escribir(self.modelo, "modelo")
         self.fakes = Fakes()
         env = {k: v for k, v in os.environ.items() if k not in (video_voz.CLAVE, video_voz.MODELO_ENV)}
+        env["HOME"] = self.home
         if self.clave is not None:
             env[video_voz.CLAVE] = self.clave
         for patcher in (
@@ -198,7 +201,7 @@ class ElevenLabsTest(VideoVozBase):
         self.assertEqual(len(whisper), 3)
         for call in whisper:
             self.assertEqual(call[call.index("-l") + 1], "es")
-            self.assertEqual(call[call.index("-m") + 1], os.path.join("modelos", "ggml-small.bin"))
+            self.assertEqual(call[call.index("-m") + 1], self.modelo)
         self.assertFalse([c for c in self.fakes.calls if c[0].endswith("say")])
 
     def test_criterio_2_voz_del_video_prevalece(self):
@@ -635,12 +638,12 @@ class HerramientasTest(VideoVozBase):
                 self.assert_nada_escrito()
 
     def test_falta_modelo(self):
-        os.remove("modelos/ggml-small.bin")
+        os.remove(self.modelo)
         code, out, err = run(["video", "voz", "videos/demo"])
         self.assertEqual((code, out), (1, ""))
         self.assertEqual(
             err,
-            "Falta el modelo small de whisper en modelos/ggml-small.bin:"
+            f"Falta el modelo small de whisper en {self.modelo}:"
             " descarga ggml-small.bin ahí o define ATTA_WHISPER_MODEL"
             " y vuelve a ejecutar\n",
         )
@@ -648,7 +651,6 @@ class HerramientasTest(VideoVozBase):
 
     def test_modelo_desde_variable(self):
         escribir("otro/m.bin", "m")
-        os.remove("modelos/ggml-small.bin")
         with mock.patch.dict(os.environ, {video_voz.MODELO_ENV: "otro/m.bin"}):
             code, _, _ = run(["video", "voz", "videos/demo"])
         self.assertEqual(code, 0)
@@ -661,13 +663,40 @@ class HerramientasTest(VideoVozBase):
             code, _, _ = run(["video", "voz", "videos/demo"])
         self.assertEqual(code, 0)
         whisper = [c for c in self.fakes.calls if c[0].endswith("whisper-cli")][0]
-        self.assertEqual(
-            whisper[whisper.index("-m") + 1], os.path.join("modelos", "ggml-small.bin")
-        )
+        self.assertEqual(whisper[whisper.index("-m") + 1], self.modelo)
+
+    def test_modelo_no_depende_de_la_carpeta_actual(self):
+        otra = os.path.join(self._tmp.name, "otra")
+        os.makedirs(otra)
+        os.chdir(otra)
+        escribir("personajes/luna/personaje.json", json.dumps({"nombre": "Luna", "voz": "abc123"}))
+        escribir("videos/demo/guion.md", GUION)
+        escribir("videos/demo/config.json", json.dumps({"personaje": "luna"}))
+        self.assertFalse(os.path.exists("modelos"))
+        code, _, _ = run(["video", "voz", "videos/demo"])
+        self.assertEqual(code, 0)
+        whisper = [c for c in self.fakes.calls if c[0].endswith("whisper-cli")][0]
+        self.assertEqual(whisper[whisper.index("-m") + 1], self.modelo)
+
+    def test_modelo_antiguo_en_modelos_no_se_usa(self):
+        os.remove(self.modelo)
+        escribir("modelos/ggml-small.bin", "viejo")
+        code, _, err = run(["video", "voz", "videos/demo"])
+        self.assertEqual(code, 1)
+        self.assertIn("Falta el modelo small", err)
+
+    def test_modelo_predeterminado_sigue_a_home_y_es_absoluto(self):
+        self.assertEqual(video_voz.modelo_predeterminado(), self.modelo)
+        self.assertTrue(os.path.isabs(video_voz.modelo_predeterminado()))
+        with mock.patch.dict(os.environ, {"HOME": "/otro/home"}):
+            self.assertEqual(
+                video_voz.modelo_predeterminado(),
+                "/otro/home/.cache/atta-video/ggml-small.bin",
+            )
 
     def test_modelo_es_carpeta(self):
-        os.remove("modelos/ggml-small.bin")
-        os.makedirs("modelos/ggml-small.bin")
+        os.remove(self.modelo)
+        os.makedirs(self.modelo)
         code, _, err = run(["video", "voz", "videos/demo"])
         self.assertEqual(code, 1)
         self.assertIn("Falta el modelo small", err)
