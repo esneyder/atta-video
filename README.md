@@ -198,14 +198,19 @@ hasta el fin de su última palabra más 0,5 s.
   válido es un error.
 - Formato: `"formato"` en `config.json` elige el tamaño del video:
   `"vertical"` (por defecto, 1080×1920, `out/<nombre>.mp4`), `"horizontal"`
-  (1920×1080, el personaje a la izquierda, la imagen de apoyo a la derecha y
-  los subtítulos abajo, `out/<nombre>-horizontal.mp4`) o `"cuadrado"`
+  (1920×1080, por defecto el personaje a la izquierda, la imagen de apoyo a
+  la derecha y los subtítulos abajo, `out/<nombre>-horizontal.mp4`) o `"cuadrado"`
   (1080×1080, `out/<nombre>-cuadrado.mp4`). Otro valor es un error:
   `formato de config.json debe ser "vertical", "horizontal" o "cuadrado"`.
   En horizontal y cuadrado la banda de subtítulos guarda sitio para tres
   líneas y cada trozo admite como mucho 28 caracteres: una corrección o una
   palabra más larga hace fallar `video armar` con un error que nombra la
   escena, para que el texto no tape al personaje.
+- Lado del personaje: `"lado_personaje"` en `config.json` elige en formato
+  `"horizontal"` en qué mitad va el personaje: `"izquierda"` (por defecto) o
+  `"derecha"`, que pone la imagen de apoyo en la mitad izquierda. Solo afecta
+  a `horizontal`; en vertical y cuadrado se ignora. Otro valor es un error:
+  `lado_personaje de config.json debe ser "izquierda" o "derecha"`.
 - Movimiento: el personaje respira (su alto varía hasta un 1,5 % cada 3 s),
   se balancea (±1,5° cada 4 s) y rebota 12 px hacia arriba al empezar cada
   trozo de subtítulo. La pose, la boca y los ojos se mueven juntos. Está
