@@ -94,6 +94,69 @@ def _acento(config):
     return valor
 
 
+def _es_texto(valor):
+    """True when `valor` is a str without NUL that encodes as UTF-8."""
+    if not isinstance(valor, str) or "\x00" in valor:
+        return False
+    try:
+        valor.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
+def _correcciones(config):
+    """The validated `correcciones` of config.json as [(key, value)].
+
+    Keys keep their config.json order, so the first one wins when two keys
+    match the same word. Empty keys are validated but never match a word.
+    """
+    if "correcciones" not in config:
+        return []
+    crudo = config["correcciones"]
+    if not isinstance(crudo, dict):
+        raise _Error(
+            'El "correcciones" de config.json debe ser un objeto con la'
+            " palabra mal escrita como clave y la corrección como texto;"
+            " corrígelo o quita la clave"
+        )
+    for clave, valor in crudo.items():
+        if not _es_texto(valor):
+            raise _Error(
+                "Cada corrección de config.json debe ser un texto:"
+                f" {_corto(clave)}"
+            )
+    return [(clave, valor) for clave, valor in crudo.items() if clave]
+
+
+def _corregir(escenas, reemplazos):
+    """Apply the corrections to whole words, in a single pass, keeping times.
+
+    Each key is its own regex group, so the value comes from the key that
+    matched (also for case-folded letters such as «ſ»). Longer keys go
+    first; the stable sort keeps config.json order between equal lengths.
+    The recognised text stays in "reconocida", so a word corrected to ""
+    keeps its time and the neighbouring words keep theirs.
+    """
+    if not reemplazos:
+        return
+    orden = sorted(reemplazos, key=lambda par: len(par[0]), reverse=True)
+    patron = re.compile(
+        r"(?<!\w)(?:"
+        + "|".join(f"({re.escape(clave)})" for clave, _ in orden)
+        + r")(?!\w)",
+        re.IGNORECASE,
+    )
+    valores = [valor for _, valor in orden]
+    for esc in escenas:
+        esc["palabras"] = [
+            dict(p, reconocida=p["palabra"], palabra=patron.sub(
+                lambda m: valores[m.lastindex - 1], p["palabra"]
+            ))
+            for p in esc["palabras"]
+        ]
+
+
 def _leer_json(ruta):
     with open(ruta, "rb") as f:
         return json.loads(f.read().decode("utf-8"))
@@ -519,7 +582,10 @@ def _capa_subtitulos(escenas, acento):
     lineas = []
     for esc in escenas:
         base = esc["inicio"]
-        validas = [p for p in esc["palabras"] if p["palabra"].strip()]
+        validas = [
+            p for p in esc["palabras"]
+            if p.get("reconocida", p["palabra"]).strip()
+        ]
         palabras = _normalizar(validas, base, _ms(base + esc["vd"]))
         for trozo in _trozos(palabras):
             for p in trozo:
@@ -762,7 +828,9 @@ def video_armar(carpeta):
     try:
         config = _leer_config(carpeta)
         acento = _acento(config)
+        reemplazos = _correcciones(config)
         escenas, total = _reunir(carpeta, base)
+        _corregir(escenas, reemplazos)
         nombre = config["personaje"]
         personaje, pose = _personaje(nombre)
         mapa, apoyos = _poses_por_escena(
