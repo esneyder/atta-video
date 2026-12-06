@@ -2,8 +2,9 @@
 
 Con `atta-video` haces un video vertical (1080×1920, formato de redes) en el que
 un personaje tuyo habla con voz, mueve la boca al ritmo de lo que dice y lleva
-subtítulos palabra por palabra. Esta guía es para quien no programa: cada paso
-dice qué escribir en la Terminal y qué deberías ver.
+subtítulos por trozos de frase, con la palabra que se dice resaltada. Esta guía
+es para quien no programa: cada paso dice qué escribir en la Terminal y qué
+deberías ver.
 
 > **Cómo leer los comandos:** copia cada línea en la Terminal tal cual y pulsa
 > Enter. Donde veas `luna` (el personaje) o `demo` (el video), puedes poner tus

@@ -35,6 +35,7 @@ from atta_video.video_voz import Fallo, _isdir, _isfile, _leer_config, _ruta
 
 LIMITE_TROZO = 28
 CIERRES = ".?!:"
+MIN_SUBTITULO = 0.04  # seconds: about one frame, so every word is visible
 ACENTO_DEFECTO = "#FFD400"
 ACENTO_RE = re.compile(r"#(?:[0-9A-Fa-f]{3}|[0-9A-Fa-f]{6})", re.ASCII)
 COLA = 0.5
@@ -318,16 +319,21 @@ def _capa_subtitulos(escenas, acento):
     lineas = []
     for esc in escenas:
         trozos = _trozos(esc["palabras"])
-        todas = [p for trozo in trozos for p in trozo]
-        for k, p in enumerate(todas):
-            inicio = esc["inicio"] + p["inicio"]
+        todas = [(p, trozo) for trozo in trozos for p in trozo]
+        previo = None
+        for k, (p, trozo) in enumerate(todas):
+            # Times are rounded once and chained, so each element ends exactly
+            # where the next starts. A word shorter than MIN_SUBTITULO still
+            # gets that minimum, shifting the next one, so no text is lost.
+            inicio = round(esc["inicio"] + p["inicio"], 3)
+            if previo is not None:
+                inicio = max(inicio, previo)
             if k + 1 < len(todas):
-                fin = esc["inicio"] + todas[k + 1]["inicio"]
+                fin = round(esc["inicio"] + todas[k + 1][0]["inicio"], 3)
             else:
-                fin = esc["inicio"] + p["fin"]
-            if fin - inicio < 0.001:
-                continue
-            trozo = next(t for t in trozos if any(q is p for q in t))
+                fin = round(esc["inicio"] + p["fin"], 3)
+            fin = max(fin, round(inicio + MIN_SUBTITULO, 3))
+            previo = fin
             texto = " ".join(
                 f'<span style="color:{acento}">{_e(q["palabra"])}</span>'
                 if q is p
