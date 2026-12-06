@@ -1,3 +1,4 @@
+import base64
 import contextlib
 import io
 import json
@@ -156,7 +157,21 @@ class VarianteTest(unittest.TestCase):
             texto = f.read()
         raiz = ET.fromstring(texto)
         self.assertEqual(raiz.get("viewBox"), "0 0 30 20")
-        self.assertIn('<image href="../dibujo.png"', texto)
+        # The PNG is embedded: an SVG shown as <img> (hoja, video) loads no
+        # external file, so a relative href would leave the pose empty.
+        ns = "{http://www.w3.org/2000/svg}"
+        imagenes = list(raiz.iter(ns + "image"))
+        self.assertEqual(len(imagenes), 1)
+        href = imagenes[0].get("href")
+        prefijo = "data:image/png;base64,"
+        self.assertTrue(href.startswith(prefijo), href[:40])
+        self.assertEqual(base64.b64decode(href[len(prefijo):]), png(30, 20))
+        self.assertNotIn("dibujo.png", texto)
+        self.assertEqual(
+            [e.get("href") for e in raiz.iter() if e.get("href")
+             and not e.get("href").startswith(("#", "data:"))],
+            [],
+        )
         self.assertEqual(
             sorted(os.listdir(os.path.join(self.ruta, "poses"))), ["frente-2.svg"]
         )
