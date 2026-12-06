@@ -580,6 +580,25 @@ class Feliz(Base):
                 self.assertSubtitulosEnLaEscena(textos, fin_escena)
                 self.assertEqual(self.trozos()[:-1], textos)
 
+    def assertDesfaseAcotado(self, dur):
+        """Every element starts at most MIN_SUBTITULO after its active word."""
+        for i, _, c in self.subs()[:-1]:
+            activa = re.search(r"<span[^>]*>(.*?)</span>", c).group(1)
+            nominal = dur * int(activa.strip(".")[1:])
+            self.assertLessEqual(abs(i - nominal), 0.04 + 1e-9, activa)
+
+    def test_subtitulos_el_desfase_no_crece_con_los_trozos(self):
+        for n in (1, 10, 100):
+            with self.subTest(trozos=n):
+                self.palabras_cortas([f"p{i}." for i in range(n)], 0.03)
+                self.assertDesfaseAcotado(0.03)
+
+    def test_subtitulos_el_desfase_no_crece_con_las_palabras(self):
+        for n in (1, 10, 100):
+            with self.subTest(palabras=n):
+                self.palabras_cortas([f"p{i}" for i in range(n)], 0.03)
+                self.assertDesfaseAcotado(0.03)
+
     def test_subtitulos_trozos_de_duracion_cero_no_pasan_la_escena(self):
         textos = [f"p{i}." for i in range(100)]
         fin_escena = self.palabras_cortas(textos, 0.0)
