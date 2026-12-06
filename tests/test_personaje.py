@@ -1,3 +1,4 @@
+import base64
 import contextlib
 import io
 import json
@@ -366,6 +367,115 @@ class PersonajeTest(unittest.TestCase):
                 self.assertEqual(self.errores(), [
                     "La escala de la boca de la pose piensa debe ser un número mayor que 0"
                 ])
+
+    def _boca_con(self, campo, valor):
+        data = datos([pose("inclinada")])
+        data["poses"][0]["boca"] = {"x": 7, "y": 9, campo: valor}
+        crear(self.base, data)
+
+    def test_enteros_enormes_se_rechazan_sin_desbordar(self):
+        # json.loads refuses 5000-digit ints, so this goes through the check.
+        from atta_video.personaje import _check_pose
+        casos = (
+            ("rotacion", 1, "La rotación de la boca de la pose inclinada"
+             " debe estar entre -45 y 45 grados"),
+            ("rotacion", -1, "La rotación de la boca de la pose inclinada"
+             " debe estar entre -45 y 45 grados"),
+            ("escala_x", -1, "La escala_x de la boca de la pose inclinada"
+             " debe ser un número mayor que 0"),
+            ("escala_x", 1, "La escala_x de la boca de la pose inclinada"
+             " debe ser un número mayor que 0"),
+        )
+        for campo, signo, mensaje in casos:
+            errores = []
+            boca = {"x": 7, "y": 9, campo: signo * 10 ** 5000}
+            _check_pose(self.base, {"nombre": "inclinada", "boca": boca,
+                                    "ojos": {"x": 1, "y": 1}}, errores)
+            self.assertIn(mensaje, errores)
+
+    def test_escala_x_entera_que_no_cabe_en_float_se_rechaza(self):
+        # 10 ** 308 still converts to a finite float; 10 ** 309 overflows.
+        self._boca_con("escala_x", 10 ** 308)
+        code, out, err = self.validar()
+        self.assertEqual((code, err), (0, ""))
+        for enorme in (10 ** 309, 10 ** 400):
+            with self.subTest(digitos=len(str(enorme))):
+                self._boca_con("escala_x", enorme)
+                self.assertEqual(self.errores(), [
+                    "La escala_x de la boca de la pose inclinada debe ser un"
+                    " número mayor que 0"
+                ])
+
+    def test_escala_por_escala_x_que_no_cabe_en_float_se_rechaza(self):
+        # 1.7e308 is still a finite float; 1.8e308 overflows to inf.
+        data = datos([pose("inclinada")])
+        boca = data["poses"][0]["boca"] = {"x": 7, "y": 9, "escala": 1.7,
+                                           "escala_x": 1e308}
+        crear(self.base, data)
+        self.assertEqual(
+            self.validar(), (0, "Personaje válido: Luna (1 pose, 10 bocas)\n", "")
+        )
+        for escala, escala_x in ((1.8, 1e308), (2, 10 ** 308), (1e308, 2)):
+            with self.subTest(escala=escala, escala_x=escala_x):
+                boca.update(escala=escala, escala_x=escala_x)
+                crear(self.base, data)
+                self.assertEqual(self.errores(), [
+                    "La escala_x de la boca de la pose inclinada debe ser un"
+                    " número mayor que 0"
+                ])
+
+    def test_mensajes_nuevos_usan_el_nombre_como_el_error_de_escala(self):
+        from atta_video.personaje import _check_pose
+        for nombre in ("a\x1b[31m\n", "p" * 5000):
+            with self.subTest(largo=len(nombre)):
+                errores = []
+                boca = {"x": 7, "y": 9, "escala": 0, "rotacion": 46,
+                        "escala_x": 0}
+                _check_pose(self.base, {"nombre": nombre, "boca": boca,
+                                        "ojos": {"x": 1, "y": 1}}, errores)
+                self.assertIn(
+                    f"La escala de la boca de la pose {nombre} debe ser un"
+                    " número mayor que 0", errores)
+                self.assertIn(
+                    f"La rotación de la boca de la pose {nombre} debe estar"
+                    " entre -45 y 45 grados", errores)
+                self.assertIn(
+                    f"La escala_x de la boca de la pose {nombre} debe ser un"
+                    " número mayor que 0", errores)
+
+    def test_rotacion_y_escala_x_validas_pasan(self):
+        for rot in (-45, 45, 0, -8, 44.9999):
+            with self.subTest(rot=rot):
+                self._con_pose(
+                    boca={"x": 7, "y": 9, "rotacion": rot, "escala_x": 0.9}
+                )
+                code, out, err = self.validar()
+                self.assertEqual((code, err), (0, ""))
+        self._con_pose(boca={"x": 7, "y": 9, "rotacion": 0, "escala_x": 1})
+        self.assertEqual(self.validar()[0], 0)
+
+    def test_rotacion_invalida_mensaje_y_codigo_1(self):
+        malos = (-45.0001, 45.0001, 46, "8", True, None,
+                 float("nan"), float("inf"))
+        for i, malo in enumerate(malos):
+            with self.subTest(i=i):
+                self._boca_con("rotacion", malo)
+                self.assertEqual(self.errores(), [
+                    "La rotación de la boca de la pose inclinada debe estar"
+                    " entre -45 y 45 grados"
+                ])
+                self.assertEqual(self.validar()[0], 1)
+
+    def test_escala_x_invalida_mensaje_y_codigo_1(self):
+        malos = (0, -1, "0.9", True, None, float("nan"), float("inf"))
+        for i, malo in enumerate(malos):
+            with self.subTest(i=i):
+                self._boca_con("escala_x", malo)
+                self.assertEqual(self.errores(), [
+                    "La escala_x de la boca de la pose inclinada debe ser un"
+                    " número mayor que 0"
+                ])
+                self.assertEqual(self.validar()[0], 1)
 
     def test_reposo_existente_pasa(self):
         self._con_pose(reposo="bocas/triste-quieta.svg")
@@ -1211,7 +1321,14 @@ class EspejoTest(unittest.TestCase):
         self.assertIn('width="1080"', svg)
         self.assertIn('viewBox="0 0 1080 1920"', svg)
         self.assertIn('transform="translate(1080 0) scale(-1 1)"', svg)
-        self.assertIn('href="frente.svg"', svg)
+        with open(os.path.join(self.base, "poses/frente.svg"), "rb") as f:
+            datos_base = f.read()
+        self.assertIn(
+            'href="data:image/svg+xml;base64,'
+            + base64.b64encode(datos_base).decode("ascii") + '"',
+            svg,
+        )
+        self.assertNotIn('href="frente.svg"', svg)
         self.assertEqual(validar_personaje(self.base).errores, [])
         self.assertEqual(run(["personaje", "validar", self.base])[0], 0)
         self.assertEqual(os.listdir(os.path.join(self.base, "poses")).count(".tmp"), 0)
@@ -1235,9 +1352,66 @@ class EspejoTest(unittest.TestCase):
         code, out, err = self.espejo()
         self.assertEqual((code, err), (0, ""))
         svg = open(os.path.join(self.base, "poses/frente-izq.svg")).read()
-        self.assertIn('href="../base.png"', svg)
+        self.assertIn(
+            'href="data:image/png;base64,'
+            + base64.b64encode(_png(1080, 1920)).decode("ascii") + '"',
+            svg,
+        )
+        self.assertNotIn("../base.png", svg)
         self.assertEqual(self.cargar()["poses"][1]["boca"]["x"], 680)
         self.assertEqual(run(["personaje", "validar", self.base])[0], 0)
+
+    def _hrefs(self):
+        import xml.etree.ElementTree as ET
+
+        arbol = ET.parse(os.path.join(self.base, "poses/frente-izq.svg"))
+        res = []
+        for el in arbol.iter():
+            for clave, valor in el.attrib.items():
+                if clave == "href" or clave.endswith("}href"):
+                    res.append(valor)
+        return res
+
+    def test_sin_href_externo(self):
+        for archivo in ("poses/frente.svg", "base.png"):
+            with self.subTest(archivo=archivo):
+                self._tmp.cleanup()
+                self._tmp = tempfile.TemporaryDirectory()
+                self.base = os.path.join(self._tmp.name, "ana")
+                os.makedirs(os.path.join(self.base, "poses"))
+                self.montar(archivo=archivo)
+                self.assertEqual(self.espejo()[0], 0)
+                hrefs = self._hrefs()
+                self.assertTrue(hrefs)
+                for h in hrefs:
+                    self.assertTrue(h.startswith(("data:", "#")), h)
+
+    def test_base_svg_incrustada_byte_a_byte(self):
+        self.montar()
+        self.assertEqual(self.espejo()[0], 0)
+        (href,) = self._hrefs()
+        prefijo = "data:image/svg+xml;base64,"
+        self.assertTrue(href.startswith(prefijo))
+        with open(os.path.join(self.base, "poses/frente.svg"), "rb") as f:
+            self.assertEqual(base64.b64decode(href[len(prefijo):]), f.read())
+        svg = open(os.path.join(self.base, "poses/frente-izq.svg")).read()
+        self.assertIn('width="1080" height="1920"/>', svg)
+        self.assertIn('transform="translate(1080 0) scale(-1 1)"', svg)
+
+    def test_hoja_con_pose_espejada(self):
+        self.montar()
+        self.assertEqual(self.espejo()[0], 0)
+        self.assertEqual(run(["personaje", "hoja", self.base])[0], 0)
+
+    def test_lectura_fallida(self):
+        self.montar()
+        with mock.patch(
+            "atta_video.personaje._leer_base", side_effect=OSError("boom")
+        ):
+            self.error(
+                "No se pudo leer la imagen de la pose frente en ana: revisa el"
+                " archivo y vuelve a ejecutar"
+            )
 
     def test_carpeta_inexistente(self):
         code, out, err = run(["personaje", "espejo", "/no/existe", "a", "b"])

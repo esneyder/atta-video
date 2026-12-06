@@ -60,6 +60,8 @@ VOLUMEN_VOZ = 1.0
 VOLUMEN_ALTO = 1.0
 VOLUMEN_BAJO = 0.15
 ANCHO, ALTO = 1080, 1920
+# Mouth x scales (escala * escala_x) below this keep significant digits.
+ESCALA_X_DIMINUTA = 0.01
 IMAGENES = "personaje"
 PREFIJO = IMAGENES + "/"
 DIGITOS_ESCENA = 6
@@ -111,6 +113,32 @@ class _Error(Exception):
 
 def _n(valor):
     return format(round(float(valor), 3), ".3f")
+
+
+def _giro(grados):
+    """` rotate(..deg)` for a non-zero angle, else nothing (output unchanged)."""
+    if grados == 0:
+        return ""
+    return f" rotate({format(grados, 'g')}deg)"
+
+
+def _escala_boca(escala, escala_x):
+    """Scale arguments: x is narrowed by `escala_x` before the rotation.
+
+    `escala` already includes the fit of the pose in the frame, so the x
+    scale can overflow even with a valid personaje.json: OverflowError then
+    becomes the usual "personaje.json no sirve" error. An x scale below
+    ESCALA_X_DIMINUTA keeps 3 significant digits instead of 3 decimals,
+    which would round it to 0.000 (invisible mouth) or 0.001.
+    """
+    if escala_x == 1:
+        return _n(escala)
+    ancho = float(escala) * float(escala_x)
+    if not math.isfinite(ancho):
+        raise OverflowError("escala * escala_x no cabe en un float")
+    if ancho < ESCALA_X_DIMINUTA:
+        return f"{format(ancho, '.3g')}, {_n(escala)}"
+    return f"{_n(ancho)}, {_n(escala)}"
 
 
 def _e(texto):
@@ -718,10 +746,14 @@ def _capa_personaje(nombre, personaje, pose, escenas, usadas, mapa, apoyos,
             colocacion = c["pose"]["boca"]
             escala = c["escala"]
             visibles.append((t, visible))
-            bocas.append((t, (visible, c["boca"], colocacion["x"],
-                              colocacion["y"], escala)))
-            ojos.append((t, (visible, c["ojos"], c["pose"]["ojos"]["x"],
-                             c["pose"]["ojos"]["y"])))
+            bocas.append((t, (
+                visible, c["boca"], colocacion["x"], colocacion["y"], escala,
+                c["rotacion"], c["escala_x"],
+            )))
+            ojos.append((t, (
+                visible, c["ojos"], c["pose"]["ojos"]["x"],
+                c["pose"]["ojos"]["y"], c["ojos_rotacion"],
+            )))
         # Every pose of the gesture is checked, even one the scene is too
         # short to show.
         for extra in gesto or ():
@@ -782,7 +814,8 @@ def _capa_personaje(nombre, personaje, pose, escenas, usadas, mapa, apoyos,
                     f'height:{_n(tam[1] * factor_p)}px;object-fit:contain"'
                 )
             lineas.append(_etiqueta_img(atributos, ini, fn, 0))
-        for ini, fn, (visible, boca, x, y, escala) in _tramos(bocas, fin):
+        for ini, fn, (visible, boca, x, y, escala, rotacion,
+                      escala_x) in _tramos(bocas, fin):
             src = _imagen(nombre, boca, usadas)
             encaje = encajes[visible]
             if reducido:
@@ -794,7 +827,8 @@ def _capa_personaje(nombre, personaje, pose, escenas, usadas, mapa, apoyos,
                 x, y, factor = _al_cuadro(encaje, x, y)
             estilo = (
                 f"left:{_n(x)}px;top:{_n(y)}px;"
-                f"transform:translate(-50%,-50%) scale({_n(escala * factor)})"
+                f"transform:translate(-50%,-50%){_giro(rotacion)}"
+                f" scale({_escala_boca(escala * factor, escala_x)})"
             )
             lineas.append(
                 _etiqueta_img(
@@ -802,7 +836,7 @@ def _capa_personaje(nombre, personaje, pose, escenas, usadas, mapa, apoyos,
                     ini, fn, 1,
                 )
             )
-        for ini, fn, (visible, cerrados, x, y) in _tramos(ojos, fin):
+        for ini, fn, (visible, cerrados, x, y, rotacion) in _tramos(ojos, fin):
             if cerrados is None:
                 continue
             src = _imagen(nombre, cerrados, usadas)
@@ -815,7 +849,8 @@ def _capa_personaje(nombre, personaje, pose, escenas, usadas, mapa, apoyos,
             else:
                 x, y, factor = _al_cuadro(encaje, x, y)
             estilo = (
-                f"left:{_n(x)}px;top:{_n(y)}px;transform:translate(-50%,-50%)"
+                f"left:{_n(x)}px;top:{_n(y)}px;"
+                f"transform:translate(-50%,-50%){_giro(rotacion)}"
             )
             if encaje is not None or reducido:
                 estilo += f" scale({_n(factor)})"

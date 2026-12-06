@@ -348,8 +348,26 @@ Cada pose de `personaje.json` puede traer estos campos opcionales:
 }
 ```
 
+```json
+{
+  "nombre": "inclinada",
+  "archivo": "poses/inclinada.svg",
+  "boca": {"x": 430, "y": 780, "rotacion": -8, "escala_x": 0.9},
+  "ojos": {"x": 420, "y": 620, "rotacion": -8}
+}
+```
+
 - `escala` (dentro de `boca`, por defecto `1`): número mayor que 0 que
   multiplica el tamaño de la boca. `cuadro` lo devuelve como `escala`.
+- `rotacion` (dentro de `boca`, por defecto `0`): grados entre -45 y 45 que
+  giran cada boca de la pose alrededor de su centro, para poses con la cabeza
+  inclinada o de tres cuartos.
+- `escala_x` (dentro de `boca`, por defecto `1`): número mayor que 0 que
+  estrecha (o ensancha) solo el ancho de la boca, antes de girarla. Se combina
+  con `escala`: `{"escala": 0.5, "escala_x": 0.9}` deja la boca al 45 % de
+  ancho y al 50 % de alto.
+- `rotacion` (dentro de `ojos`, por defecto `0`): grados entre -45 y 45 que
+  giran la imagen de ojos cerrados de la pose alrededor de su centro.
 - `reposo`: imagen SVG o PNG que se muestra en lugar de las bocas `silencio` y
   `r` de esa pose. Las demás bocas no cambian.
 - `parpadea` (por defecto `true`): con `false` la pose nunca muestra ojos
@@ -370,9 +388,13 @@ Cada pose de `personaje.json` puede traer estos campos opcionales:
 }
 ```
 
+Sin `rotacion` ni `escala_x` la boca y los ojos se dibujan rectos, igual que
+antes.
+
 **Anclaje de la boca:** el centro de la imagen de la boca se dibuja en el punto
-`boca` de la pose, multiplicada por su `escala`. Los ojos cerrados siguen
-usando el punto `ojos` sin escala.
+`boca` de la pose, multiplicada por su `escala` y girada y estrechada según
+`rotacion` y `escala_x`. Los ojos cerrados siguen usando el punto `ojos` sin
+escala; solo los gira su `rotacion`.
 
 Los puntos `boca` y `ojos` son píxeles de la imagen de la pose. `video armar`
 dibuja la pose entera y centrada en el cuadro vertical de 1080×1920, y aplica
@@ -385,6 +407,10 @@ usa los puntos tal cual, como píxeles del cuadro.
 `ojos_cerrados` aunque todas las poses usen estos campos. Errores (código 1):
 
 - `La escala de la boca de la pose triste debe ser un número mayor que 0`
+- `La rotación de la boca de la pose inclinada debe estar entre -45 y 45 grados`
+- `La escala_x de la boca de la pose inclinada debe ser un número mayor que 0`
+  (también si ella, o ella multiplicada por `escala`, es un número tan grande
+  que no se puede dibujar)
 - `La boca de reposo de la pose triste apunta a bocas/triste-quieta.svg, que no existe`
 - `La boca de reposo de la pose triste debe ser la ruta de una imagen`
 - `El parpadeo de la pose triste debe ser true o false`
@@ -422,8 +448,9 @@ al final de `poses` en `personaje.json` e imprime `Pose frente-izq creada como
 espejo de frente`. En la pose nueva, `boca.x`, `ojos.x` y `caja.x` se
 recalculan como espejo sobre el ancho de la imagen (en una imagen de 1080 px,
 `boca.x` 400 pasa a 680) y los demás campos se copian; el resultado pasa
-`personaje validar`. El SVG nuevo referencia la imagen de origen (SVG o PNG), no
-la convierte. Las bocas y los ojos cerrados se copian sin invertir. Si la pose
+`personaje validar`. El SVG nuevo incrusta la imagen de origen (SVG o PNG) como
+`data:`, sin convertirla, así que no depende de ningún archivo externo y se ve
+en `personaje hoja` y `video armar`. Las bocas y los ojos cerrados se copian sin invertir. Si la pose
 origen no existe (`No existe la pose frente en ana`) o la nueva ya existe
 (`Ya existe la pose frente-izq en ana`), termina con código 1 y no cambia nada.
 
