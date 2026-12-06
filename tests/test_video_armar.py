@@ -1071,6 +1071,22 @@ class Movimiento(Base):
                 hay_rebote = hay_rebote or ty < -11
             self.assertTrue(hay_rebote)
 
+    def test_la_respiracion_no_salta_entre_cuadros(self):
+        # Rounded to 0.001 the scale moves the top of the frame in jumps of
+        # about 2 px every other frame; with five decimals it follows the
+        # curve, whose fastest step is about 1 px per frame.
+        self.escena(1)
+        doc = self.ok()
+        (cuerpo,) = self.cuerpos(doc)
+        cuadros = self.cuadros(doc, cuerpo[2])
+        d = float(cuerpo[5])
+        for (pct, _, _, esc) in cuadros:
+            e, _, _ = video_armar._movimiento(pct / 100 * d, [])
+            self.assertAlmostEqual(esc, e, delta=0.00001)
+        alto = video_armar.ALTO
+        for (_, _, _, a), (_, _, _, b) in zip(cuadros, cuadros[1:]):
+            self.assertLess(abs(b - a) * alto, 1.1)
+
     def test_boca_y_ojos_no_cambian_con_el_movimiento(self):
         self.escena(1)
         self.escena(2)

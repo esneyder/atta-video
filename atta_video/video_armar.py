@@ -93,6 +93,9 @@ REBOTE = 12
 REBOTE_DURACION = 0.25
 # The movement is sampled this often (seconds) into CSS keyframes.
 MOVIMIENTO_PASO = 1 / 30
+# The breathing scale is written with five decimals: at three, the top of the
+# frame would jump about 2 px every other frame instead of gliding.
+ESCALA_FORMATO = ".5f"
 PISTA_CUERPO = 7
 
 
@@ -553,7 +556,7 @@ def _cuadros_de_movimiento(numero, inicio, vd, inicios):
         porcentaje = format(round(100 * rel / vd, 4), ".4f")
         cuadros[porcentaje] = (
             f"      {porcentaje}% {{ transform: translateY({_n(salto)}px)"
-            f" rotate({_n(angulo)}deg) scale({_n(escala)}) }}"
+            f" rotate({_n(angulo)}deg) scale({format(escala, ESCALA_FORMATO)}) }}"
         )
     return (
         f"    @keyframes cuerpo-{numero} {{\n"
@@ -573,6 +576,8 @@ def _zona_de_pose(encaje, caja, reducida):
         factor, yc, alto = reducida
         return ANCHO / 2, yc + alto * factor / 2
     if encaje is None:
+        # No readable size: the pose fills the frame, so its `caja` (already
+        # validated by the caller) cannot be placed and the frame is the zone.
         return ANCHO / 2, ALTO
     if caja is None:
         return ANCHO / 2, ALTO - encaje[2]
@@ -908,14 +913,18 @@ ESTILO = f"""    html, body {{ margin: 0; background: #000; }}
 ESTILO_CUERPO = """    .cuerpo { position: absolute; left: 0; top: 0; width: 100%; height: 100%; }"""
 
 
-def _documento(acento, total, capas, movimiento=()):
+def _documento(acento, total, capas, estilos_movimiento=None):
     # Every timed element needs a unique id: HyperFrames only renders media
     # it can find by id. Ids follow document order, so output stays stable.
     cuerpo = "\n".join(
         c.replace('id="{id}"', f'id="clip-{i}"', 1) for i, c in enumerate(capas)
     )
-    # The movement rules are added only when the body moves.
-    estilo = "\n".join([ESTILO, ESTILO_CUERPO, *movimiento]) if movimiento else ESTILO
+    # The movement rules are added only when the body moves: None means
+    # `"movimiento": false`, a list (even empty) holds the scenes' keyframes.
+    if estilos_movimiento is None:
+        estilo = ESTILO
+    else:
+        estilo = "\n".join([ESTILO, ESTILO_CUERPO, *estilos_movimiento])
     return (
         "<!doctype html>\n"
         '<html lang="es">\n'
@@ -1095,7 +1104,7 @@ def video_armar(carpeta):
     except _Error as exc:
         return _err(str(exc))
     error = _escribir(
-        carpeta, _ruta(base), _documento(acento, total, capas, estilos or ()), usadas
+        carpeta, _ruta(base), _documento(acento, total, capas, estilos), usadas
     )
     if error:
         return _err(error)
