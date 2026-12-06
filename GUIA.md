@@ -234,6 +234,22 @@ Consejos: frases cortas, 3 a 6 escenas, unos 10 segundos por escena.
 | `personaje` | La carpeta del personaje en `personajes/` |
 | `voz` | El id de la voz en ElevenLabs (en ElevenLabs: tu voz → *Copy voice ID*). Si no lo pones, se usa la voz del personaje |
 | `color_acento` | El color con que se resalta la palabra que se está diciendo |
+| `escenas` | Opcional. La pose y la imagen de apoyo de cada escena, por número de escena. Las escenas sin entrada usan la primera pose del personaje y no muestran imagen |
+
+Por ejemplo, para que la escena 3 use la pose `saluda`:
+
+```json
+{ "personaje": "luna", "escenas": { "3": { "pose": "saluda" } } }
+```
+
+Para enseñar una imagen en una escena, añade `imagen`. La ruta es relativa a la
+carpeta del video y el formato puede ser PNG, JPG o SVG. `video armar` la copia
+al video, la muestra arriba y centrada, y pone al personaje a la mitad de su
+tamaño debajo. Se puede combinar con `pose` en la misma escena:
+
+```json
+{ "personaje": "luna", "escenas": { "2": { "imagen": "apoyo/bandeja.png" } } }
+```
 
 ## Paso 3. La voz y el movimiento de la boca
 
@@ -290,7 +306,8 @@ veces quieras.
 
 ## Lo que todavía no hace
 
-- Una sola pose por video: el personaje no cambia de postura entre escenas.
+- Una pose por escena, no por frase: el personaje no cambia de postura a mitad
+  de una escena.
 - No muestra imágenes de apoyo (capturas, fotos) por escena.
 - Solo español y solo Mac.
 

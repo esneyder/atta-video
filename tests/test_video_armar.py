@@ -849,6 +849,382 @@ class Feliz(Base):
         self.assertEqual(r.returncode, 0, salida[-4000:])
 
 
+class PosesPorEscena(Base):
+    def setUp(self):
+        super().setUp()
+        self.pj["poses"][1]["nombre"] = "saluda"
+        self.pj["poses"][1]["archivo"] = "poses/saluda.svg"
+        self.guardar_personaje()
+        escribir("personajes/luna/poses/saluda.svg")
+        for n in range(1, 6):
+            self.escena(n)
+        self.guion(5)
+
+    def guion(self, cuantas):
+        escribir("videos/demo/guion.md", "".join(
+            f"## Escena {n}\nTexto {n}\n\n" for n in range(1, cuantas + 1)))
+
+    def poses_html(self):
+        return re.findall(r'<img id="[^"]*" class="clip pose" src="([^"]*)"', self.html())
+
+    def test_pose_elegida_solo_en_su_escena(self):
+        self.config(escenas={"3": {"pose": "saluda"}})
+        code, out, err = self.armar()
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(self.poses_html(), [
+            "personaje/poses/frente.svg", "personaje/poses/frente.svg",
+            "personaje/poses/saluda.svg", "personaje/poses/frente.svg",
+            "personaje/poses/frente.svg"])
+
+    def test_pose_inexistente(self):
+        self.config(escenas={"3": {"pose": "baila"}})
+        err = self.assertFalla()
+        self.assertEqual(
+            err,
+            "La escena 3 pide la pose baila, que no existe en el personaje"
+            " luna. Poses: frente, saluda\n")
+        for ingles in ENGLISH_ARGPARSE:
+            self.assertNotIn(ingles, err)
+
+    def test_escena_inexistente(self):
+        self.config(escenas={"7": {"pose": "saluda"}})
+        err = self.assertFalla()
+        self.assertEqual(
+            err, "config.json menciona la escena 7, pero guion.md tiene 5"
+            " escenas\n")
+
+    def test_vacio_equivale_a_sin_clave_y_no_lee_guion(self):
+        os.remove("videos/demo/guion.md")
+        self.assertEqual(self.armar()[0], 0)
+        sin = self.html()
+        self.config(escenas={})
+        self.assertEqual(self.armar()[0], 0)
+        self.assertEqual(self.html(), sin)
+
+    def test_guion_ausente_con_escenas(self):
+        os.remove("videos/demo/guion.md")
+        self.config(escenas={"1": {"pose": "saluda"}})
+        self.assertFalla("Falta guion.md")
+
+    def test_orden_escena_antes_que_pose(self):
+        self.config(escenas={"7": {"pose": "saluda"}, "3": {"pose": "baila"}})
+        err = self.assertFalla()
+        self.assertIn("menciona la escena 7", err)
+
+    def test_orden_numerico(self):
+        for n in range(6, 11):
+            self.escena(n)
+        self.guion(10)
+        self.config(escenas={"12": {"pose": "saluda"},
+                             "11": {"pose": "saluda"}})
+        self.assertIn("menciona la escena 11", self.assertFalla())
+        self.config(escenas={"10": {"pose": "baila"}, "9": {"pose": "baila"}})
+        self.assertIn("La escena 9 pide", self.assertFalla())
+
+    def test_formas_invalidas(self):
+        obj = 'El "escenas" de config.json debe ser un objeto'
+        casos = [([], obj), ("x", obj), (3, obj), (None, obj)]
+        for clave in ("x", "", "0", "-1", "03", " 3", "3\u0000"):
+            casos.append(({clave: {"pose": "saluda"}},
+                          "no es un número de escena"))
+        for entrada in ([], "saluda", {}, {"otra": 1}):
+            casos.append(({"3": entrada},
+                          'La escena 3 de config.json debe ser un objeto con'
+                          ' "pose"; corrígelo'))
+        for pose in (1, "", "a\u0000b", None):
+            casos.append(({"3": {"pose": pose}},
+                          "La pose de la escena 3 debe ser un texto no vacío;"
+                          " corrígelo en config.json"))
+        for escenas, texto in casos:
+            with self.subTest(escenas=escenas):
+                self.config(escenas=escenas)
+                self.assertFalla(texto)
+
+    def test_clave_larga_sin_traceback(self):
+        for clave in ("9" * 5000, "1" * 7):
+            with self.subTest(digitos=len(clave)):
+                self.config(escenas={clave: {"pose": "saluda"}})
+                err = self.assertFalla("no es un número de escena")
+                self.assertNotIn("Traceback", err)
+                self.assertLess(len(err), 200)
+
+    def test_clave_en_el_limite_es_numero_de_escena(self):
+        self.config(escenas={"999999": {"pose": "saluda"}})
+        self.assertIn("menciona la escena 999999", self.assertFalla())
+
+    def test_forma_antes_que_escena_inexistente(self):
+        self.config(escenas={"7": {"pose": "saluda"}, "3": "x"})
+        self.assertIn('La escena 3 de config.json debe ser un objeto',
+                      self.assertFalla())
+        self.config(escenas={"7": {"pose": "saluda"}, "3": {"pose": 1}})
+        self.assertIn("La pose de la escena 3", self.assertFalla())
+
+    def test_pose_con_control_se_muestra_escapada(self):
+        self.config(escenas={"3": {"pose": "a\nb"}})
+        err = self.assertFalla()
+        self.assertEqual(
+            err,
+            "La escena 3 pide la pose 'a\\nb', que no existe en el personaje"
+            " luna. Poses: frente, saluda\n")
+
+    def test_claves_extra_se_ignoran(self):
+        self.config(escenas={"3": {"pose": "saluda", "otra": 1}})
+        self.assertEqual(self.armar()[0], 0)
+
+
+class ImagenPorEscena(Base):
+    EST = ("position:absolute;left:40px;top:40px;width:1000px;height:560px;"
+           "object-fit:contain")
+
+    def setUp(self):
+        super().setUp()
+        self.pj["poses"][1]["nombre"] = "saluda"
+        self.pj["poses"][1]["archivo"] = "poses/saluda.svg"
+        self.guardar_personaje()
+        escribir("personajes/luna/poses/saluda.svg")
+        for n in range(1, 4):
+            self.escena(n)
+        escribir("videos/demo/guion.md", "".join(
+            f"## Escena {n}\nTexto {n}\n\n" for n in range(1, 4)))
+        escribir("videos/demo/apoyo/bandeja.png", "PNGDATA")
+
+    def ok(self, **escenas):
+        self.config(escenas=escenas)
+        code, out, err = self.armar()
+        self.assertEqual((code, err), (0, ""))
+        return self.html()
+
+    def apoyos(self, doc):
+        return re.findall(r'<img id="([^"]*)" class="clip apoyo" src="([^"]*)"'
+                          r' alt="" style="([^"]*)" data-start="([^"]*)"'
+                          r' data-duration="([^"]*)" data-track-index="6">', doc)
+
+    def inicio2(self, sin):
+        m = re.findall(r'class="clip pose"[^>]*data-start="([^"]*)"'
+                       r' data-duration="([^"]*)"', sin)
+        return m[1]
+
+    def test_feliz(self):
+        sin = self.ok()
+        doc = self.ok(**{"2": {"imagen": "apoyo/bandeja.png"}})
+        inicio, dur = self.inicio2(sin)
+        apoyos = self.apoyos(doc)
+        self.assertEqual(len(apoyos), 1)
+        _, src, estilo, ini, d = apoyos[0]
+        self.assertEqual(
+            (src, estilo, ini, d),
+            ("personaje/_apoyo/escena-2.png", self.EST, inicio, dur))
+        self.assertIn(
+            'class="clip pose" src="personaje/poses/frente.svg" alt=""'
+            ' style="left:270px;top:620px;width:540px;height:960px;'
+            f'object-fit:contain" data-start="{inicio}"'
+            f' data-duration="{dur}" data-track-index="0">', doc)
+        bocas = lambda t: re.findall(
+            r'class="clip boca" src="[^"]*" alt="" style="left:([\d.]+)px;'
+            r'top:([\d.]+)px;transform:translate\(-50%,-50%\) scale\(([\d.]+)\)"'
+            rf' data-start="{inicio}"', t)
+        x, y, e = bocas(sin)[0]
+        self.assertEqual(
+            bocas(doc)[0],
+            (format(270 + float(x) * 0.5, ".3f"),
+             format(620 + float(y) * 0.5, ".3f"), format(float(e) * 0.5, ".3f")))
+        # the other scenes and the rest of the clips do not change
+        def en_escena(l):
+            m = re.search(r'<img .*data-start="([^"]*)"', l)
+            return bool(m) and float(inicio) <= float(m.group(1)) < (
+                float(inicio) + float(dur) - 0.0005)
+
+        reducidas = lambda t: [
+            re.sub(r' id="clip-\d+"', "", l) for l in t.splitlines()
+            if not en_escena(l)]
+        self.assertEqual(reducidas(doc), reducidas(sin))
+        with open("videos/demo/personaje/_apoyo/escena-2.png") as f:
+            self.assertEqual(f.read(), "PNGDATA")
+        ids = re.findall(r' id="([^"]*)"', doc)
+        self.assertEqual(len(ids), len(set(ids)))
+
+    def test_ojos_reducidos(self):
+        # a short scene 1 puts the first blink (t=2.0 s) inside scene 2
+        self.escena(1, palabras=[{"palabra": "Hola", "inicio": 0.1,
+                                  "fin": 0.5}])
+        sin = self.ok()
+        doc = self.ok(**{"2": {"imagen": "apoyo/bandeja.png"}})
+        busca = lambda t: re.findall(
+            r'class="clip ojos" src="[^"]*" alt="" style="([^"]*)"', t)
+        normal = "left:30.000px;top:40.000px;transform:translate(-50%,-50%)"
+        reducido = ("left:285.000px;top:640.000px;"
+                    "transform:translate(-50%,-50%) scale(0.500)")
+        self.assertEqual(busca(sin), [normal])
+        self.assertEqual(busca(doc), [reducido])
+
+    def test_sin_imagen_no_deja_rastro(self):
+        sin = self.ok()
+        self.assertNotIn("apoyo", sin)
+        self.assertNotIn("left:270px", sin)
+        self.assertFalse(os.path.exists("videos/demo/personaje/_apoyo"))
+        con = self.ok(**{"3": {"pose": "saluda"}})
+        self.assertNotIn("apoyo", con)
+        self.assertNotIn("left:270px", con)
+
+    def test_pose_mas_imagen(self):
+        doc = self.ok(**{"3": {"pose": "saluda", "imagen": "apoyo/bandeja.png"}})
+        self.assertIn('src="personaje/poses/saluda.svg" alt=""'
+                      ' style="left:270px;', doc)
+        self.assertEqual(len(self.apoyos(doc)), 1)
+        self.assertIn("personaje/_apoyo/escena-3.png", doc)
+
+    def test_solo_imagen_usa_la_primera_pose(self):
+        doc = self.ok(**{"2": {"imagen": "apoyo/bandeja.png"}})
+        self.assertNotIn("saluda", doc)
+
+    def test_reemplaza_y_quita(self):
+        self.ok(**{"2": {"imagen": "apoyo/bandeja.png"}})
+        escribir("videos/demo/apoyo/otra.jpg", "JPGDATA")
+        self.ok(**{"2": {"imagen": "apoyo/otra.jpg"}})
+        self.assertEqual(os.listdir("videos/demo/personaje/_apoyo"),
+                         ["escena-2.jpg"])
+        self.ok()
+        self.assertFalse(os.path.exists("videos/demo/personaje/_apoyo"))
+
+    def test_extensiones_aceptadas(self):
+        for nombre, ext in (("a.PNG", "png"), ("a.jpg", "jpg"),
+                            ("a.jpeg", "jpeg"), ("a.svg", "svg")):
+            with self.subTest(nombre=nombre):
+                escribir(f"videos/demo/apoyo/{nombre}")
+                doc = self.ok(**{"2": {"imagen": f"apoyo/{nombre}"}})
+                self.assertIn(f"personaje/_apoyo/escena-2.{ext}", doc)
+                self.assertTrue(os.path.isfile(
+                    f"videos/demo/personaje/_apoyo/escena-2.{ext}"))
+
+    def falla(self, escenas, texto):
+        self.config(escenas=escenas)
+        err = self.assertFalla()
+        self.assertEqual(err, texto + "\n")
+        return err
+
+    def no_existe(self, ruta):
+        return (f"La imagen de la escena 2 ({ruta}) no existe en"
+                " videos/demo")
+
+    def contencion(self, ruta):
+        return (f"La imagen de la escena 2 ({ruta}) debe estar dentro de"
+                " videos/demo: usa una ruta relativa a esa carpeta")
+
+    def test_inexistente(self):
+        self.falla({"2": {"imagen": "apoyo/falta.png"}},
+                   self.no_existe("apoyo/falta.png"))
+
+    def test_carpeta_en_lugar_de_archivo(self):
+        os.makedirs("videos/demo/apoyo/dir.png")
+        self.falla({"2": {"imagen": "apoyo/dir.png"}},
+                   self.no_existe("apoyo/dir.png"))
+
+    def test_formato(self):
+        for nombre in ("a.gif", "sinext", "a.png.txt"):
+            escribir(f"videos/demo/apoyo/{nombre}")
+            with self.subTest(nombre=nombre):
+                self.falla({"2": {"imagen": f"apoyo/{nombre}"}},
+                           "La imagen de la escena 2 debe ser PNG, JPG o SVG")
+
+    def test_contencion(self):
+        escribir("fuera.png")
+        escribir("videos/demo/b.png")
+        os.symlink(os.path.abspath("fuera.png"), "videos/demo/enlace.png")
+        for ruta in ("../fuera.png", "a/../b.png", "a\\..\\b.png",
+                     "enlace.png"):
+            with self.subTest(ruta=ruta):
+                self.falla({"2": {"imagen": ruta}}, self.contencion(ruta))
+        absoluta = os.path.abspath("fuera.png")
+        self.falla({"2": {"imagen": absoluta}},
+                   self.contencion(absoluta[:20] + "…"))
+        self.assertTrue(os.path.exists("fuera.png"))
+
+    def test_dentro_de_personaje(self):
+        escribir("videos/demo/personaje/x.png")
+        self.falla({"2": {"imagen": "personaje/x.png"}},
+                   self.contencion("personaje/x.png"))
+
+    def test_forma(self):
+        texto = ("La imagen de la escena 2 debe ser un texto no vacío;"
+                 " corrígela en config.json")
+        for valor in ("", 1, None, [], "a\0b"):
+            with self.subTest(valor=valor):
+                self.falla({"2": {"imagen": valor}}, texto)
+
+    def test_entrada_sin_pose_ni_imagen_sigue_igual(self):
+        for entrada in ([], "saluda", {}, {"otra": 1}):
+            self.falla({"2": entrada},
+                       'La escena 2 de config.json debe ser un objeto con'
+                       ' "pose"; corrígelo')
+
+    def test_escena_fuera_del_guion(self):
+        self.falla({"7": {"imagen": "apoyo/falta.png"}},
+                   "config.json menciona la escena 7, pero guion.md tiene 3"
+                   " escenas")
+
+    def test_barra_final(self):
+        self.config(escenas={"2": {"imagen": "../x.png"}})
+        code, out, err = run(["video", "armar", "videos/demo/"])
+        self.assertEqual((code, out), (1, ""))
+        self.assertEqual(err, self.contencion("../x.png") + "\n")
+        self.config(escenas={"2": {"imagen": "apoyo/falta.png"}})
+        code, out, err = run(["video", "armar", "videos/demo/"])
+        self.assertEqual((code, out), (1, ""))
+        self.assertEqual(err, self.no_existe("apoyo/falta.png") + "\n")
+
+    def test_orden(self):
+        self.falla({"2": {"imagen": "../x.gif"}}, self.contencion("../x.gif"))
+        self.falla({"2": {"imagen": "apoyo/falta.gif"}},
+                   self.no_existe("apoyo/falta.gif"))
+        self.falla({"7": {"imagen": "../x.png"}, "2": {"imagen": "../x.png"}},
+                   "config.json menciona la escena 7, pero guion.md tiene 3"
+                   " escenas")
+        self.falla({"3": {"imagen": "../x.png"}, "2": {"imagen": "../x.png"}},
+                   self.contencion("../x.png"))
+        self.falla({"2": {"pose": "baila", "imagen": "../x.png"}},
+                   self.contencion("../x.png"))
+        self.falla({"2": {"pose": 1, "imagen": 1}},
+                   "La imagen de la escena 2 debe ser un texto no vacío;"
+                   " corrígela en config.json")
+
+    def test_hostiles(self):
+        self.falla({"2": {"imagen": "a\nb.png"}}, self.no_existe("'a\\nb.png'"))
+        for largo in (19, 20, 21, 5000):
+            ruta = "x" * (largo - 4) + ".png"
+            esperado = ruta if largo <= 20 else ruta[:20] + "…"
+            with self.subTest(largo=largo):
+                self.falla({"2": {"imagen": ruta}}, self.no_existe(esperado))
+
+    def test_nombre_largo_valido(self):
+        nombre = "n" * 200 + ".png"
+        escribir(f"videos/demo/{nombre}")
+        self.ok(**{"2": {"imagen": nombre}})
+
+    def test_ilegible(self):
+        if hasattr(os, "geteuid") and os.geteuid() == 0:
+            self.skipTest("root reads everything")
+        os.chmod("videos/demo/apoyo/bandeja.png", 0)
+        self.addCleanup(os.chmod, "videos/demo/apoyo/bandeja.png", 0o644)
+        self.config(escenas={"2": {"imagen": "apoyo/bandeja.png"}})
+        self.assertFalla("No se pudo copiar las imágenes del personaje en"
+                         " videos/demo/personaje")
+
+    def test_fallo_de_copia_conserva_lo_anterior(self):
+        self.ok(**{"2": {"imagen": "apoyo/bandeja.png"}})
+        antes = self.html()
+        escribir("videos/demo/apoyo/otra.png", "OTRA")
+        self.config(escenas={"2": {"imagen": "apoyo/otra.png"}})
+        with mock.patch("atta_video.video_armar.shutil.copyfile",
+                        side_effect=OSError(28, "No space left on device")):
+            code, out, err = self.armar()
+        self.assertEqual((code, out), (1, ""))
+        self.assertIn("No se pudo copiar las imágenes del personaje en"
+                      " videos/demo/personaje", err)
+        self.assertEqual(self.html(), antes)
+        with open("videos/demo/personaje/_apoyo/escena-2.png") as f:
+            self.assertEqual(f.read(), "PNGDATA")
+
+
 class Hostiles(Base):
     def prueba(self, texto_json, nombre="escena-1.json"):
         self.escena(1)

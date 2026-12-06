@@ -30,8 +30,15 @@ from atta_video.animacion import (
 from atta_video.ejemplo import PERSONAJES
 from atta_video.hoja import _tamano
 from atta_video.video_bocas import Invalida, _numero, _validar, descubrir
-from atta_video.video_nuevo import _consejo, _err, _motivo, _mostrar
-from atta_video.video_voz import Fallo, _isdir, _isfile, _leer_config, _ruta
+from atta_video.video_nuevo import _consejo, _corto, _err, _motivo, _mostrar
+from atta_video.video_voz import (
+    Fallo,
+    _isdir,
+    _isfile,
+    _leer_config,
+    _leer_escenas,
+    _ruta,
+)
 
 LIMITE_TROZO = 28
 CIERRES = ".?!:"
@@ -50,6 +57,17 @@ VOLUMEN_BAJO = 0.15
 ANCHO, ALTO = 1080, 1920
 IMAGENES = "personaje"
 PREFIJO = IMAGENES + "/"
+DIGITOS_ESCENA = 6
+APOYO = "_apoyo"
+EXTENSIONES_APOYO = (".png", ".jpg", ".jpeg", ".svg")
+# Scene with a support image: the picture sits at the top of the frame and
+# the character is shown at half scale in the box below it.
+PISTA_APOYO = 6
+MARGEN = 40
+APOYO_ANCHO, APOYO_ALTO = 1000, 560
+PERSONAJE_X, PERSONAJE_Y = 270, 620
+PERSONAJE_ANCHO, PERSONAJE_ALTO = 540, 960
+REDUCCION = PERSONAJE_ANCHO / ANCHO
 
 
 class _Error(Exception):
@@ -153,6 +171,121 @@ def _dentro(raiz, ruta):
     return os.path.realpath(ruta).startswith(raiz + os.sep)
 
 
+def _imagen_apoyo(numero, ruta, carpeta, base):
+    """Validate the support image of a scene; return (copy key, source path)."""
+    video = _mostrar(base)
+    mostrada = _corto(ruta)
+    raiz = os.path.realpath(carpeta)
+    origen = os.path.join(carpeta, ruta)
+    try:
+        real = os.path.realpath(origen)
+    except (ValueError, OSError):
+        real = None
+    if (
+        os.path.isabs(ruta)
+        or ".." in ruta.replace("\\", "/").split("/")
+        or real is None
+        or not real.startswith(raiz + os.sep)
+        or real.startswith(os.path.join(raiz, IMAGENES) + os.sep)
+    ):
+        raise _Error(
+            f"La imagen de la escena {numero} ({mostrada}) debe estar dentro"
+            f" de {video}: usa una ruta relativa a esa carpeta"
+        )
+    if not _isfile(origen):
+        raise _Error(
+            f"La imagen de la escena {numero} ({mostrada}) no existe en"
+            f" {video}"
+        )
+    extension = os.path.splitext(ruta)[1].lower()
+    if extension not in EXTENSIONES_APOYO:
+        raise _Error(
+            f"La imagen de la escena {numero} debe ser PNG, JPG o SVG"
+        )
+    return f"{APOYO}/escena-{numero}{extension}", origen
+
+
+def _poses_por_escena(carpeta, base, config, nombre, personaje):
+    """Validate `escenas` of config.json.
+
+    Return ({scene: pose name}, {scene: (copy key, source path)}).
+    """
+    if "escenas" not in config:
+        return {}, {}
+    crudo = config["escenas"]
+    if not isinstance(crudo, dict):
+        raise _Error(
+            'El "escenas" de config.json debe ser un objeto con el número de'
+            " escena como clave; corrígelo o quita la clave"
+        )
+    if not crudo:
+        return {}, {}
+    mapa = {}
+    for clave, entrada in crudo.items():
+        # The length cap keeps int() below Python's digit limit.
+        if (
+            len(clave) > DIGITOS_ESCENA
+            or re.fullmatch(r"[1-9][0-9]*", clave) is None
+        ):
+            raise _Error(
+                f"La clave de escenas {_corto(clave)} no es un número de"
+                ' escena; usa "1", "2", …'
+            )
+        mapa[int(clave)] = entrada
+    poses = {}
+    imagenes = {}
+    for numero in sorted(mapa):
+        entrada = mapa[numero]
+        if not isinstance(entrada, dict) or not (
+            "pose" in entrada or "imagen" in entrada
+        ):
+            raise _Error(
+                f"La escena {numero} de config.json debe ser un objeto con"
+                ' "pose"; corrígelo'
+            )
+        if "imagen" in entrada:
+            ruta = entrada["imagen"]
+            if not isinstance(ruta, str) or not ruta or "\0" in ruta:
+                raise _Error(
+                    f"La imagen de la escena {numero} debe ser un texto no"
+                    " vacío; corrígela en config.json"
+                )
+            imagenes[numero] = ruta
+        if "pose" in entrada:
+            pose = entrada["pose"]
+            if not isinstance(pose, str) or not pose or "\0" in pose:
+                raise _Error(
+                    f"La pose de la escena {numero} debe ser un texto no"
+                    " vacío; corrígelo en config.json"
+                )
+            poses[numero] = pose
+    total = len(_leer_escenas(carpeta))
+    for numero in sorted(set(poses) | set(imagenes)):
+        if numero > total:
+            raise _Error(
+                f"config.json menciona la escena {numero}, pero guion.md"
+                f" tiene {total} escenas"
+            )
+    nombres = [
+        p["nombre"]
+        for p in personaje["poses"]
+        if isinstance(p, dict) and isinstance(p.get("nombre"), str)
+    ]
+    apoyos = {}
+    for numero in sorted(set(poses) | set(imagenes)):
+        if numero in imagenes:
+            apoyos[numero] = _imagen_apoyo(
+                numero, imagenes[numero], carpeta, base
+            )
+        if numero in poses and poses[numero] not in nombres:
+            lista = ", ".join(_mostrar(n) for n in nombres)
+            raise _Error(
+                f"La escena {numero} pide la pose {_mostrar(poses[numero])},"
+                f" que no existe en el personaje {nombre}. Poses: {lista}"
+            )
+    return poses, apoyos
+
+
 def _imagen(nombre, ruta, usadas):
     """Validate an image of the character and record it for the copy.
 
@@ -228,14 +361,14 @@ def _al_cuadro(encaje, x, y):
     return dx + x * factor, dy + y * factor, factor
 
 
-def _capa_personaje(nombre, personaje, pose, escenas, usadas):
+def _capa_personaje(nombre, personaje, pose, escenas, usadas, mapa, apoyos):
     lineas = []
     tamanos = {}
     for esc in escenas:
         inicio, vd = esc["inicio"], esc["vd"]
         fin = inicio + vd
         datos = {
-            "pose": pose,
+            "pose": mapa.get(int(esc["n"]), pose),
             "voz_inicio": inicio,
             "voz_duracion": vd,
             "duracion": vd,
@@ -251,13 +384,26 @@ def _capa_personaje(nombre, personaje, pose, escenas, usadas):
             bocas.append((t, (c["boca"], colocacion["x"], colocacion["y"], escala)))
             ojos.append((t, (c["ojos"], c["pose"]["ojos"]["x"], c["pose"]["ojos"]["y"])))
         pose_src = _imagen(nombre, pose_img["archivo"], usadas)
-        lineas.append(
-            _etiqueta_img(f'class="pose" src="{_e(pose_src)}" alt=""', inicio, fin, 0)
-        )
+        reducido = int(esc["n"]) in apoyos
+        atributos = f'class="pose" src="{_e(pose_src)}" alt=""'
+        if reducido:
+            clave = apoyos[int(esc["n"])][0]
+            lineas.append(
+                _etiqueta_img(
+                    f'class="apoyo" src="{_e(PREFIJO + clave)}" alt=""'
+                    f' style="{ESTILO_APOYO}"',
+                    inicio, fin, PISTA_APOYO,
+                )
+            )
+            atributos += f' style="{ESTILO_PERSONAJE}"'
+        lineas.append(_etiqueta_img(atributos, inicio, fin, 0))
         encaje = _encaje(nombre, pose_img["archivo"], tamanos)
         for ini, fn, (boca, x, y, escala) in _tramos(bocas, fin):
             src = _imagen(nombre, boca, usadas)
             x, y, factor = _al_cuadro(encaje, x, y)
+            if reducido:
+                x, y = PERSONAJE_X + x * REDUCCION, PERSONAJE_Y + y * REDUCCION
+                factor *= REDUCCION
             estilo = (
                 f"left:{_n(x)}px;top:{_n(y)}px;"
                 f"transform:translate(-50%,-50%) scale({_n(escala * factor)})"
@@ -273,10 +419,13 @@ def _capa_personaje(nombre, personaje, pose, escenas, usadas):
                 continue
             src = _imagen(nombre, cerrados, usadas)
             x, y, factor = _al_cuadro(encaje, x, y)
+            if reducido:
+                x, y = PERSONAJE_X + x * REDUCCION, PERSONAJE_Y + y * REDUCCION
+                factor *= REDUCCION
             estilo = (
                 f"left:{_n(x)}px;top:{_n(y)}px;transform:translate(-50%,-50%)"
             )
-            if encaje is not None:
+            if encaje is not None or reducido:
                 estilo += f" scale({_n(factor)})"
             lineas.append(
                 _etiqueta_img(
@@ -285,6 +434,16 @@ def _capa_personaje(nombre, personaje, pose, escenas, usadas):
                 )
             )
     return [x for x in lineas if x]
+
+
+ESTILO_APOYO = (
+    f"position:absolute;left:{MARGEN}px;top:{MARGEN}px;"
+    f"width:{APOYO_ANCHO}px;height:{APOYO_ALTO}px;object-fit:contain"
+)
+ESTILO_PERSONAJE = (
+    f"left:{PERSONAJE_X}px;top:{PERSONAJE_Y}px;"
+    f"width:{PERSONAJE_ANCHO}px;height:{PERSONAJE_ALTO}px;object-fit:contain"
+)
 
 
 def _etiqueta_img(atributos, inicio, fin, pista):
@@ -606,6 +765,9 @@ def video_armar(carpeta):
         escenas, total = _reunir(carpeta, base)
         nombre = config["personaje"]
         personaje, pose = _personaje(nombre)
+        mapa, apoyos = _poses_por_escena(
+            carpeta, base, config, nombre, personaje
+        )
         claves = personaje.get("bocas")
         for esc in escenas:
             for _, boca in esc["linea"]:
@@ -615,10 +777,10 @@ def video_armar(carpeta):
                         " existe en el personaje: ejecuta"
                         f" atta-video video {esc['comando']}"
                     )
-        usadas = {}
+        usadas = {clave: origen for clave, origen in apoyos.values()}
         try:
             capas = (
-                _capa_personaje(nombre, personaje, pose, escenas, usadas)
+                _capa_personaje(nombre, personaje, pose, escenas, usadas, mapa, apoyos)
                 + _capa_subtitulos(escenas, acento)
                 + _capa_voz(escenas)
                 + _capa_musica(carpeta, escenas, total)
