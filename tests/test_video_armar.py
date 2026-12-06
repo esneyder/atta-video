@@ -1346,6 +1346,44 @@ class Correcciones(Base):
         self.assertEqual(self.armar()[0], 0)
         self.assertEqual(corregido, self.html())
 
+    def activas(self):
+        """(highlighted word, data-start, data-duration) of each subtitle."""
+        return re.findall(
+            r'class="clip subtitulo"[^>]*data-start="([^"]*)"'
+            r' data-duration="([^"]*)"[^>]*>.*?<span[^>]*>(.*?)</span>',
+            self.html(),
+        )
+
+    def test_valor_vacio_conserva_los_tiempos_vecinos(self):
+        self.escena(1, self.palabras("Hola", "Yata", "mundo"))
+        self.config()
+        self.assertEqual(self.armar()[0], 0)
+        sin = {w: (s, d) for s, d, w in self.activas()}
+        self.config(correcciones={"Yata": ""})
+        self.assertEqual(self.armar()[0], 0)
+        con = {w: (s, d) for s, d, w in self.activas()}
+        self.assertEqual(set(con), {"Hola", "mundo"})
+        self.assertEqual(con["Hola"], sin["Hola"])
+        self.assertEqual(con["mundo"], sin["mundo"])
+        self.assertIn("Hola mundo", self.textos())
+
+    def test_clave_mas_larga_gana(self):
+        textos = self.armado("a-b", "a.", correcciones={"a": "X", "a-b": "Y"})
+        self.assertIn("Y X.", textos)
+
+    def test_solo_el_primer_valor_invalido(self):
+        self.escena(1)
+        self.config(correcciones={"Yata": 1, "Atta": None})
+        err = self.assertFalla()
+        self.assertEqual(
+            err, "Cada corrección de config.json debe ser un texto: Yata\n"
+        )
+        self.config(correcciones={"Atta": None, "Yata": 1})
+        err = self.assertFalla()
+        self.assertEqual(
+            err, "Cada corrección de config.json debe ser un texto: Atta\n"
+        )
+
     def test_clave_hostil_mensaje_acotado(self):
         self.escena(1)
         casos = [
@@ -1353,6 +1391,8 @@ class Correcciones(Base):
             ("a" * 21, "a" * 20 + "…"),
             ("a" * 5000, "a" * 20 + "…"),
             ("a\nb", "'a\\nb'"),
+            ("\ud800", "'\\ud800'"),
+            ("a\x00b", "'a\\x00b'"),
         ]
         for clave, mostrada in casos:
             self.config(correcciones={clave: 1})
