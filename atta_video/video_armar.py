@@ -9,12 +9,16 @@ Joins three layers into `videos/<nombre>/index.html`:
   default `#FFD400`);
 - music: `musica.*` of the video folder, lowered while the voice speaks.
 
+The character body breathes, sways and bounces at the start of every
+subtitle chunk, unless `"movimiento": false` is set in `config.json`.
+
 Scenes play one after another; each lasts the end of its last word plus a
 half-second tail. The output is deterministic and written atomically.
 """
 
 import html
 import json
+import math
 import os
 import re
 import shutil
@@ -77,6 +81,28 @@ APOYO_ARRIBA = 60
 APOYO_ALTO_MAX = 1056
 APOYO_ANCHO_MAX = 972
 SEPARACION = 40
+# Body movement, a function of the time alone: the height grows RESPIRACION
+# (a fraction) over RESPIRACION_PERIODO seconds, the body sways BALANCEO
+# degrees each way over BALANCEO_PERIODO seconds, and every subtitle chunk
+# starts a bounce of REBOTE pixels upwards that lasts REBOTE_DURACION seconds.
+RESPIRACION = 0.015
+RESPIRACION_PERIODO = 3.0
+BALANCEO = 1.5
+BALANCEO_PERIODO = 4.0
+REBOTE = 12
+REBOTE_DURACION = 0.25
+# The movement is sampled this often (seconds) into CSS keyframes.
+MOVIMIENTO_PASO = 1 / 30
+# The breathing scale is written with five decimals: at three, the top of the
+# frame would jump about 2 px every other frame instead of gliding.
+ESCALA_FORMATO = ".5f"
+PISTA_CUERPO = 7
+
+# Gesture: poses that alternate inside one scene, every `cada` seconds.
+GESTO_CADA = 0.5
+GESTO_CADA_MIN = 0.1
+GESTO_CADA_MAX = 2
+GESTO_POSES_MIN = 2
 
 
 class _Error(Exception):
@@ -101,6 +127,36 @@ def _acento(config):
             ' #RGB o #RRGGBB, por ejemplo "#FFD400", o quita la clave'
         )
     return valor
+
+
+def _movimiento_activo(config):
+    """True unless config.json says `"movimiento": false`; only booleans."""
+    if "movimiento" not in config:
+        return True
+    valor = config["movimiento"]
+    if not isinstance(valor, bool):
+        raise _Error(
+            'El "movimiento" de config.json no es válido: usa true o false,'
+            " o quita la clave"
+        )
+    return valor
+
+
+def _movimiento(t, inicios_de_trozo):
+    """(scale, angle in degrees, y offset in px) of the body at `t` seconds.
+
+    Pure: `t` and the chunk starts are seconds from the start of the video.
+    The offset is negative (upwards); with overlapping bounces the highest
+    one wins, so it never passes REBOTE.
+    """
+    escala = 1 + RESPIRACION * (1 - math.cos(2 * math.pi * t / RESPIRACION_PERIODO)) / 2
+    angulo = BALANCEO * math.sin(2 * math.pi * t / BALANCEO_PERIODO)
+    desplazamiento = 0.0
+    for inicio in inicios_de_trozo:
+        if inicio <= t < inicio + REBOTE_DURACION:
+            salto = -REBOTE * math.sin(math.pi * (t - inicio) / REBOTE_DURACION)
+            desplazamiento = min(desplazamiento, salto)
+    return escala, angulo, desplazamiento
 
 
 def _es_texto(valor):
@@ -277,13 +333,44 @@ def _imagen_apoyo(numero, ruta, carpeta, base):
     return f"{APOYO}/escena-{numero}{extension}", origen
 
 
+def _gesto(numero, entrada):
+    """Validate the `gesto` and `cada` of one scene: (pose names, seconds)."""
+    lista = entrada["gesto"]
+    if not isinstance(lista, list) or not all(
+        isinstance(p, str) and p and "\0" not in p for p in lista
+    ):
+        raise _Error(
+            f"El gesto de la escena {numero} debe ser una lista de nombres de"
+            " pose; corrígelo en config.json"
+        )
+    if len(lista) < GESTO_POSES_MIN:
+        raise _Error(
+            f"El gesto de la escena {numero} necesita al menos"
+            f" {GESTO_POSES_MIN} poses"
+        )
+    cada = entrada.get("cada", GESTO_CADA)
+    # NaN fails both comparisons and an infinity fails one of them; comparing
+    # (instead of converting) also copes with integers of any size.
+    if (
+        isinstance(cada, bool)
+        or not isinstance(cada, (int, float))
+        or not GESTO_CADA_MIN <= cada <= GESTO_CADA_MAX
+    ):
+        raise _Error(
+            f'"cada" del gesto de la escena {numero} debe estar entre'
+            " 0,1 y 2 segundos"
+        )
+    return lista, cada
+
+
 def _poses_por_escena(carpeta, base, config, nombre, personaje):
     """Validate `escenas` of config.json.
 
-    Return ({scene: pose name}, {scene: (copy key, source path)}).
+    Return ({scene: pose name}, {scene: (copy key, source path)},
+    {scene: (pose names, seconds per pose)}).
     """
     if "escenas" not in config:
-        return {}, {}
+        return {}, {}, {}
     crudo = config["escenas"]
     if not isinstance(crudo, dict):
         raise _Error(
@@ -291,7 +378,7 @@ def _poses_por_escena(carpeta, base, config, nombre, personaje):
             " escena como clave; corrígelo o quita la clave"
         )
     if not crudo:
-        return {}, {}
+        return {}, {}, {}
     mapa = {}
     for clave, entrada in crudo.items():
         # The length cap keeps int() below Python's digit limit.
@@ -306,15 +393,22 @@ def _poses_por_escena(carpeta, base, config, nombre, personaje):
         mapa[int(clave)] = entrada
     poses = {}
     imagenes = {}
+    gestos = {}
     for numero in sorted(mapa):
         entrada = mapa[numero]
         if not isinstance(entrada, dict) or not (
-            "pose" in entrada or "imagen" in entrada
+            "pose" in entrada or "imagen" in entrada or "gesto" in entrada
         ):
             raise _Error(
                 f"La escena {numero} de config.json debe ser un objeto con"
                 ' "pose"; corrígelo'
             )
+        if "gesto" in entrada:
+            if "pose" in entrada:
+                raise _Error(
+                    f'La escena {numero} tiene "pose" y "gesto": usa solo uno'
+                )
+            gestos[numero] = _gesto(numero, entrada)
         if "imagen" in entrada:
             ruta = entrada["imagen"]
             if not isinstance(ruta, str) or not ruta or "\0" in ruta:
@@ -332,7 +426,7 @@ def _poses_por_escena(carpeta, base, config, nombre, personaje):
                 )
             poses[numero] = pose
     total = len(_leer_escenas(carpeta))
-    for numero in sorted(set(poses) | set(imagenes)):
+    for numero in sorted(set(poses) | set(imagenes) | set(gestos)):
         if numero > total:
             raise _Error(
                 f"config.json menciona la escena {numero}, pero guion.md"
@@ -344,7 +438,7 @@ def _poses_por_escena(carpeta, base, config, nombre, personaje):
         if isinstance(p, dict) and isinstance(p.get("nombre"), str)
     ]
     apoyos = {}
-    for numero in sorted(set(poses) | set(imagenes)):
+    for numero in sorted(set(poses) | set(imagenes) | set(gestos)):
         if numero in imagenes:
             apoyos[numero] = _imagen_apoyo(
                 numero, imagenes[numero], carpeta, base
@@ -355,7 +449,15 @@ def _poses_por_escena(carpeta, base, config, nombre, personaje):
                 f"La escena {numero} pide la pose {_mostrar(poses[numero])},"
                 f" que no existe en el personaje {nombre}. Poses: {lista}"
             )
-    return poses, apoyos
+        for pose in gestos.get(numero, ((), None))[0]:
+            if pose not in nombres:
+                lista = ", ".join(_mostrar(n) for n in nombres)
+                raise _Error(
+                    f"El gesto de la escena {numero} usa la pose"
+                    f" {_corto(pose)}, que no existe en el personaje"
+                    f" {nombre}. Poses: {lista}"
+                )
+    return poses, apoyos, gestos
 
 
 def _imagen(nombre, ruta, usadas):
@@ -383,9 +485,31 @@ def _imagen(nombre, ruta, usadas):
     return PREFIJO + ruta
 
 
-def _cambios(inicio, vd, linea):
+def _pose_visible(gesto, inicio, cada, t):
+    """The pose of a gesture visible at `t`: gesto[floor((t - inicio) / cada)].
+
+    Pose changes sit at `inicio + k * cada`; the index is settled against
+    those same sums so a change time never reads as the step before it.
+    """
+    k = int((t - inicio) / cada)
+    while inicio + (k + 1) * cada <= t:
+        k += 1
+    while k > 0 and inicio + k * cada > t:
+        k -= 1
+    return gesto[k % len(gesto)]
+
+
+def _cambios(inicio, vd, linea, cada=None):
+    """Instants of a scene where the mouth, the eyes or the pose may change.
+
+    With `cada` (a gesture) the pose changes at `inicio + k * cada`.
+    """
     fin = inicio + vd
     tiempos = {inicio}
+    k = 1
+    while cada is not None and inicio + k * cada < fin:
+        tiempos.add(inicio + k * cada)
+        k += 1
     for t, _ in linea:
         if inicio <= inicio + t < fin:
             tiempos.add(inicio + t)
@@ -487,32 +611,131 @@ def _colocar(region, libre):
     return factor, cx, cy, (arriba + abajo) / 2
 
 
-def _capa_personaje(nombre, personaje, pose, escenas, usadas, mapa, apoyos):
+def _cuadros_de_movimiento(numero, inicio, vd, inicios):
+    """The `@keyframes` of one scene's body, sampled from `_movimiento`.
+
+    Besides the regular samples, the start and end of every bounce get one,
+    so the linear interpolation keeps their exact times.
+    """
+    tiempos = {0.0, vd}
+    for k in range(1, int(vd / MOVIMIENTO_PASO) + 1):
+        tiempos.add(k * MOVIMIENTO_PASO)
+    for ini in inicios:
+        for t in (ini, ini + REBOTE_DURACION):
+            if inicio < t < inicio + vd:
+                tiempos.add(t - inicio)
+    cuadros = {}
+    for rel in sorted(tiempos):
+        escala, angulo, salto = _movimiento(inicio + rel, inicios)
+        porcentaje = format(round(100 * rel / vd, 4), ".4f")
+        cuadros[porcentaje] = (
+            f"      {porcentaje}% {{ transform: translateY({_n(salto)}px)"
+            f" rotate({_n(angulo)}deg) scale({format(escala, ESCALA_FORMATO)}) }}"
+        )
+    return (
+        f"    @keyframes cuerpo-{numero} {{\n"
+        + "\n".join(cuadros.values())
+        + "\n    }"
+    )
+
+
+def _zona_de_pose(encaje, caja, reducida):
+    """(centre x, bottom y) of the pose zone in the frame.
+
+    `caja` is the pose box (or None for the whole image); `reducida` is the
+    (factor, yc, region height) of a scene with a support image, whose zone
+    `_colocar` already placed. A pose of unreadable size is the whole frame.
+    """
+    if reducida is not None:
+        factor, yc, alto = reducida
+        return ANCHO / 2, yc + alto * factor / 2
+    if encaje is None:
+        # No readable size: the pose fills the frame, so its `caja` (already
+        # validated by the caller) cannot be placed and the frame is the zone.
+        return ANCHO / 2, ALTO
+    if caja is None:
+        return ANCHO / 2, ALTO - encaje[2]
+    x, y, _ = _al_cuadro(encaje, caja["x"] + caja["ancho"] / 2, caja["y"] + caja["alto"])
+    return x, y
+
+
+def _colocacion_de_pose(nombre, personaje, pose_img, nombre_pose, tamanos,
+                        alto_apoyo):
+    """(region, placement) of a pose beside a support image.
+
+    The region is the `caja` of the pose (the whole image without one);
+    `_colocar` scales it into the band under the image. Without a readable
+    size the pose is taken as the full frame.
+    """
+    tam = _tamano(os.path.join(PERSONAJES, nombre),
+                  pose_img["archivo"], tamanos) or (ANCHO, ALTO)
+    caja = _caja_de(personaje, nombre_pose)
+    if caja is None:
+        region = (tam[0] / 2, tam[1] / 2, tam[0], tam[1])
+    else:
+        region = (
+            caja["x"] + caja["ancho"] / 2,
+            caja["y"] + caja["alto"] / 2,
+            caja["ancho"], caja["alto"],
+        )
+    libre = (APOYO_ARRIBA + alto_apoyo + SEPARACION, SUBTITULO_ARRIBA)
+    return tam, caja, region, _colocar(region, libre)
+
+
+def _capa_personaje(nombre, personaje, pose, escenas, usadas, mapa, apoyos,
+                    gestos=None, estilos=None):
+    """The character layer. With a list in `estilos` the body moves.
+
+    The pose, mouths and eyes of every scene go inside one `cuerpo` element
+    that carries the movement, and its `@keyframes` are appended to `estilos`.
+    A scene with a gesture shows one pose clip per stretch of the same pose;
+    mouths and eyes follow the pose visible at each instant.
+    """
     lineas = []
     tamanos = {}
-    for esc in escenas:
+    gestos = gestos or {}
+    inicios = _inicios_de_trozos(escenas) if estilos is not None else []
+    for numero, esc in enumerate(escenas):
         inicio, vd = esc["inicio"], esc["vd"]
         fin = inicio + vd
+        gesto, cada = gestos.get(int(esc["n"]), (None, None))
+        fija = mapa.get(int(esc["n"]), pose)
         datos = {
-            "pose": mapa.get(int(esc["n"]), pose),
+            "pose": fija,
             "voz_inicio": inicio,
             "voz_duracion": vd,
             "duracion": vd,
             "bocas": esc["linea"],
         }
-        bocas, ojos = [], []
-        pose_img = None
-        for t in _cambios(inicio, vd, esc["linea"]):
+        visibles, bocas, ojos = [], [], []
+        imagenes = {}
+        for t in _cambios(inicio, vd, esc["linea"], cada):
+            if gesto:
+                datos["pose"] = _pose_visible(gesto, inicio, cada, t)
+            visible = datos["pose"]
             c = cuadro(personaje, datos, t)
-            pose_img = pose_img or c["pose"]
+            imagenes.setdefault(visible, c["pose"])
             colocacion = c["pose"]["boca"]
             escala = c["escala"]
-            bocas.append((t, (c["boca"], colocacion["x"], colocacion["y"], escala)))
-            ojos.append((t, (c["ojos"], c["pose"]["ojos"]["x"], c["pose"]["ojos"]["y"])))
-        pose_src = _imagen(nombre, pose_img["archivo"], usadas)
+            visibles.append((t, visible))
+            bocas.append((t, (visible, c["boca"], colocacion["x"],
+                              colocacion["y"], escala)))
+            ojos.append((t, (visible, c["ojos"], c["pose"]["ojos"]["x"],
+                             c["pose"]["ojos"]["y"])))
+        # Every pose of the gesture is checked, even one the scene is too
+        # short to show.
+        for extra in gesto or ():
+            if extra not in imagenes:
+                datos["pose"] = extra
+                imagenes[extra] = cuadro(personaje, datos, inicio)["pose"]
+        primera = gesto[0] if gesto else fija
         reducido = int(esc["n"]) in apoyos
-        atributos = f'class="pose" src="{_e(pose_src)}" alt=""'
-        encaje = _encaje(nombre, pose_img["archivo"], tamanos)
+        encajes = {
+            n: _encaje(nombre, img["archivo"], tamanos)
+            for n, img in imagenes.items()
+        }
+        cajas = {}
+        colocaciones = {}
         if reducido:
             clave, origen = apoyos[int(esc["n"])]
             estilo_apoyo, alto_apoyo = _apoyo(origen)
@@ -523,30 +746,47 @@ def _capa_personaje(nombre, personaje, pose, escenas, usadas, mapa, apoyos):
                     inicio, fin, PISTA_APOYO,
                 )
             )
-            # Without a readable size the pose is taken as the full frame.
-            tam = _tamano(os.path.join(PERSONAJES, nombre),
-                          pose_img["archivo"], tamanos) or (ANCHO, ALTO)
-            caja = _caja_de(personaje, datos["pose"])
-            if caja is None:
-                region = (tam[0] / 2, tam[1] / 2, tam[0], tam[1])
-            else:
-                region = (
-                    caja["x"] + caja["ancho"] / 2,
-                    caja["y"] + caja["alto"] / 2,
-                    caja["ancho"], caja["alto"],
+            for n, img in imagenes.items():
+                colocaciones[n] = _colocacion_de_pose(
+                    nombre, personaje, img, n, tamanos, alto_apoyo
                 )
-            libre = (APOYO_ARRIBA + alto_apoyo + SEPARACION, SUBTITULO_ARRIBA)
-            factor_p, cx, cy, yc = _colocar(region, libre)
-            atributos += (
-                f' style="left:{_n(ANCHO / 2 - cx * factor_p)}px;'
-                f"top:{_n(yc - cy * factor_p)}px;"
-                f"width:{_n(tam[0] * factor_p)}px;"
-                f'height:{_n(tam[1] * factor_p)}px;object-fit:contain"'
-            )
-        lineas.append(_etiqueta_img(atributos, inicio, fin, 0))
-        for ini, fn, (boca, x, y, escala) in _tramos(bocas, fin):
-            src = _imagen(nombre, boca, usadas)
+                cajas[n] = colocaciones[n][1]
+        elif estilos is not None:
+            for n in imagenes:
+                cajas[n] = _caja_de(personaje, n)
+        if estilos is not None:
+            reducida = None
             if reducido:
+                factor_p, _, _, yc = colocaciones[primera][3]
+                reducida = (factor_p, yc, colocaciones[primera][2][3])
+            x, y = _zona_de_pose(
+                encajes[primera], cajas.get(primera), reducida
+            )
+            estilos.append(_cuadros_de_movimiento(numero, inicio, vd, inicios))
+            lineas.append(
+                f'    <div id="{{id}}" class="clip cuerpo"'
+                f' style="transform-origin:{_n(x)}px {_n(y)}px;'
+                f'animation:cuerpo-{numero} {_n(vd)}s linear 1 both"'
+                f' data-start="{_n(inicio)}" data-duration="{_n(vd)}"'
+                f' data-track-index="{PISTA_CUERPO}">'
+            )
+        for ini, fn, visible in _tramos(visibles, fin):
+            pose_src = _imagen(nombre, imagenes[visible]["archivo"], usadas)
+            atributos = f'class="pose" src="{_e(pose_src)}" alt=""'
+            if reducido:
+                tam, _, _, (factor_p, cx, cy, yc) = colocaciones[visible]
+                atributos += (
+                    f' style="left:{_n(ANCHO / 2 - cx * factor_p)}px;'
+                    f"top:{_n(yc - cy * factor_p)}px;"
+                    f"width:{_n(tam[0] * factor_p)}px;"
+                    f'height:{_n(tam[1] * factor_p)}px;object-fit:contain"'
+                )
+            lineas.append(_etiqueta_img(atributos, ini, fn, 0))
+        for ini, fn, (visible, boca, x, y, escala) in _tramos(bocas, fin):
+            src = _imagen(nombre, boca, usadas)
+            encaje = encajes[visible]
+            if reducido:
+                factor_p, cx, cy, yc = colocaciones[visible][3]
                 x = ANCHO / 2 + (x - cx) * factor_p
                 y = yc + (y - cy) * factor_p
                 factor = factor_p
@@ -562,11 +802,13 @@ def _capa_personaje(nombre, personaje, pose, escenas, usadas, mapa, apoyos):
                     ini, fn, 1,
                 )
             )
-        for ini, fn, (cerrados, x, y) in _tramos(ojos, fin):
+        for ini, fn, (visible, cerrados, x, y) in _tramos(ojos, fin):
             if cerrados is None:
                 continue
             src = _imagen(nombre, cerrados, usadas)
+            encaje = encajes[visible]
             if reducido:
+                factor_p, cx, cy, yc = colocaciones[visible][3]
                 x = ANCHO / 2 + (x - cx) * factor_p
                 y = yc + (y - cy) * factor_p
                 factor = factor_p
@@ -583,6 +825,8 @@ def _capa_personaje(nombre, personaje, pose, escenas, usadas, mapa, apoyos):
                     ini, fn, 2,
                 )
             )
+        if estilos is not None:
+            lineas.append("    </div>")
     return [x for x in lineas if x]
 
 
@@ -655,16 +899,43 @@ def _normalizar(palabras, base, limite):
     ]
 
 
+def _trozos_de_escena(esc):
+    """The subtitle chunks of a scene, words with their ms "a"-"b"."""
+    base = esc["inicio"]
+    validas = [
+        p for p in esc["palabras"]
+        if p.get("reconocida", p["palabra"]).strip()
+    ]
+    palabras = _normalizar(validas, base, _ms(base + esc["vd"]))
+    return _trozos(palabras)
+
+
+def _inicio_de_trozo(trozo):
+    """The ms "a" of the first word of a chunk that is shown, or None.
+
+    Words with `b <= a` are never shown, so they do not start the chunk.
+    """
+    for p in trozo:
+        if p["b"] > p["a"]:
+            return p["a"]
+    return None
+
+
+def _inicios_de_trozos(escenas):
+    """Start (seconds from the start of the video) of every shown chunk."""
+    inicios = []
+    for esc in escenas:
+        for trozo in _trozos_de_escena(esc):
+            inicio = _inicio_de_trozo(trozo)
+            if inicio is not None:
+                inicios.append(inicio / 1000)
+    return inicios
+
+
 def _capa_subtitulos(escenas, acento):
     lineas = []
     for esc in escenas:
-        base = esc["inicio"]
-        validas = [
-            p for p in esc["palabras"]
-            if p.get("reconocida", p["palabra"]).strip()
-        ]
-        palabras = _normalizar(validas, base, _ms(base + esc["vd"]))
-        for trozo in _trozos(palabras):
+        for trozo in _trozos_de_escena(esc):
             for p in trozo:
                 if p["b"] <= p["a"]:
                     continue
@@ -761,19 +1032,28 @@ ESTILO = f"""    html, body {{ margin: 0; background: #000; }}
       text-shadow: 0 0 8px #000, 0 0 3px #000; }}"""
 
 
-def _documento(acento, total, capas):
+ESTILO_CUERPO = """    .cuerpo { position: absolute; left: 0; top: 0; width: 100%; height: 100%; }"""
+
+
+def _documento(acento, total, capas, estilos_movimiento=None):
     # Every timed element needs a unique id: HyperFrames only renders media
     # it can find by id. Ids follow document order, so output stays stable.
     cuerpo = "\n".join(
         c.replace('id="{id}"', f'id="clip-{i}"', 1) for i, c in enumerate(capas)
     )
+    # The movement rules are added only when the body moves: None means
+    # `"movimiento": false`, a list (even empty) holds the scenes' keyframes.
+    if estilos_movimiento is None:
+        estilo = ESTILO
+    else:
+        estilo = "\n".join([ESTILO, ESTILO_CUERPO, *estilos_movimiento])
     return (
         "<!doctype html>\n"
         '<html lang="es">\n'
         "<head>\n"
         '  <meta charset="utf-8">\n'
         "  <title>Video</title>\n"
-        f"  <style>\n{ESTILO}\n  </style>\n"
+        f"  <style>\n{estilo}\n  </style>\n"
         "</head>\n"
         "<body>\n"
         # Clips are timed by data-start alone: no script timeline to wait for.
@@ -906,11 +1186,12 @@ def video_armar(carpeta):
         config = _leer_config(carpeta)
         acento = _acento(config)
         reemplazos = _correcciones(config)
+        movimiento = _movimiento_activo(config)
         escenas, total = _reunir(carpeta, base)
         _corregir(escenas, reemplazos)
         nombre = config["personaje"]
         personaje, pose = _personaje(nombre)
-        mapa, apoyos = _poses_por_escena(
+        mapa, apoyos, gestos = _poses_por_escena(
             carpeta, base, config, nombre, personaje
         )
         claves = personaje.get("bocas")
@@ -923,9 +1204,13 @@ def video_armar(carpeta):
                         f" atta-video video {esc['comando']}"
                     )
         usadas = {clave: origen for clave, origen in apoyos.values()}
+        estilos = [] if movimiento else None
         try:
             capas = (
-                _capa_personaje(nombre, personaje, pose, escenas, usadas, mapa, apoyos)
+                _capa_personaje(
+                    nombre, personaje, pose, escenas, usadas, mapa, apoyos,
+                    gestos, estilos
+                )
                 + _capa_subtitulos(escenas, acento)
                 + _capa_voz(escenas)
                 + _capa_musica(carpeta, escenas, total)
@@ -942,7 +1227,7 @@ def video_armar(carpeta):
     except _Error as exc:
         return _err(str(exc))
     error = _escribir(
-        carpeta, _ruta(base), _documento(acento, total, capas), usadas
+        carpeta, _ruta(base), _documento(acento, total, capas, estilos), usadas
     )
     if error:
         return _err(error)

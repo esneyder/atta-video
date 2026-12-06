@@ -15,10 +15,17 @@ from atta_video.ejemplo import (
 from atta_video.estilo import EstiloError, crear_estilo, mostrar_id
 from atta_video.generar import GenerarError, generar_parte, mensaje_exito
 from atta_video.hoja import generar_hoja
-from atta_video.personaje import validar_personaje
+from atta_video.personaje import (
+    DesdeSvgError,
+    EspejoError,
+    crear_desde_svg,
+    espejar_pose,
+    validar_personaje,
+)
+from atta_video.variante import VarianteError, crear_variante
 from atta_video.vectorizar import vectorizar
 from atta_video.video_nuevo import EJEMPLO as VIDEO_EJEMPLO
-from atta_video.video_nuevo import _mostrar, video_nuevo
+from atta_video.video_nuevo import _corto, _mostrar, video_nuevo
 from atta_video.video_armar import video_armar
 from atta_video.video_bocas import video_bocas
 from atta_video.video_render import video_render
@@ -134,10 +141,25 @@ class _SpanishParser(argparse.ArgumentParser):
                     f" Escribe: {self.prog} <personaje>"
                     " --asignar A=bocas-1:3,..."
                 )
+        if self.prog.endswith("personaje variante") and message.startswith(REQUIRED):
+            faltan = message[len(REQUIRED):].split(", ")
+            if any(not f.startswith("--") for f in faltan):
+                return (
+                    "faltan la carpeta del personaje, la pose base y el nombre"
+                    f" nuevo. Escribe: {self.prog} <personaje> <pose-base>"
+                    " <nombre-nuevo> --zona \"x,y x,y x,y\" --pivote x,y"
+                    " --grados N"
+                )
         if self.prog.endswith("personaje generar"):
             translated = self._translate_generar(message)
             if translated:
                 return translated
+        if self.prog.endswith("personaje espejo") and message.startswith(REQUIRED):
+            return (
+                "faltan datos de la pose."
+                " Escribe: atta-video personaje espejo <personaje>"
+                " <pose-origen> <pose-nueva>"
+            )
         if self.prog.endswith("personaje estilo") and message == REQUIRED + "personaje":
             return (
                 "falta la carpeta del personaje."
@@ -263,6 +285,39 @@ def _build_parser():
         description=listar_help,
         prog="atta-video personaje listar",
     )
+    desde_svg_help = (
+        "Crea un personaje a partir de un SVG con boca: quita la boca del"
+        " dibujo y la usa para las 11 bocas."
+    )
+    desde_svg = commands.add_parser(
+        "desde-svg",
+        help=desde_svg_help,
+        description=(
+            desde_svg_help
+            + " --boca X,Y,ANCHO,ALTO es el rectángulo de la boca en las"
+            " unidades del SVG (las mismas que su viewBox, origen incluido):"
+            " se quitan las piezas que quedan completamente dentro. Las 10"
+            " bocas se derivan de la boca original, así que coinciden con el"
+            " estilo del dibujo. El dibujo se centra en un lienzo transparente"
+            " de 1080×1920. Los ojos se agregan después: el punto ojos queda"
+            " en el centro del lienzo como marcador y ojos_cerrados.svg queda"
+            " vacío. Crea personajes/<nombre>."
+        ),
+        prog="atta-video personaje desde-svg",
+    )
+    desde_svg.add_argument("dibujo", help="Dibujo SVG con la boca.")
+    desde_svg.add_argument(
+        "--boca",
+        required=True,
+        metavar="X,Y,ANCHO,ALTO",
+        help="Rectángulo de la boca, en las unidades del SVG.",
+    )
+    desde_svg.add_argument(
+        "--nombre",
+        required=True,
+        metavar="NOMBRE",
+        help="Nombre del personaje nuevo.",
+    )
     validar_help = "Valida la carpeta de un personaje e informa lo que falta."
     validar = commands.add_parser(
         "validar",
@@ -293,6 +348,63 @@ def _build_parser():
         help=(
             "Dibuja una cruz en el punto de la boca y otra en el de los"
             " ojos de cada celda."
+        ),
+    )
+    espejo_help = (
+        "Crea una pose nueva como espejo horizontal de otra, con boca, ojos y"
+        " caja recalculados."
+    )
+    espejo = commands.add_parser(
+        "espejo",
+        help=espejo_help,
+        description=espejo_help,
+        prog="atta-video personaje espejo",
+    )
+    espejo.add_argument("personaje", help="Carpeta del personaje.")
+    espejo.add_argument("origen", help="Nombre de la pose que se invierte.")
+    espejo.add_argument("nueva", help="Nombre de la pose nueva.")
+
+
+    variante_help = (
+        "Crea una pose nueva a partir de otra girando una zona poligonal"
+        " alrededor de un pivote."
+    )
+    variante = commands.add_parser(
+        "variante",
+        help=variante_help,
+        description=(
+            variante_help + " Escribe poses/<nombre-nuevo>.svg, con el"
+            " contorno de la zona girada dibujado como marca, y la agrega a"
+            " personaje.json con los mismos campos que la pose base."
+        ),
+        prog="atta-video personaje variante",
+    )
+    variante.add_argument("personaje", help="Carpeta del personaje.")
+    variante.add_argument(
+        "pose_base", metavar="pose-base", help="Pose de la que se parte."
+    )
+    variante.add_argument(
+        "nombre_nuevo", metavar="nombre-nuevo", help="Nombre de la pose nueva."
+    )
+    variante.add_argument(
+        "--zona",
+        required=True,
+        metavar="PUNTOS",
+        help='Polígono "x,y x,y x,y ..." (de 3 a 100 puntos) que se gira.',
+    )
+    variante.add_argument(
+        "--pivote",
+        required=True,
+        metavar="X,Y",
+        help="Punto alrededor del que se gira la zona.",
+    )
+    variante.add_argument(
+        "--grados",
+        required=True,
+        metavar="N",
+        help=(
+            "Giro de -90 a 90; negativo gira en sentido antihorario."
+            " Ejemplo: --grados -10 o --grados=-10."
         ),
     )
     vectorizar_help = (
@@ -532,6 +644,16 @@ def _bocas(args):
     return 0
 
 
+def _espejo(personaje, origen, nueva):
+    try:
+        espejar_pose(personaje, origen, nueva)
+    except EspejoError as exc:
+        sys.stderr.write(f"{exc}\n")
+        return 1
+    sys.stdout.write(f"Pose {nueva} creada como espejo de {origen}\n")
+    return 0
+
+
 def _estilo(personaje, imagenes, reemplazar):
     try:
         ident, anterior = crear_estilo(personaje, imagenes, reemplazar)
@@ -562,6 +684,19 @@ def _generar(tipo, personaje, cantidad=1):
             return 1
         sys.stdout.write(mensaje_exito(personaje, ruta) + "\n")
         sys.stdout.flush()
+    return 0
+
+
+def _variante(args):
+    try:
+        mensaje = crear_variante(
+            args.personaje, args.pose_base, args.nombre_nuevo,
+            args.zona, args.pivote, args.grados,
+        )
+    except VarianteError as exc:
+        sys.stderr.write(f"{exc}\n")
+        return 1
+    sys.stdout.write(mensaje + "\n")
     return 0
 
 
@@ -598,6 +733,22 @@ def _crear(nombre):
     return 0
 
 
+def _desde_svg(args):
+    try:
+        _, quitadas = crear_desde_svg(args.dibujo, args.boca, args.nombre)
+    except DesdeSvgError as exc:
+        sys.stderr.write(f"{exc}\n")
+        return 1
+    if quitadas == 1:
+        piezas = "1 pieza de boca quitada"
+    else:
+        piezas = f"{quitadas} piezas de boca quitadas"
+    sys.stdout.write(
+        f"Personaje {args.nombre} creado desde {_corto(args.dibujo)}: {piezas}\n"
+    )
+    return 0
+
+
 def _listar():
     found = listar_personajes()
     if not found:
@@ -629,7 +780,8 @@ def main(argv=None):
             words[0] == "personaje"
             and words[1:2] in (
                 ["validar"], ["hoja"], ["crear"], ["listar"], ["bocas"],
-                ["vectorizar"], ["estilo"], ["generar"],
+                ["vectorizar"], ["estilo"], ["generar"], ["variante"], ["desde-svg"],
+                ["espejo"],
             )
         ) or (words[0] == "video" and words[1:2] in (["nuevo"], ["voz"], ["bocas"], ["armar"], ["render"]))
         if len(words) > 1 and not known:
@@ -652,10 +804,16 @@ def main(argv=None):
         return video_render(args.carpeta)
     elif args.group == "personaje" and getattr(args, "command", None) == "bocas":
         return _bocas(args)
+    elif args.group == "personaje" and getattr(args, "command", None) == "espejo":
+        return _espejo(args.personaje, args.origen, args.nueva)
     elif args.group == "personaje" and getattr(args, "command", None) == "estilo":
         return _estilo(args.personaje, args.imagenes, args.reemplazar)
     elif args.group == "personaje" and getattr(args, "command", None) == "generar":
         return _generar(args.tipo, args.personaje, args.cantidad)
+    elif args.group == "personaje" and getattr(args, "command", None) == "variante":
+        return _variante(args)
+    elif args.group == "personaje" and getattr(args, "command", None) == "desde-svg":
+        return _desde_svg(args)
     elif getattr(args, "command", None) == "validar":
         return _validar(args.ruta)
     elif getattr(args, "command", None) == "hoja":

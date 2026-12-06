@@ -160,6 +160,25 @@ hasta el fin de su última palabra más 0,5 s.
 - Color de acento: la palabra en curso dentro del trozo usa `"color_acento"`
   de `config.json` (`#RGB` o `#RRGGBB`); si falta, `#FFD400`. Un valor no
   válido es un error.
+- Movimiento: el personaje respira (su alto varía hasta un 1,5 % cada 3 s),
+  se balancea (±1,5° cada 4 s) y rebota 12 px hacia arriba al empezar cada
+  trozo de subtítulo. La pose, la boca y los ojos se mueven juntos. Está
+  activo por defecto; `"movimiento": false` en `config.json` lo apaga y deja
+  el video como antes. Cualquier otro valor es un error.
+- Gestos: en `"escenas"` de `config.json`, `"gesto"` es una lista de al menos
+  2 poses que alternan en orden durante la escena (la última vuelve a la
+  primera), por ejemplo `{"1": {"gesto": ["saluda", "saluda-2"], "cada": 0.4}}`.
+  `"cada"` son los segundos que dura cada pose, de 0,1 a 2 (0,5 si falta);
+  el primer cambio llega a los `cada` segundos del inicio de la escena. No se
+  combina con `"pose"` en la misma escena, y sí con `"imagen"` y con el
+  movimiento. La boca y los ojos siguen la pose visible en cada instante (su
+  punto, su escala y su `caja`); el punto de giro del movimiento sale de la
+  primera pose del gesto. Errores (código 1, sin escribir `index.html`):
+  - `El gesto de la escena 1 usa la pose baila, que no existe en el personaje hormiga. Poses: saluda, saluda-2`
+  - `El gesto de la escena 1 necesita al menos 2 poses`
+  - `"cada" del gesto de la escena 1 debe estar entre 0,1 y 2 segundos`
+  - `La escena 1 tiene "pose" y "gesto": usa solo uno`
+  - `El gesto de la escena 1 debe ser una lista de nombres de pose; corrígelo en config.json`
 - Correcciones: `"correcciones"` de `config.json` es un objeto con la palabra
   mal escrita como clave (una sola palabra, sin espacios; una clave con
   espacios no cambia nada) y la corrección como texto, por ejemplo
@@ -316,7 +335,7 @@ Errores (código 1):
 
 ## Formato de personaje
 
-Cada pose de `personaje.json` puede traer tres campos opcionales:
+Cada pose de `personaje.json` puede traer estos campos opcionales:
 
 ```json
 {
@@ -335,6 +354,21 @@ Cada pose de `personaje.json` puede traer tres campos opcionales:
   `r` de esa pose. Las demás bocas no cambian.
 - `parpadea` (por defecto `true`): con `false` la pose nunca muestra ojos
   cerrados y `personaje hoja` deja vacía su celda de ojos cerrados.
+- `bocas` y `ojos_cerrados`: imágenes propias de la pose (por ejemplo, un
+  perfil necesita otras bocas que el frente). Son opcionales y parciales: lo
+  que la pose no define se toma del personaje, y solo sobrescriben esa pose.
+  `reposo` mantiene la prioridad sobre `silencio` y `r`.
+
+```json
+{
+  "nombre": "perfil",
+  "archivo": "poses/perfil.svg",
+  "boca": {"x": 700, "y": 900},
+  "ojos": {"x": 640, "y": 520},
+  "bocas": {"A": "bocas/perfil/A.svg", "O": "bocas/perfil/O.svg"},
+  "ojos_cerrados": "ojos/perfil-cerrados.svg"
+}
+```
 
 **Anclaje de la boca:** el centro de la imagen de la boca se dibuja en el punto
 `boca` de la pose, multiplicada por su `escala`. Los ojos cerrados siguen
@@ -354,6 +388,12 @@ usa los puntos tal cual, como píxeles del cuadro.
 - `La boca de reposo de la pose triste apunta a bocas/triste-quieta.svg, que no existe`
 - `La boca de reposo de la pose triste debe ser la ruta de una imagen`
 - `El parpadeo de la pose triste debe ser true o false`
+- `Las bocas de la pose perfil deben ser un objeto con una imagen por sonido`
+- `La pose perfil define la boca Z, que no es un sonido válido (r, A, E, I, O, U, mbp, FV, L, S, silencio)`
+- `La boca A de la pose perfil debe ser la ruta de una imagen`
+- `La boca A de la pose perfil apunta a bocas/perfil/A.svg, que no existe`
+- `Los ojos cerrados de la pose perfil deben ser la ruta de una imagen`
+- `Los ojos cerrados de la pose perfil apuntan a ojos/perfil-cerrados.svg, que no existe`
 - `La caja de la pose triste debe tener x, y, ancho y alto numéricos, con ancho y alto mayores que 0 y x e y no negativos`
 - `La caja de la pose triste se sale de la imagen (1080×1920)`
 
@@ -371,6 +411,50 @@ de límites solo se hace si se puede leer el tamaño de la pose.
 `personaje hoja` añade, si alguna pose tiene `reposo`, una columna `reposo`
 con la celda `triste · reposo`; las poses sin `reposo` la dejan vacía.
 
+## Crear la pose espejada
+
+```
+atta-video personaje espejo personajes/luna frente frente-izq
+```
+
+Crea `poses/frente-izq.svg`, la pose `frente` invertida en horizontal, la añade
+al final de `poses` en `personaje.json` e imprime `Pose frente-izq creada como
+espejo de frente`. En la pose nueva, `boca.x`, `ojos.x` y `caja.x` se
+recalculan como espejo sobre el ancho de la imagen (en una imagen de 1080 px,
+`boca.x` 400 pasa a 680) y los demás campos se copian; el resultado pasa
+`personaje validar`. El SVG nuevo referencia la imagen de origen (SVG o PNG), no
+la convierte. Las bocas y los ojos cerrados se copian sin invertir. Si la pose
+origen no existe (`No existe la pose frente en ana`) o la nueva ya existe
+(`Ya existe la pose frente-izq en ana`), termina con código 1 y no cambia nada.
+
+## Crear una variante de una pose
+
+```
+atta-video personaje variante personajes/ana frente frente-2 \
+  --zona "2385,1720 2600,1720 3180,1130 3180,690" --pivote 2452,1650 --grados -10
+```
+
+Crea `poses/frente-2.svg`: la pose `frente` con lo que está dentro del polígono
+`--zona` girado `--grados` (de -90 a 90; negativo es antihorario) alrededor de
+`--pivote`, y el resto sin cambios. Después agrega la pose a `personaje.json`
+con los mismos campos que la base (`boca`, `ojos`, `caja`…), así que
+`personaje validar` la acepta. Imprime
+`Pose frente-2 creada desde frente (zona girada -10°)`.
+
+- Sirve con poses SVG y PNG. La base queda dentro del SVG nuevo: una base SVG
+  se incluye tal cual y una base PNG se incrusta como datos (`data:`), sin
+  copiar el archivo a `poses/`. Así la pose se ve en la hoja y en el video,
+  que muestran las poses como imagen y no cargan archivos externos. El SVG
+  nuevo pesa un poco más que el PNG.
+- La zona lleva de 3 a 100 puntos `x,y` (decimales permitidos). Solo gira: no
+  mueve ni escala, y no suaviza la unión.
+- El contorno de la zona girada queda dibujado con un trazo verde discontinuo,
+  como las marcas de la hoja (marca visible en el borde).
+- `personaje.json` se reescribe con sangría de 2 espacios: los datos no
+  cambian, pero el formato del archivo puede cambiar.
+- Si algo falla (pose inexistente, nombre repetido, menos de 3 puntos, grados
+  fuera de rango…) sale con código 1 y no escribe nada.
+
 ## Ordenar la hoja
 
 ```
@@ -383,6 +467,8 @@ cerrados» y, si alguna pose tiene `reposo`, «reposo». Los encabezados nombran
 la pose y la boca. Todas las celdas miden 240 px de alto, escalan la pose sin
 deformarla y tienen borde y fondo de cuadros para ver la transparencia. Una
 celda sin imagen (pose con `"parpadea": false` o sin `reposo`) queda vacía.
+Cada celda de boca y de ojos cerrados usa la imagen de la pose si la define
+(`bocas`, `ojos_cerrados`) y la del personaje si no.
 Las celdas miden como máximo 960 px de ancho: una pose más ancha que 4:1 se
 reduce entera (pose, boca y marcas) hasta caber, y queda centrada en la celda.
 Los encabezados de pose y de boca se quedan visibles al desplazarse.

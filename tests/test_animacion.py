@@ -292,3 +292,81 @@ class CamposNuevosTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PorPoseTest(unittest.TestCase):
+    def con(self, **campos):
+        p = personaje()
+        p["poses"][1].update(campos)
+        return p
+
+    def test_bocas_de_la_pose_sobrescriben_solo_esa_pose(self):
+        p = self.con(bocas={"A": "bocas/perfil/A.svg", "O": "bocas/perfil/O.svg"})
+        e = escena(bocas=[[0.0, "A"], [1.0, "O"], [2.0, "E"]])
+        self.assertEqual(cuadro(p, e, 0.5)["boca"], "bocas/perfil/A.svg")
+        self.assertEqual(cuadro(p, e, 1.5)["boca"], "bocas/perfil/O.svg")
+        self.assertEqual(cuadro(p, e, 2.5)["boca"], "bocas/E.svg")
+        otra = escena(pose="frente", bocas=[[0.0, "A"]])
+        self.assertEqual(cuadro(p, otra, 0.5)["boca"], "bocas/A.svg")
+
+    def test_silencio_de_la_pose_sin_reposo(self):
+        p = self.con(bocas={"silencio": "bocas/perfil/s.svg"})
+        self.assertEqual(cuadro(p, escena(), 9)["boca"], "bocas/perfil/s.svg")
+
+    def test_reposo_tiene_prioridad_sobre_bocas_de_la_pose(self):
+        p = self.con(
+            reposo="bocas/rep.svg",
+            bocas={"silencio": "bocas/perfil/s.svg", "r": "bocas/perfil/r.svg"},
+        )
+        self.assertEqual(cuadro(p, escena(), 0.3)["boca"], "bocas/rep.svg")
+        self.assertEqual(cuadro(p, escena(), 9)["boca"], "bocas/rep.svg")
+
+    def test_ojos_cerrados_de_la_pose(self):
+        p = self.con(ojos_cerrados="ojos/perfil-cerrados.svg")
+        self.assertEqual(cuadro(p, escena(), 2.05)["ojos"], "ojos/perfil-cerrados.svg")
+        otra = escena(pose="frente")
+        self.assertEqual(cuadro(p, otra, 2.05)["ojos"], "ojos/cerrados.svg")
+
+    def test_sin_parpadeo_no_hay_ojos_cerrados(self):
+        p = self.con(ojos_cerrados="ojos/x.svg", parpadea=False)
+        self.assertIsNone(cuadro(p, escena(), 2.05)["ojos"])
+
+    def test_personaje_sigue_exigiendo_silencio_y_ojos(self):
+        p = self.con(bocas={"silencio": "b/s.svg"}, ojos_cerrados="o/x.svg")
+        del p["bocas"]["silencio"]
+        with self.assertRaises(ValueError) as cm:
+            cuadro(p, escena(), 0.1)
+        self.assertEqual(str(cm.exception), "Falta la boca silencio")
+        p = self.con(ojos_cerrados="o/x.svg")
+        del p["ojos_cerrados"]
+        with self.assertRaises(ValueError) as cm:
+            cuadro(p, escena(), 0.1)
+        self.assertEqual(str(cm.exception), "Falta la imagen de ojos cerrados")
+
+    def test_clave_invalida_de_la_pose_se_ignora(self):
+        p = self.con(bocas={"Z": "bocas/z.svg"})
+        self.assertEqual(cuadro(p, escena(), 0.1)["boca"], "bocas/A.svg")
+
+    def test_bocas_mal_formadas(self):
+        casos = [
+            ("x", "Las bocas de la pose lado deben ser un objeto; corrige personaje.json"),
+            ({"A": 3}, "La boca A de la pose lado debe ser un texto no vacío y sin caracteres nulos; corrige personaje.json"),
+            ({"A": ""}, "La boca A de la pose lado debe ser un texto no vacío y sin caracteres nulos; corrige personaje.json"),
+            ({"A": "a\0b"}, "La boca A de la pose lado debe ser un texto no vacío y sin caracteres nulos; corrige personaje.json"),
+        ]
+        for valor, mensaje in casos:
+            with self.subTest(valor=valor):
+                with self.assertRaises(ValueError) as cm:
+                    cuadro(self.con(bocas=valor), escena(), 0.1)
+                self.assertEqual(str(cm.exception), mensaje)
+
+    def test_ojos_cerrados_mal_formados(self):
+        for valor in (3, "", "a\0"):
+            with self.subTest(valor=valor):
+                with self.assertRaises(ValueError) as cm:
+                    cuadro(self.con(ojos_cerrados=valor), escena(), 0.1)
+                self.assertEqual(
+                    str(cm.exception),
+                    "Los ojos cerrados de la pose lado debe ser un texto no vacío "
+                    "y sin caracteres nulos; corrige personaje.json",
+                )

@@ -1,6 +1,7 @@
 import contextlib
 import io
 import json
+import math
 import os
 import re
 import shutil
@@ -80,14 +81,24 @@ class Base(unittest.TestCase):
         for k in CLAVES:
             escribir(f"personajes/luna/bocas/{k}.svg")
         self.carpeta = "videos/demo"
-        escribir("videos/demo/config.json", json.dumps({"personaje": "luna"}))
+        escribir("videos/demo/config.json", json.dumps(self.base_config()))
+
+    # The layout tests read the static output: they run with the movement off.
+    # `Movimiento` turns it back on.
+    MOVIMIENTO = False
+
+    def base_config(self):
+        base = {"personaje": "luna"}
+        if not self.MOVIMIENTO:
+            base["movimiento"] = False
+        return base
 
     def guardar_personaje(self):
         escribir("personajes/luna/personaje.json", json.dumps(self.pj))
 
     def config(self, **extra):
         escribir("videos/demo/config.json",
-                 json.dumps({"personaje": "luna", **extra}))
+                 json.dumps({**self.base_config(), **extra}))
 
     def escena(self, n, palabras=PALABRAS, bocas=True, mp3=True):
         escribir(f"videos/demo/voz/escena-{n}.json",
@@ -839,30 +850,501 @@ class Feliz(Base):
     @unittest.skipUnless(shutil.which("npx") and shutil.which("ffmpeg"),
                          "npx o ffmpeg no instalados")
     def test_hyperframes_check(self):
-        # Skip only when HyperFrames itself is unavailable: the check's own
-        # findings may say "not found" and must not hide a failure.
-        version = subprocess.run(["npx", "--no-install", "hyperframes", "--version"],
-                                 capture_output=True, timeout=120)
-        if version.returncode != 0:
-            self.skipTest("hyperframes no instalado")
-        # HyperFrames reads every asset: give it real SVGs and real audio.
-        svg = '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>'
-        for raiz, _, nombres in os.walk("personajes/luna"):
-            for nombre in nombres:
-                if nombre.endswith(".svg"):
-                    escribir(os.path.join(raiz, nombre), svg)
-        for ruta, fuente in (("videos/demo/voz/escena-1.mp3", "sine=frequency=220:duration=2.9"),
-                             ("videos/demo/voz/escena-2.mp3", "sine=frequency=220:duration=1.4"),
-                             ("videos/demo/musica.mp3", "sine=frequency=440:duration=10")):
-            subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi",
-                            "-i", fuente, "-c:a", "libmp3lame", ruta],
-                           check=True, capture_output=True, timeout=60)
-        code, _, _ = self.armar()
-        self.assertEqual(code, 0)
-        r = subprocess.run(["npx", "--no-install", "hyperframes", "check", "videos/demo"],
-                           capture_output=True, timeout=300)
-        salida = (r.stdout + r.stderr).decode("utf-8", "replace")
-        self.assertEqual(r.returncode, 0, salida[-4000:])
+        comprobar_hyperframes(self)
+
+
+class Movimiento(Base):
+    MOVIMIENTO = True
+    # `video armar` of the fixture below with `"movimiento": false`, as it was
+    # before the movement existed.
+    FIJO = (
+        '<!doctype html>\n<html lang="es">\n<head>\n  <meta charset="utf-8">\n'
+        '  <title>Video</title>\n  <style>\n'
+        '    html, body { margin: 0; background: #000; }\n'
+        '    #root { position: relative; width: 1080px; height: 1920px;\n'
+        '      overflow: hidden; background: #1a1a1a; color: #FFFFFF; }\n'
+        '    .pose { position: absolute; left: 0; top: 0; width: 100%; height: 100%;\n'
+        '      object-fit: contain; }\n'
+        '    .boca, .ojos { position: absolute; }\n'
+        '    .subtitulo { position: absolute; left: 0; right: 0; bottom: 200px;\n'
+        '      text-align: center; font: 700 84px/1.2 sans-serif;\n'
+        '      padding: 0 70px; overflow-wrap: anywhere;\n'
+        '      text-shadow: 0 0 8px #000, 0 0 3px #000; }\n'
+        '  </style>\n</head>\n<body>\n'
+        '  <div id="root" data-composition-id="video" data-no-timeline'
+        ' data-start="0" data-width="1080" data-height="1920"'
+        ' data-duration="5.800">\n'
+        '    <img id="clip-0" class="clip pose" src="personaje/poses/frente.svg"'
+        ' alt="" data-start="0.000" data-duration="2.900" data-track-index="0">\n'
+        '    <img id="clip-1" class="clip boca" src="personaje/bocas/silencio.svg"'
+        ' alt="" style="left:10.000px;top:20.000px;transform:translate(-50%,-50%)'
+        ' scale(1.000)" data-start="0.000" data-duration="0.100" data-track-index="1">\n'
+        '    <img id="clip-2" class="clip boca" src="personaje/bocas/A.svg"'
+        ' alt="" style="left:10.000px;top:20.000px;transform:translate(-50%,-50%)'
+        ' scale(1.000)" data-start="0.100" data-duration="0.400" data-track-index="1">\n'
+        '    <img id="clip-3" class="clip boca" src="personaje/bocas/silencio.svg"'
+        ' alt="" style="left:10.000px;top:20.000px;transform:translate(-50%,-50%)'
+        ' scale(1.000)" data-start="0.500" data-duration="0.200" data-track-index="1">\n'
+        '    <img id="clip-4" class="clip boca" src="personaje/bocas/U.svg"'
+        ' alt="" style="left:10.000px;top:20.000px;transform:translate(-50%,-50%)'
+        ' scale(1.000)" data-start="0.700" data-duration="0.500" data-track-index="1">\n'
+        '    <img id="clip-5" class="clip boca" src="personaje/bocas/silencio.svg"'
+        ' alt="" style="left:10.000px;top:20.000px;transform:translate(-50%,-50%)'
+        ' scale(1.000)" data-start="1.200" data-duration="1.700" data-track-index="1">\n'
+        '    <img id="clip-6" class="clip ojos" src="personaje/ojos/cerrados.svg"'
+        ' alt="" style="left:30.000px;top:40.000px;transform:translate(-50%,-50%)"'
+        ' data-start="2.000" data-duration="0.150" data-track-index="2">\n'
+        '    <img id="clip-7" class="clip pose" src="personaje/poses/frente.svg"'
+        ' alt="" data-start="2.900" data-duration="2.900" data-track-index="0">\n'
+        '    <img id="clip-8" class="clip boca" src="personaje/bocas/silencio.svg"'
+        ' alt="" style="left:10.000px;top:20.000px;transform:translate(-50%,-50%)'
+        ' scale(1.000)" data-start="2.900" data-duration="0.100" data-track-index="1">\n'
+        '    <img id="clip-9" class="clip boca" src="personaje/bocas/A.svg"'
+        ' alt="" style="left:10.000px;top:20.000px;transform:translate(-50%,-50%)'
+        ' scale(1.000)" data-start="3.000" data-duration="0.400" data-track-index="1">\n'
+        '    <img id="clip-10" class="clip boca" src="personaje/bocas/silencio.svg"'
+        ' alt="" style="left:10.000px;top:20.000px;transform:translate(-50%,-50%)'
+        ' scale(1.000)" data-start="3.400" data-duration="0.700" data-track-index="1">\n'
+        '    <img id="clip-11" class="clip boca" src="personaje/bocas/U.svg"'
+        ' alt="" style="left:10.000px;top:20.000px;transform:translate(-50%,-50%)'
+        ' scale(1.000)" data-start="4.100" data-duration="1.700" data-track-index="1">\n'
+        '    <div id="clip-12" class="clip subtitulo" data-role="subtitulo"'
+        ' data-start="0.100" data-duration="0.600" data-track-index="3">'
+        '<span style="color:#FFD400">Hola</span> mundo</div>\n'
+        '    <div id="clip-13" class="clip subtitulo" data-role="subtitulo"'
+        ' data-start="0.700" data-duration="1.700" data-track-index="3">'
+        'Hola <span style="color:#FFD400">mundo</span></div>\n'
+        '    <div id="clip-14" class="clip subtitulo" data-role="subtitulo"'
+        ' data-start="3.000" data-duration="0.600" data-track-index="3">'
+        '<span style="color:#FFD400">Hola</span> mundo</div>\n'
+        '    <div id="clip-15" class="clip subtitulo" data-role="subtitulo"'
+        ' data-start="3.600" data-duration="1.700" data-track-index="3">'
+        'Hola <span style="color:#FFD400">mundo</span></div>\n'
+        '    <audio id="clip-16" data-role="voz" src="voz/escena-1.mp3"'
+        ' data-start="0.000" data-duration="2.900" data-track-index="4"'
+        ' data-volume="1.000"></audio>\n'
+        '    <audio id="clip-17" data-role="voz" src="voz/escena-2.mp3"'
+        ' data-start="2.900" data-duration="2.900" data-track-index="4"'
+        ' data-volume="1.000"></audio>\n'
+        '  </div>\n</body>\n</html>\n'
+    )
+    MENSAJE = ('El "movimiento" de config.json no es válido: usa true o false,'
+               ' o quita la clave\n')
+
+    def ok(self, **extra):
+        self.config(**extra)
+        code, out, err = self.armar()
+        self.assertEqual((code, err), (0, ""))
+        return self.html()
+
+    def cuerpos(self, doc):
+        return re.findall(
+            r'<div id="[^"]*" class="clip cuerpo" style="transform-origin:'
+            r'([-\d.]+)px ([-\d.]+)px;animation:(cuerpo-\d+) ([\d.]+)s linear 1'
+            r' both" data-start="([\d.]+)" data-duration="([\d.]+)"'
+            r' data-track-index="7">', doc)
+
+    def cuadros(self, doc, nombre):
+        bloque = re.search(
+            r"@keyframes " + nombre + r" \{(.*?)\n    \}", doc, re.S).group(1)
+        return [
+            tuple(float(v) for v in m) for m in re.findall(
+                r"([\d.]+)% \{ transform: translateY\(([-\d.]+)px\)"
+                r" rotate\(([-\d.]+)deg\) scale\(([\d.]+)\) \}", bloque)]
+
+    def estilos(self, doc, clase):
+        return re.findall(
+            rf'class="clip {clase}" src="[^"]*" alt="" style="([^"]*)"', doc)
+
+    # ---- the pure function
+    def test_movimiento_en_los_instantes_clave(self):
+        casos = [
+            (0.0, 1.0, 0.0),
+            (1.5, 1.015, 1.5 * math.sin(2 * math.pi * 1.5 / 4)),
+            (3.0, 1.0, -1.5),
+            (4.0, 1 + 0.015 * 0.75, 0.0),
+        ]
+        for t, escala, angulo in casos:
+            with self.subTest(t=t):
+                e, a, dy = video_armar._movimiento(t, [])
+                self.assertAlmostEqual(e, escala, places=9)
+                self.assertAlmostEqual(a, angulo, places=9)
+                self.assertEqual(dy, 0)
+        self.assertAlmostEqual(video_armar._movimiento(1.0, [])[1], 1.5, places=9)
+
+    def test_rangos_en_una_rejilla_fina(self):
+        for k in range(0, 24001):
+            e, a, dy = video_armar._movimiento(k / 1000, [1.0, 7.3, 7.31])
+            self.assertTrue(1.0 <= e <= 1.015 + 1e-12, (k, e))
+            self.assertTrue(-1.5 - 1e-12 <= a <= 1.5 + 1e-12, (k, a))
+            self.assertTrue(-12.0 <= dy <= 0.0, (k, dy))
+
+    def test_rebote(self):
+        inicios = [1.0]
+        for t in (0.0, 0.5, 0.999):
+            self.assertEqual(video_armar._movimiento(t, inicios)[2], 0)
+        picos = [video_armar._movimiento(1.0 + k / 1000, inicios)[2]
+                 for k in range(250)]
+        self.assertAlmostEqual(min(picos), -12.0, delta=0.001)
+        self.assertTrue(all(p <= 0 for p in picos))
+        for t in (1.25, 1.3, 5.0):
+            self.assertEqual(video_armar._movimiento(t, inicios)[2], 0)
+
+    def test_dos_trozos_dos_rebotes(self):
+        inicios = [1.0, 3.0]
+        self.assertAlmostEqual(
+            video_armar._movimiento(1.125, inicios)[2], -12.0, delta=0.001)
+        self.assertEqual(video_armar._movimiento(2.0, inicios)[2], 0)
+        self.assertAlmostEqual(
+            video_armar._movimiento(3.125, inicios)[2], -12.0, delta=0.001)
+
+    def test_rebotes_solapados_toman_el_mayor_y_nunca_pasan_de_12(self):
+        solo = video_armar._movimiento(1.1, [1.0])[2]
+        nuevo = video_armar._movimiento(1.1, [1.0, 1.05])[2]
+        self.assertEqual(nuevo, min(solo, video_armar._movimiento(1.1, [1.05])[2]))
+        for k in range(0, 600):
+            dy = video_armar._movimiento(1.0 + k / 1000, [1.0, 1.04, 1.08, 1.12])[2]
+            self.assertGreaterEqual(dy, -12.0)
+
+    # ---- chunk starts
+    def test_inicio_de_trozo_omite_palabras_sin_duracion(self):
+        trozo = [{"a": 100, "b": 100}, {"a": 200, "b": 300}, {"a": 300, "b": 400}]
+        self.assertEqual(video_armar._inicio_de_trozo(trozo), 200)
+        self.assertEqual(
+            video_armar._inicio_de_trozo([{"a": 5, "b": 5}, {"a": 9, "b": 8}]), None)
+
+    def test_inicios_de_trozos_por_escena(self):
+        esc = {"inicio": 2.9, "vd": 3.0, "palabras": [
+            {"palabra": "Hola.", "inicio": 0.1, "fin": 0.5},
+            {"palabra": "Adiós", "inicio": 0.8, "fin": 1.2}]}
+        self.assertEqual(video_armar._inicios_de_trozos([esc]), [3.0, 3.7])
+        vacia = dict(esc, palabras=[])
+        self.assertEqual(video_armar._inicios_de_trozos([vacia]), [])
+
+    # ---- the document
+    def test_sin_la_clave_el_html_lleva_el_movimiento(self):
+        self.escena(1)
+        self.escena(2)
+        doc = self.ok()
+        self.assertEqual(len(self.cuerpos(doc)), 2)
+        self.assertIn("@keyframes cuerpo-0", doc)
+        self.assertIn("@keyframes cuerpo-1", doc)
+        self.assertNotEqual(doc, self.FIJO)
+
+    def test_movimiento_false_es_el_html_de_antes(self):
+        self.escena(1)
+        self.escena(2)
+        self.assertEqual(self.ok(movimiento=False), self.FIJO)
+
+    def test_movimiento_true_equivale_a_ausente(self):
+        self.escena(1)
+        self.assertEqual(self.ok(movimiento=True), self.ok())
+
+    def test_dos_ejecuciones_dan_el_mismo_html(self):
+        self.escena(1)
+        self.escena(2)
+        primero = self.ok()
+        self.assertEqual(self.ok(), primero)
+        self.assertNotIn("random", primero.lower())
+        self.assertNotIn("<script", primero)
+
+    def test_cuadros_siguen_la_funcion(self):
+        self.escena(1)
+        self.escena(2)
+        doc = self.ok()
+        inicios = video_armar._inicios_de_trozos([
+            {"inicio": 0.0, "vd": 2.9, "palabras": PALABRAS},
+            {"inicio": 2.9, "vd": 2.9, "palabras": PALABRAS}])
+        for k, (_, _, nombre, dur, ini, d) in enumerate(self.cuerpos(doc)):
+            self.assertEqual(nombre, f"cuerpo-{k}")
+            cuadros = self.cuadros(doc, nombre)
+            self.assertEqual(cuadros[0][0], 0.0)
+            self.assertEqual(cuadros[-1][0], 100.0)
+            self.assertGreater(len(cuadros), 60)
+            hay_rebote = False
+            for pct, ty, rot, esc in cuadros:
+                e, a, dy = video_armar._movimiento(
+                    float(ini) + pct / 100 * float(d), inicios)
+                self.assertAlmostEqual(esc, e, delta=0.002)
+                self.assertAlmostEqual(rot, a, delta=0.002)
+                self.assertAlmostEqual(ty, dy, delta=0.01)
+                hay_rebote = hay_rebote or ty < -11
+            self.assertTrue(hay_rebote)
+
+    def test_la_respiracion_no_salta_entre_cuadros(self):
+        # Rounded to 0.001 the scale moves the top of the frame in jumps of
+        # about 2 px every other frame; with five decimals it follows the
+        # curve, whose fastest step is about 1 px per frame.
+        self.escena(1)
+        doc = self.ok()
+        (cuerpo,) = self.cuerpos(doc)
+        cuadros = self.cuadros(doc, cuerpo[2])
+        d = float(cuerpo[5])
+        for (pct, _, _, esc) in cuadros:
+            e, _, _ = video_armar._movimiento(pct / 100 * d, [])
+            self.assertAlmostEqual(esc, e, delta=0.00001)
+        alto = video_armar.ALTO
+        for (_, _, _, a), (_, _, _, b) in zip(cuadros, cuadros[1:]):
+            self.assertLess(abs(b - a) * alto, 1.1)
+
+    def test_boca_y_ojos_no_cambian_con_el_movimiento(self):
+        self.escena(1)
+        self.escena(2)
+        con = self.ok()
+        sin = self.ok(movimiento=False)
+        for clase in ("boca", "ojos"):
+            self.assertTrue(self.estilos(sin, clase))
+            self.assertEqual(self.estilos(con, clase), self.estilos(sin, clase))
+
+    def test_el_cuerpo_envuelve_pose_bocas_y_ojos(self):
+        self.escena(1)
+        doc = self.ok()
+        m = re.search(r'<div id="[^"]*" class="clip cuerpo"[^>]*>\n(.*?)\n'
+                      r'    </div>\n', doc, re.S)
+        self.assertIsNotNone(m)
+        clases = re.findall(r'class="clip (\w+)"', m.group(1))
+        self.assertEqual(clases[0], "pose")
+        self.assertEqual(set(clases), {"pose", "boca", "ojos"})
+        self.assertNotIn("<div", m.group(1))
+
+    def test_escena_sin_palabras_respira_sin_rebote(self):
+        self.escena(1, palabras=[])
+        doc = self.ok()
+        (cuerpo,) = self.cuerpos(doc)
+        cuadros = self.cuadros(doc, cuerpo[2])
+        self.assertTrue(cuadros)
+        self.assertTrue(all(ty == 0 for _, ty, _, _ in cuadros))
+        self.assertTrue(any(rot != 0 for _, _, rot, _ in cuadros))
+
+    def test_contrato_de_hyperframes_con_movimiento(self):
+        self.escena(1)
+        self.escena(2)
+        escribir("videos/demo/musica.mp3")
+        doc = self.ok()
+        cronometrados = [
+            t for t in re.findall(r"<(?:img|div|audio)\b[^>]*data-start=[^>]*>", doc)
+            if 'id="root"' not in t]
+        ids = []
+        for etiqueta in cronometrados:
+            m = re.search(r'\sid="([A-Za-z][\w-]*)"', etiqueta)
+            self.assertIsNotNone(m, etiqueta)
+            ids.append(m.group(1))
+        self.assertEqual(len(ids), len(set(ids)))
+        self.assertEqual(doc.count("<div"), doc.count("</div>"))
+
+    @unittest.skipUnless(shutil.which("npx") and shutil.which("ffmpeg"),
+                         "npx o ffmpeg no instalados")
+    def test_hyperframes_check_con_movimiento(self):
+        self.escena(1)
+        self.escena(2)
+        comprobar_hyperframes(self)
+
+    # ---- the rendered movement
+    # A full-frame pose with one red bar: its top edge, at the bar's centre
+    # column, shows the body's transform in a real HyperFrames frame.
+    BARRA = (440, 400, 640, 1600)
+
+    def borde_esperado(self, origen, movimiento):
+        """Top edge of the red bar at x = 540 under (scale, angle, offset)."""
+        ox, oy = origen
+        escala, angulo, salto = movimiento
+        a = math.radians(angulo)
+        x0, y0, x1, y1 = self.BARRA
+        for y in range(video_armar.ALTO):
+            # Undo translateY, then rotate and scale around the origin.
+            dx, dy = 540 - ox, y - salto - oy
+            rx = dx * math.cos(a) + dy * math.sin(a)
+            ry = -dx * math.sin(a) + dy * math.cos(a)
+            px, py = ox + rx / escala, oy + ry / escala
+            if x0 <= px <= x1 and y0 <= py <= y1:
+                return y
+        return None
+
+    def borde_medido(self, ruta):
+        """Top red pixel at x = 540 in the snapshot PNG at `ruta`."""
+        ancho, alto = video_armar.ANCHO, video_armar.ALTO
+        crudo = subprocess.run(
+            ["ffmpeg", "-loglevel", "error", "-i", ruta, "-f", "rawvideo",
+             "-pix_fmt", "rgb24", "-"], check=True, capture_output=True,
+            timeout=60).stdout
+        self.assertEqual(len(crudo), ancho * alto * 3)
+        for y in range(alto):
+            i = (y * ancho + 540) * 3
+            r, g, b = crudo[i:i + 3]
+            if r > 200 and g < 80 and b < 80:
+                return y
+        return None
+
+    @unittest.skipUnless(shutil.which("npx") and shutil.which("ffmpeg"),
+                         "npx o ffmpeg no instalados")
+    def test_render_sigue_el_movimiento_en_cada_escena(self):
+        # A CSS animation runs from when its element renders: HyperFrames
+        # must seek each scene's body from its own data-start, or scene 2
+        # would show its last keyframe for the whole scene.
+        self.escena(1)
+        self.escena(2)
+        x0, y0, x1, y1 = self.BARRA
+        preparar_hyperframes(self, pose=(
+            '<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="1920">'
+            f'<rect x="{x0}" y="{y0}" width="{x1 - x0}" height="{y1 - y0}"'
+            ' fill="#ff0000"/></svg>'))
+        cuerpos = self.cuerpos(self.html())
+        self.assertEqual(len(cuerpos), 2)
+        origen = (float(cuerpos[1][0]), float(cuerpos[1][1]))
+        inicio, vd = float(cuerpos[1][4]), float(cuerpos[1][5])
+        self.assertGreater(inicio, 0)
+        inicios = [inicio + PALABRAS[0]["inicio"]]
+        # The bounce peak and a moment without bounce, both in scene 2.
+        pico = round(inicios[0] + video_armar.REBOTE_DURACION / 2, 3)
+        instantes = [pico, round(inicio + 1.0, 3)]
+        salida = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, salida, True)
+        r = subprocess.run(
+            ["npx", "--no-install", "hyperframes", "snapshot", "videos/demo",
+             "--at", ",".join(f"{t:g}" for t in instantes), "--no-end",
+             "--keep", "--no-browser-gpu", "--output", salida],
+            capture_output=True, timeout=600)
+        self.assertEqual(r.returncode, 0,
+                         (r.stdout + r.stderr).decode("utf-8", "replace")[-4000:])
+        for t in instantes:
+            with self.subTest(t=t):
+                esperado = self.borde_esperado(
+                    origen, video_armar._movimiento(t, inicios))
+                medido = self.borde_medido(os.path.join(salida, f"at-{t:g}s.png"))
+                self.assertIsNotNone(medido)
+                self.assertLessEqual(abs(medido - esperado), 2, (medido, esperado))
+        # The peak tells a seek from data-start apart from a finished
+        # animation, which would hold the scene's last keyframe.
+        ultimo = video_armar._movimiento(inicio + vd, inicios)
+        self.assertGreater(
+            abs(self.borde_esperado(origen, video_armar._movimiento(pico, inicios))
+                - self.borde_esperado(origen, ultimo)), 6)
+
+    # ---- the anchor
+    def origen(self, doc, k=0):
+        cuerpo = self.cuerpos(doc)[k]
+        return float(cuerpo[0]), float(cuerpo[1])
+
+    def pose_svg(self, ancho, alto, caja=None):
+        escribir("personajes/luna/poses/frente.svg",
+                 f'<svg xmlns="http://www.w3.org/2000/svg" width="{ancho}"'
+                 f' height="{alto}"/>')
+        if caja is not None:
+            self.pj["poses"][0]["caja"] = caja
+            self.guardar_personaje()
+
+    def test_ancla_sin_tamano_es_el_cuadro_completo(self):
+        self.escena(1)
+        self.assertEqual(self.origen(self.ok()), (540.0, 1920.0))
+
+    def test_ancla_de_la_imagen_de_la_pose_sin_caja(self):
+        self.escena(1)
+        self.pose_svg(1080, 960)  # contain: scale 1, 480 px above and below
+        self.assertEqual(self.origen(self.ok()), (540.0, 1440.0))
+
+    def test_ancla_de_la_caja_de_la_pose(self):
+        self.escena(1)
+        self.pose_svg(1080, 960, {"x": 100, "y": 200, "ancho": 300, "alto": 400})
+        self.assertEqual(self.origen(self.ok()), (250.0, 1080.0))
+
+    def test_ancla_con_imagen_de_apoyo(self):
+        for n in (1, 2):
+            self.escena(n)
+        escribir("videos/demo/guion.md", "## Escena 1\nA\n\n## Escena 2\nB\n")
+        escribir_bytes("videos/demo/apoyo/bandeja.png", png(780, 1688))
+        sub = 1518.4
+        for caja in (None, {"x": 300, "y": 400, "ancho": 520, "alto": 860}):
+            with self.subTest(caja=caja):
+                self.pj["poses"][0].pop("caja", None)
+                self.pose_svg(1080, 1920, caja)
+                doc = self.ok(escenas={"2": {"imagen": "apoyo/bandeja.png"}})
+                # the first scene has no support image: the pose zone
+                esperado = (540.0, 1920.0) if caja is None else (560.0, 1260.0)
+                self.assertEqual(self.origen(doc, 0), esperado)
+                # the placed zone ends where the subtitles begin
+                x, y = self.origen(doc, 1)
+                self.assertAlmostEqual(x, 540.0, delta=0.001)
+                self.assertAlmostEqual(y, sub, delta=0.001)
+
+    def test_caja_invalida_con_movimiento_falla_aunque_no_haya_apoyo(self):
+        self.escena(1)
+        self.pj["poses"][0]["caja"] = {"x": -1, "y": 0, "ancho": 5, "alto": 5}
+        self.guardar_personaje()
+        err = self.assertFalla()
+        self.assertEqual(
+            err,
+            "La caja de la pose frente de personaje.json no es válida:"
+            " ejecuta atta-video personaje validar\n")
+
+    def test_caja_invalida_sin_movimiento_no_falla(self):
+        self.escena(1)
+        self.pj["poses"][0]["caja"] = {"x": -1, "y": 0, "ancho": 5, "alto": 5}
+        self.guardar_personaje()
+        self.ok(movimiento=False)
+
+    # ---- the config key
+    def test_valores_invalidos_de_movimiento(self):
+        self.escena(1)
+        for valor in (1, 0, "no", None, [], {}, 1.5):
+            with self.subTest(valor=valor):
+                self.config(movimiento=valor)
+                err = self.assertFalla()
+                self.assertEqual(err, self.MENSAJE)
+
+    def test_valor_hostil_no_se_reproduce(self):
+        self.escena(1)
+        for valor in ("9" * 5000, "x" * 5000, "a\x1b[31m\nb" * 40, "x" * 200):
+            with self.subTest(largo=len(valor)):
+                self.config(movimiento=valor)
+                err = self.assertFalla()
+                self.assertEqual(err, self.MENSAJE)
+                self.assertNotIn("\x1b", err)
+
+    def test_valor_invalido_no_toca_el_index_previo(self):
+        self.escena(1)
+        escribir("videos/demo/index.html", "viejo")
+        self.config(movimiento="no")
+        code, out, err = self.armar()
+        self.assertEqual((code, out, err), (1, "", self.MENSAJE))
+        self.assertEqual(self.html(), "viejo")
+
+
+def preparar_hyperframes(caso, pose=None):
+    """Give the fixture of `caso` real assets and arm it for HyperFrames.
+
+    `pose` is the SVG text of the `frente` pose (a blank 10x10 by default).
+    """
+    # Skip only when HyperFrames itself is unavailable: the check's own
+    # findings may say "not found" and must not hide a failure.
+    version = subprocess.run(["npx", "--no-install", "hyperframes", "--version"],
+                             capture_output=True, timeout=120)
+    if version.returncode != 0:
+        caso.skipTest("hyperframes no instalado")
+    # HyperFrames reads every asset: give it real SVGs and real audio.
+    svg = '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>'
+    for raiz, _, nombres in os.walk("personajes/luna"):
+        for nombre in nombres:
+            if nombre.endswith(".svg"):
+                escribir(os.path.join(raiz, nombre), svg)
+    for ruta, fuente in (("videos/demo/voz/escena-1.mp3", "sine=frequency=220:duration=2.9"),
+                         ("videos/demo/voz/escena-2.mp3", "sine=frequency=220:duration=1.4"),
+                         ("videos/demo/musica.mp3", "sine=frequency=440:duration=10")):
+        subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi",
+                        "-i", fuente, "-c:a", "libmp3lame", ruta],
+                       check=True, capture_output=True, timeout=60)
+    if pose is not None:
+        escribir("personajes/luna/poses/frente.svg", pose)
+    code, _, _ = caso.armar()
+    caso.assertEqual(code, 0)
+
+
+def comprobar_hyperframes(caso):
+    """Arm the fixture of `caso` and run `hyperframes check` on it."""
+    preparar_hyperframes(caso)
+    r = subprocess.run(["npx", "--no-install", "hyperframes", "check", "videos/demo"],
+                       capture_output=True, timeout=300)
+    salida = (r.stdout + r.stderr).decode("utf-8", "replace")
+    caso.assertEqual(r.returncode, 0, salida[-4000:])
 
 
 class PosesPorEscena(Base):
@@ -986,6 +1468,336 @@ class PosesPorEscena(Base):
     def test_claves_extra_se_ignoran(self):
         self.config(escenas={"3": {"pose": "saluda", "otra": 1}})
         self.assertEqual(self.armar()[0], 0)
+
+
+class GestosPorEscena(Base):
+    POSE = ('<svg xmlns="http://www.w3.org/2000/svg" width="{}"'
+            ' height="{}"/>')
+    CADA = ('"cada" del gesto de la escena 1 debe estar entre 0,1 y 2'
+            " segundos\n")
+
+    def setUp(self):
+        super().setUp()
+        self.pj["poses"][1]["nombre"] = "saluda"
+        self.pj["poses"][1]["archivo"] = "poses/saluda.svg"
+        self.pj["poses"].append(
+            {"nombre": "saluda-2", "archivo": "poses/saluda-2.svg",
+             "boca": {"x": 5, "y": 6, "escala": 1.5},
+             "ojos": {"x": 7, "y": 8}})
+        self.guardar_personaje()
+        escribir("personajes/luna/poses/saluda.svg")
+        escribir("personajes/luna/poses/saluda-2.svg")
+        for n in range(1, 6):
+            self.escena(n)
+        escribir("videos/demo/guion.md", "".join(
+            f"## Escena {n}\nTexto {n}\n\n" for n in range(1, 6)))
+        escribir("videos/demo/apoyo/bandeja.png", "PNGDATA")
+
+    def ok(self, gesto=None, **escena):
+        if gesto is not None:
+            escena["gesto"] = gesto
+        self.config(escenas={"1": escena})
+        code, out, err = self.armar()
+        self.assertEqual((code, err), (0, ""))
+        return self.html()
+
+    def poses(self, doc):
+        return re.findall(
+            r'<img id="[^"]*" class="clip pose" src="([^"]*)" alt=""'
+            r'(?: style="([^"]*)")? data-start="([^"]*)"'
+            r' data-duration="([^"]*)" data-track-index="0">', doc)
+
+    def fin_escena_1(self):
+        self.config(escenas={})
+        self.assertEqual(self.armar()[0], 0)
+        return float(self.poses(self.html())[1][2])
+
+    def de_escena_1(self, doc):
+        fin = self.fin_escena_1()
+        return [p for p in self.poses(doc) if float(p[2]) < fin - 0.0005]
+
+    def test_alterna_cada_04(self):
+        doc = self.ok(["saluda", "saluda-2"], cada=0.4)
+        tramos = self.de_escena_1(doc)
+        fin = self.fin_escena_1()
+        self.assertGreaterEqual(len(tramos), 4)
+        for k, (src, _, ini, dur) in enumerate(tramos):
+            self.assertEqual(
+                src, "personaje/poses/saluda.svg" if k % 2 == 0
+                else "personaje/poses/saluda-2.svg")
+            self.assertAlmostEqual(float(ini), 0.4 * k, delta=0.0011)
+            self.assertAlmostEqual(
+                float(dur), min(0.4, fin - 0.4 * k), delta=0.0011)
+
+    def test_cada_por_defecto_es_medio_segundo(self):
+        doc = self.ok(["saluda", "saluda-2"])
+        tramos = self.de_escena_1(doc)
+        for k, (_, _, ini, _) in enumerate(tramos):
+            self.assertAlmostEqual(float(ini), 0.5 * k, delta=0.0011)
+        self.assertEqual(tramos[0][3], "0.500")
+
+    def test_ciclo_de_tres_poses(self):
+        doc = self.ok(["saluda", "saluda-2", "frente"], cada=0.5)
+        nombres = [t[0].rsplit("/", 1)[1] for t in self.de_escena_1(doc)]
+        self.assertEqual(
+            nombres[:5], ["saluda.svg", "saluda-2.svg", "frente.svg",
+                          "saluda.svg", "saluda-2.svg"])
+
+    def test_tramos_contiguos_sin_solape(self):
+        doc = self.ok(["saluda", "saluda-2"], cada=0.4)
+        tramos = self.de_escena_1(doc)
+        fin = self.fin_escena_1()
+        for (_, _, i1, d1), (_, _, i2, _) in zip(tramos, tramos[1:]):
+            self.assertAlmostEqual(float(i1) + float(d1), float(i2),
+                                   delta=0.0011)
+        ultimo = tramos[-1]
+        self.assertAlmostEqual(float(ultimo[2]) + float(ultimo[3]), fin,
+                               delta=0.0011)
+
+    def test_errores_del_issue(self):
+        casos = [
+            ({"gesto": ["saluda", "baila"]},
+             "El gesto de la escena 1 usa la pose baila, que no existe en el"
+             " personaje luna. Poses: frente, saluda, saluda-2\n"),
+            ({"gesto": ["saluda"]},
+             "El gesto de la escena 1 necesita al menos 2 poses\n"),
+            ({"gesto": []},
+             "El gesto de la escena 1 necesita al menos 2 poses\n"),
+            ({"pose": "saluda", "gesto": ["saluda", "saluda-2"]},
+             'La escena 1 tiene "pose" y "gesto": usa solo uno\n'),
+            ({"pose": "saluda", "gesto": 5},
+             'La escena 1 tiene "pose" y "gesto": usa solo uno\n'),
+        ]
+        for entrada, mensaje in casos:
+            with self.subTest(entrada=entrada):
+                self.config(escenas={"1": entrada})
+                self.assertEqual(self.assertFalla(), mensaje)
+        for cada in (0.0999, 2.001, 0, -1, "0.5", True, False, None, [0.5],
+                     {}):
+            with self.subTest(cada=cada):
+                self.config(escenas={"1": {
+                    "gesto": ["saluda", "saluda-2"], "cada": cada}})
+                self.assertEqual(self.assertFalla(), self.CADA)
+
+    def test_cada_no_finito(self):
+        for texto in ("NaN", "Infinity", "-Infinity", "1e999"):
+            with self.subTest(texto=texto):
+                escribir("videos/demo/config.json",
+                         '{"personaje": "luna", "movimiento": false,'
+                         ' "escenas": {"1": {"gesto": ["saluda", "saluda-2"],'
+                         f' "cada": {texto}}}}}}}')
+                self.assertEqual(self.assertFalla(), self.CADA)
+
+    def test_limites_de_cada(self):
+        for cada in (0.1, 2, 2.0, 1):
+            with self.subTest(cada=cada):
+                self.ok(["saluda", "saluda-2"], cada=cada)
+
+    def test_gesto_mal_formado(self):
+        mensaje = ("El gesto de la escena 1 debe ser una lista de nombres de"
+                   " pose; corrígelo en config.json\n")
+        for gesto in ("saluda", 5, None, {}, ["saluda", 1], ["saluda", ""],
+                      ["saluda", "a\0b"], ["saluda", None]):
+            with self.subTest(gesto=gesto):
+                self.config(escenas={"1": {"gesto": gesto}})
+                self.assertEqual(self.assertFalla(), mensaje)
+
+    def test_cada_sin_gesto_se_ignora(self):
+        self.config(escenas={"1": {"pose": "saluda", "cada": "x"}})
+        self.assertEqual(self.armar()[0], 0)
+
+    def test_orden_de_las_comprobaciones(self):
+        self.config(escenas={"1": {"gesto": "x", "cada": 9}})
+        self.assertIn("lista de nombres de pose", self.assertFalla())
+        self.config(escenas={"1": {"gesto": ["saluda"], "cada": 9}})
+        self.assertIn("al menos 2 poses", self.assertFalla())
+        self.config(escenas={"1": {"gesto": ["saluda", "baila"],
+                                   "cada": 9}})
+        self.assertEqual(self.assertFalla(), self.CADA)
+        # shape errors of every scene come before existence errors
+        self.config(escenas={"1": {"gesto": ["saluda", "baila"]},
+                             "2": {"gesto": ["saluda"]}})
+        self.assertEqual(
+            self.assertFalla(),
+            "El gesto de la escena 2 necesita al menos 2 poses\n")
+
+    def test_escena_inexistente_antes_que_pose(self):
+        self.config(escenas={"7": {"gesto": ["saluda", "saluda-2"]},
+                             "1": {"gesto": ["saluda", "baila"]}})
+        self.assertEqual(
+            self.assertFalla(),
+            "config.json menciona la escena 7, pero guion.md tiene 5"
+            " escenas\n")
+
+    def test_solo_gesto_y_gesto_con_imagen_son_validos(self):
+        self.ok(["saluda", "saluda-2"])
+        self.ok(["saluda", "saluda-2"], imagen="apoyo/bandeja.png")
+
+    def test_entrada_sin_pose_imagen_ni_gesto(self):
+        self.config(escenas={"1": {"otra": 1}})
+        self.assertEqual(
+            self.assertFalla(),
+            'La escena 1 de config.json debe ser un objeto con "pose";'
+            " corrígelo\n")
+
+    def test_nombres_hostiles_en_el_mensaje(self):
+        self.config(escenas={"1": {"gesto": ["saluda", "a\nb"]}})
+        self.assertEqual(
+            self.assertFalla(),
+            "El gesto de la escena 1 usa la pose 'a\\nb', que no existe en el"
+            " personaje luna. Poses: frente, saluda, saluda-2\n")
+        self.config(escenas={"1": {"gesto": ["saluda", "x" * 5000]}})
+        err = self.assertFalla()
+        self.assertLess(len(err), 300)
+        self.assertEqual(err.count("\n"), 1)
+
+    def test_error_no_toca_el_index_previo(self):
+        self.ok(["saluda", "saluda-2"])
+        previo = self.html()
+        self.config(escenas={"1": {"gesto": ["saluda", "baila"]}})
+        code, out, err = self.armar()
+        self.assertEqual(code, 1)
+        self.assertEqual(out, "")
+        self.assertTrue(err.startswith("El gesto de la escena 1 usa"))
+        self.assertEqual(self.html(), previo)
+
+    def test_ojos_rotos_en_la_segunda_pose(self):
+        self.pj["poses"][2]["ojos"] = "roto"
+        self.guardar_personaje()
+        self.config(escenas={"1": {"gesto": ["saluda", "saluda-2"]}})
+        self.assertFalla("no sirve para animar al personaje")
+
+    def test_caja_invalida_en_cualquier_pose_del_gesto(self):
+        self.pj["poses"][2]["caja"] = {"x": -1, "y": 0, "ancho": 5, "alto": 5}
+        self.guardar_personaje()
+        self.config(escenas={"1": {"gesto": ["saluda", "saluda-2"]}})
+        self.assertEqual(self.armar()[0], 0)  # no movement, no image
+        os.remove("videos/demo/index.html")
+        self.config(escenas={"1": {"gesto": ["saluda", "saluda-2"],
+                                   "imagen": "apoyo/bandeja.png"}})
+        self.assertEqual(
+            self.assertFalla(),
+            "La caja de la pose saluda-2 de personaje.json no es válida:"
+            " ejecuta atta-video personaje validar\n")
+
+    def clips(self, doc, clase):
+        return [(e, float(i), float(d)) for e, i, d in re.findall(
+            rf'class="clip {clase}" src="[^"]*" alt="" style="([^"]*)"'
+            r' data-start="([^"]*)" data-duration="([^"]*)"', doc)]
+
+    def en(self, doc, clase, t):
+        (estilo,) = [e for e, i, d in self.clips(doc, clase)
+                     if i - 0.0006 <= t < i + d - 0.0006]
+        return estilo
+
+    def test_boca_y_ojos_siguen_la_pose_visible(self):
+        escribir("personajes/luna/poses/saluda.svg", self.POSE.format(540, 960))
+        escribir("personajes/luna/poses/saluda-2.svg",
+                 self.POSE.format(2160, 1920))
+        doc = self.ok(["saluda", "saluda-2"], cada=0.6)
+        solas = {p: self.ok(pose=p) for p in ("saluda", "saluda-2")}
+        # mouth: A at 0.1-0.5 (saluda), U at 0.7-1.2 (saluda-2 from 0.6)
+        self.assertEqual(self.en(doc, "boca", 0.2),
+                         self.en(solas["saluda"], "boca", 0.2))
+        self.assertEqual(self.en(doc, "boca", 0.8),
+                         self.en(solas["saluda-2"], "boca", 0.8))
+        self.assertNotEqual(self.en(doc, "boca", 0.2),
+                            self.en(doc, "boca", 0.8))
+        # eyes: the blink at 2.0 s falls in the pose that starts at 1.8 s
+        self.assertEqual(self.en(doc, "ojos", 2.05),
+                         self.en(solas["saluda-2"], "ojos", 2.05))
+        self.assertNotEqual(self.en(solas["saluda"], "ojos", 2.05),
+                            self.en(solas["saluda-2"], "ojos", 2.05))
+
+    def test_boca_se_parte_en_el_cambio_de_pose(self):
+        # the mouth key is silencio on both sides of 0.5 s: only the pose
+        # change (cada 0.5) may split the clip
+        doc = self.ok(["saluda", "saluda-2"], cada=0.5)
+        inicios = [i for _, i, _ in self.clips(doc, "boca")]
+        self.assertIn(0.5, [round(i, 3) for i in inicios])
+
+    def test_con_imagen_cada_pose_usa_su_caja(self):
+        for pose in ("saluda", "saluda-2"):
+            escribir(f"personajes/luna/poses/{pose}.svg",
+                     self.POSE.format(1080, 1920))
+        escribir_bytes("videos/demo/apoyo/bandeja.png", png(780, 1688))
+        self.pj["poses"][1]["caja"] = {"x": 300, "y": 400, "ancho": 520,
+                                       "alto": 860}
+        self.pj["poses"][2]["caja"] = {"x": 100, "y": 200, "ancho": 800,
+                                       "alto": 1400}
+        self.guardar_personaje()
+        doc = self.ok(["saluda", "saluda-2"], cada=0.5,
+                      imagen="apoyo/bandeja.png")
+        estilos = {}
+        for pose in ("saluda", "saluda-2"):
+            solo = self.ok(pose=pose, imagen="apoyo/bandeja.png")
+            estilos[pose] = re.search(
+                rf'class="clip pose" src="personaje/poses/{pose}.svg" alt=""'
+                r' style="([^"]*)"', solo).group(1)
+            self.assertIn(
+                f'src="personaje/poses/{pose}.svg" alt=""'
+                f' style="{estilos[pose]}"', doc)
+            self.assertEqual(
+                self.en(doc, "boca", 0.2 if pose == "saluda" else 0.8),
+                self.en(solo, "boca", 0.2 if pose == "saluda" else 0.8))
+        self.assertNotEqual(estilos["saluda"], estilos["saluda-2"])
+
+    def cuerpos(self, doc):
+        return re.findall(
+            r'<div id="[^"]*" class="clip cuerpo" style="transform-origin:'
+            r'([-\d.]+)px ([-\d.]+)px;animation:(cuerpo-\d+)', doc)
+
+    def test_movimiento_un_cuerpo_con_origen_de_la_primera_pose(self):
+        self.MOVIMIENTO = True
+        escribir("personajes/luna/poses/saluda.svg", self.POSE.format(1080, 1920))
+        escribir("personajes/luna/poses/saluda-2.svg",
+                 self.POSE.format(1080, 960))
+        doc = self.ok(["saluda", "saluda-2"])
+        self.assertEqual(doc.count("@keyframes cuerpo-0 "), 1)
+        solo = self.cuerpos(self.ok(pose="saluda"))
+        doc = self.ok(["saluda", "saluda-2"])
+        self.assertEqual(len(self.cuerpos(doc)), len(solo))
+        self.assertGreaterEqual(len(self.de_escena_1(doc)), 4)
+        origen = self.cuerpos(doc)[0]
+        self.assertEqual(solo[0], origen)
+        self.assertNotEqual(
+            self.cuerpos(self.ok(pose="saluda-2"))[0], origen)
+        self.MOVIMIENTO = False
+        self.assertNotIn("cuerpo", self.ok(["saluda", "saluda-2"]))
+
+    def test_escenas_sin_gesto_no_cambian(self):
+        self.config(escenas={"2": {"pose": "saluda"}})
+        self.assertEqual(self.armar()[0], 0)
+        sin = self.html()
+        fin = self.fin_escena_1()
+        self.config(escenas={"2": {"pose": "saluda"},
+                             "1": {"gesto": ["saluda", "saluda-2"]}})
+        self.assertEqual(self.armar()[0], 0)
+        con = self.html()
+
+        def resto(texto):
+            salida = []
+            for linea in texto.splitlines():
+                m = re.search(r'data-start="([\d.]+)"', linea)
+                if m and float(m.group(1)) < fin - 0.0005:
+                    continue
+                salida.append(re.sub(r' id="clip-\d+"', "", linea))
+            return salida
+
+        self.assertEqual(resto(con), resto(sin))
+
+    def test_hyperframes_check_gesto_imagen_y_movimiento(self):
+        self.MOVIMIENTO = True
+        for n in (3, 4, 5):
+            for sufijo in (".json", ".bocas.json", ".mp3"):
+                os.remove(f"videos/demo/voz/escena-{n}{sufijo}")
+        escribir("videos/demo/guion.md", "".join(
+            f"## Escena {n}\nTexto {n}\n\n" for n in (1, 2)))
+        escribir_bytes("videos/demo/apoyo/bandeja.png", png(780, 1688))
+        self.config(escenas={"1": {"gesto": ["saluda", "saluda-2"],
+                                   "cada": 0.4,
+                                   "imagen": "apoyo/bandeja.png"}})
+        comprobar_hyperframes(self)
 
 
 class ImagenPorEscena(Base):
@@ -1678,3 +2490,32 @@ class Cli(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class BocasPorPose(Base):
+    def setUp(self):
+        super().setUp()
+        self.escena(1)
+
+    def test_usa_las_imagenes_de_la_pose_y_las_copia(self):
+        self.pj["poses"][0]["bocas"] = {"A": "bocas/frente/A.svg"}
+        self.pj["poses"][0]["ojos_cerrados"] = "ojos/frente.svg"
+        self.guardar_personaje()
+        escribir("personajes/luna/bocas/frente/A.svg", "pose-A")
+        escribir("personajes/luna/ojos/frente.svg", "pose-ojos")
+        code, out, err = self.armar()
+        self.assertEqual((code, err), (0, ""))
+        html = self.html()
+        self.assertIn('src="personaje/bocas/frente/A.svg"', html)
+        self.assertNotIn('src="personaje/bocas/A.svg"', html)
+        self.assertIn('src="personaje/bocas/U.svg"', html)
+        self.assertIn('src="personaje/ojos/frente.svg"', html)
+        self.assertNotIn('src="personaje/ojos/cerrados.svg"', html)
+        with open("videos/demo/personaje/bocas/frente/A.svg") as f:
+            self.assertEqual(f.read(), "pose-A")
+
+    def test_bocas_mal_formadas_error_limpio(self):
+        self.pj["poses"][0]["bocas"] = "A"
+        self.guardar_personaje()
+        err = self.assertFalla("personajes/luna/personaje.json")
+        self.assertIn("atta-video personaje validar personajes/luna", err)

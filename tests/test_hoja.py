@@ -793,3 +793,59 @@ ALTO = 240
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class HojaPorPoseTest(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.base = self._tmp.name
+        data = datos()
+        data["poses"][1]["bocas"] = {"A": "bocas/perfil/A.svg"}
+        data["poses"][1]["ojos_cerrados"] = "ojos/perfil.svg"
+        crear(self.base, data)
+        touch(self.base, "bocas/perfil/A.svg")
+        touch(self.base, "ojos/perfil.svg")
+
+    def celdas(self):
+        html = leer(self.base)
+        figuras = re.findall(r'<figure class="celda">(.*?)</figure>', html)
+        return {
+            re.search(r"<figcaption>(.*?)</figcaption>", f).group(1): f
+            for f in figuras
+            if "<figcaption>" in f
+        }
+
+    def test_cada_pose_usa_su_boca_y_sus_ojos(self):
+        code, out, err = run(["personaje", "hoja", self.base])
+        self.assertEqual((code, err), (0, ""))
+        c = self.celdas()
+        self.assertIn('src="bocas/perfil/A.svg"', c["camina · A"])
+        self.assertIn('src="bocas/A.svg"', c["saluda · A"])
+        self.assertIn('src="bocas/E.svg"', c["camina · E"])
+        self.assertIn('src="ojos/perfil.svg"', c["camina · ojos cerrados"])
+        self.assertIn(
+            'src="partes/ojos_cerrados.svg"', c["saluda · ojos cerrados"]
+        )
+
+    def test_sin_parpadeo_la_celda_de_ojos_sigue_vacia(self):
+        with open(os.path.join(self.base, "personaje.json"), encoding="utf-8") as f:
+            data = json.load(f)
+        data["poses"][1]["parpadea"] = False
+        with open(os.path.join(self.base, "personaje.json"), "w", encoding="utf-8") as f:
+            json.dump(data, f)
+        run(["personaje", "hoja", self.base])
+        self.assertNotIn("camina · ojos cerrados", self.celdas())
+
+    def test_forma_cambiada_en_los_campos_nuevos(self):
+        from atta_video.hoja import _forma_valida
+
+        with open(os.path.join(self.base, "personaje.json"), encoding="utf-8") as f:
+            data = json.load(f)
+        self.assertTrue(_forma_valida(data))
+        for campo, valor in (("bocas", "x"), ("bocas", {"A": 3}),
+                             ("ojos_cerrados", 3), ("ojos_cerrados", "")):
+            with self.subTest(campo=campo, valor=valor):
+                malo = json.loads(json.dumps(data))
+                malo["poses"][1][campo] = valor
+                self.assertFalse(_forma_valida(malo))
