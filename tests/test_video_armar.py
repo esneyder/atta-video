@@ -397,6 +397,71 @@ class Feliz(Base):
                 "transform:translate(-50%,-50%) scale(2.000)",
             )
 
+    def _pose_vertical_con(self, **campos):
+        png = (
+            b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR"
+            + (540).to_bytes(4, "big") + (960).to_bytes(4, "big")
+            + b"\x08\x06\x00\x00\x00"
+        )
+        with open("personajes/luna/poses/frente.png", "wb") as f:
+            f.write(png)
+        self.pj["poses"][0].update(archivo="poses/frente.png", **campos)
+        self.guardar_personaje()
+        code, _, err = self.armar()
+        self.assertEqual((code, err), (0, ""))
+
+    def test_boca_gira_y_estrecha_antes_de_girar(self):
+        self._pose_vertical_con(
+            boca={"x": 100, "y": 200, "escala": 0.5, "rotacion": -8,
+                  "escala_x": 0.9},
+            ojos={"x": 300, "y": 400},
+        )
+        bocas = self.estilos("boca")
+        self.assertTrue(bocas)
+        for estilo in bocas:
+            self.assertEqual(
+                estilo,
+                "left:200.000px;top:400.000px;"
+                "transform:translate(-50%,-50%) rotate(-8deg)"
+                " scale(0.900, 1.000)",
+            )
+
+    def test_ojos_cerrados_giran_con_rotacion_de_la_pose(self):
+        self._pose_vertical_con(
+            boca={"x": 100, "y": 200}, ojos={"x": 300, "y": 400, "rotacion": -8},
+        )
+        ojos = self.estilos("ojos")
+        self.assertTrue(ojos)
+        for estilo in ojos:
+            self.assertEqual(
+                estilo,
+                "left:600.000px;top:800.000px;"
+                "transform:translate(-50%,-50%) rotate(-8deg) scale(2.000)",
+            )
+
+    def test_sin_campos_nuevos_el_estilo_no_cambia(self):
+        self._pose_vertical_con(
+            boca={"x": 100, "y": 200}, ojos={"x": 300, "y": 400},
+        )
+        for estilo in self.estilos("boca") + self.estilos("ojos"):
+            self.assertNotIn("rotate", estilo)
+        for estilo in self.estilos("boca"):
+            self.assertEqual(
+                estilo,
+                "left:200.000px;top:400.000px;"
+                "transform:translate(-50%,-50%) scale(2.000)",
+            )
+
+    def test_rotacion_cero_y_escala_x_uno_no_cambian_el_estilo(self):
+        self._pose_vertical_con(
+            boca={"x": 100, "y": 200, "rotacion": 0, "escala_x": 1},
+            ojos={"x": 300, "y": 400, "rotacion": 0},
+        )
+        for estilo in self.estilos("boca") + self.estilos("ojos"):
+            self.assertNotIn("rotate", estilo)
+        for estilo in self.estilos("boca"):
+            self.assertTrue(estilo.endswith("scale(2.000)"))
+
     def test_pose_horizontal_centrada_en_el_cuadro_vertical(self):
         # A 1920x1080 pose shrinks to 1080x607.5 and is centred vertically.
         escribir(

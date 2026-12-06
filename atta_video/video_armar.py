@@ -107,6 +107,20 @@ def _n(valor):
     return format(round(float(valor), 3), ".3f")
 
 
+def _giro(grados):
+    """` rotate(..deg)` for a non-zero angle, else nothing (output unchanged)."""
+    if grados == 0:
+        return ""
+    return f" rotate({format(grados, 'g')}deg)"
+
+
+def _escala_boca(escala, escala_x):
+    """Scale arguments: x is narrowed by `escala_x` before the rotation."""
+    if escala_x == 1:
+        return _n(escala)
+    return f"{_n(escala * escala_x)}, {_n(escala)}"
+
+
 def _e(texto):
     return html.escape(texto, quote=True)
 
@@ -612,8 +626,14 @@ def _capa_personaje(nombre, personaje, pose, escenas, usadas, mapa, apoyos,
             pose_img = pose_img or c["pose"]
             colocacion = c["pose"]["boca"]
             escala = c["escala"]
-            bocas.append((t, (c["boca"], colocacion["x"], colocacion["y"], escala)))
-            ojos.append((t, (c["ojos"], c["pose"]["ojos"]["x"], c["pose"]["ojos"]["y"])))
+            bocas.append((t, (
+                c["boca"], colocacion["x"], colocacion["y"], escala,
+                c["rotacion"], c["escala_x"],
+            )))
+            ojos.append((t, (
+                c["ojos"], c["pose"]["ojos"]["x"], c["pose"]["ojos"]["y"],
+                c["ojos_rotacion"],
+            )))
         pose_src = _imagen(nombre, pose_img["archivo"], usadas)
         reducido = int(esc["n"]) in apoyos
         atributos = f'class="pose" src="{_e(pose_src)}" alt=""'
@@ -664,7 +684,7 @@ def _capa_personaje(nombre, personaje, pose, escenas, usadas, mapa, apoyos,
                 f' data-track-index="{PISTA_CUERPO}">'
             )
         lineas.append(_etiqueta_img(atributos, inicio, fin, 0))
-        for ini, fn, (boca, x, y, escala) in _tramos(bocas, fin):
+        for ini, fn, (boca, x, y, escala, rotacion, escala_x) in _tramos(bocas, fin):
             src = _imagen(nombre, boca, usadas)
             if reducido:
                 x = ANCHO / 2 + (x - cx) * factor_p
@@ -674,7 +694,8 @@ def _capa_personaje(nombre, personaje, pose, escenas, usadas, mapa, apoyos,
                 x, y, factor = _al_cuadro(encaje, x, y)
             estilo = (
                 f"left:{_n(x)}px;top:{_n(y)}px;"
-                f"transform:translate(-50%,-50%) scale({_n(escala * factor)})"
+                f"transform:translate(-50%,-50%){_giro(rotacion)}"
+                f" scale({_escala_boca(escala * factor, escala_x)})"
             )
             lineas.append(
                 _etiqueta_img(
@@ -682,7 +703,7 @@ def _capa_personaje(nombre, personaje, pose, escenas, usadas, mapa, apoyos,
                     ini, fn, 1,
                 )
             )
-        for ini, fn, (cerrados, x, y) in _tramos(ojos, fin):
+        for ini, fn, (cerrados, x, y, rotacion) in _tramos(ojos, fin):
             if cerrados is None:
                 continue
             src = _imagen(nombre, cerrados, usadas)
@@ -693,7 +714,8 @@ def _capa_personaje(nombre, personaje, pose, escenas, usadas, mapa, apoyos,
             else:
                 x, y, factor = _al_cuadro(encaje, x, y)
             estilo = (
-                f"left:{_n(x)}px;top:{_n(y)}px;transform:translate(-50%,-50%)"
+                f"left:{_n(x)}px;top:{_n(y)}px;"
+                f"transform:translate(-50%,-50%){_giro(rotacion)}"
             )
             if encaje is not None or reducido:
                 estilo += f" scale({_n(factor)})"
