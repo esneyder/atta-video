@@ -1672,6 +1672,7 @@ class GestosPorEscena(Base):
         self.guardar_personaje()
         self.config(escenas={"1": {"gesto": ["saluda", "saluda-2"]}})
         self.assertEqual(self.armar()[0], 0)  # no movement, no image
+        os.remove("videos/demo/index.html")
         self.config(escenas={"1": {"gesto": ["saluda", "saluda-2"],
                                    "imagen": "apoyo/bandeja.png"}})
         self.assertEqual(
@@ -1725,7 +1726,7 @@ class GestosPorEscena(Base):
         self.pj["poses"][2]["caja"] = {"x": 100, "y": 200, "ancho": 800,
                                        "alto": 1400}
         self.guardar_personaje()
-        doc = self.ok(["saluda", "saluda-2"], cada=0.4,
+        doc = self.ok(["saluda", "saluda-2"], cada=0.5,
                       imagen="apoyo/bandeja.png")
         estilos = {}
         for pose in ("saluda", "saluda-2"):
@@ -1750,14 +1751,15 @@ class GestosPorEscena(Base):
         self.MOVIMIENTO = True
         escribir("personajes/luna/poses/saluda.svg", self.POSE.format(1080, 1920))
         escribir("personajes/luna/poses/saluda-2.svg",
-                 self.POSE.format(540, 960))
+                 self.POSE.format(1080, 960))
         doc = self.ok(["saluda", "saluda-2"])
         self.assertEqual(doc.count("@keyframes cuerpo-0 "), 1)
-        self.assertEqual(len(self.cuerpos(doc)), 1)
+        solo = self.cuerpos(self.ok(pose="saluda"))
+        doc = self.ok(["saluda", "saluda-2"])
+        self.assertEqual(len(self.cuerpos(doc)), len(solo))
         self.assertGreaterEqual(len(self.de_escena_1(doc)), 4)
         origen = self.cuerpos(doc)[0]
-        self.assertEqual(
-            self.cuerpos(self.ok(pose="saluda"))[0], origen)
+        self.assertEqual(solo[0], origen)
         self.assertNotEqual(
             self.cuerpos(self.ok(pose="saluda-2"))[0], origen)
         self.MOVIMIENTO = False
