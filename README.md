@@ -87,6 +87,11 @@ no un archivo. Se define en `personajes/<nombre>/personaje.json` como `"voz"`;
 si `config.json` del video tiene `"voz"`, se usa esa. La clave solo se lee del
 entorno: nunca se escribe en archivos ni se muestra en la salida o los errores.
 
+Para corregir cómo la voz dice una palabra, añade en `config.json`
+`"pronunciacion": {"Atta": "Áta"}`. `video voz` reemplaza solo palabras
+completas, sin distinguir mayúsculas, antes de enviar el texto a la voz;
+`guion.md` no cambia. Cada valor debe ser un texto.
+
 Los tiempos por palabra salen de whisper.cpp. Si en una escena se reconoce
 menos del 90 % del guion, avisa (`Escena 2: la voz dice 82% del guion`) y
 sigue. Herramientas externas (el comando no las instala):
