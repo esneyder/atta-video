@@ -9,7 +9,7 @@ import tempfile
 from dataclasses import dataclass, field
 from html import escape
 
-from atta_video.personaje import BOCAS, FIX, validar_personaje
+from atta_video.personaje import BOCAS, FIX, caja_valida, validar_personaje
 
 NOMBRE_ARCHIVO = "hoja.html"
 OJOS_CERRADOS = "ojos cerrados"
@@ -60,6 +60,8 @@ STYLE = (
     ".marca{position:absolute;width:0;height:0;pointer-events:none}"
     ".marca::before,.marca::after{content:'';position:absolute;"
     "background:#f0f;box-shadow:0 0 0 1px #fff}"
+    ".borde-caja{position:absolute;box-sizing:border-box;"
+    "outline:2px dashed #0a0;pointer-events:none}"
     ".marca::before{left:-10px;top:-1px;width:21px;height:3px}"
     ".marca::after{left:-1px;top:-10px;width:3px;height:21px}"
     "figcaption{overflow-wrap:anywhere}"
@@ -175,6 +177,14 @@ def _marca(clase, punto):
     )
 
 
+def _borde_caja(caja):
+    return (
+        '<span class="borde-caja"'
+        f' style="left:{_num(caja["x"])}px;top:{_num(caja["y"])}px;'
+        f'width:{_num(caja["ancho"])}px;height:{_num(caja["alto"])}px"></span>'
+    )
+
+
 def _vacia():
     return '<figure class="celda"><div class="caja"></div></figure>'
 
@@ -193,6 +203,8 @@ def _celda(pose, etiqueta, parte, punto, tamano, escala, natural, caja, marcas):
     )
     if marcas:
         lienzo += _marca("boca", pose["boca"]) + _marca("ojos", pose["ojos"])
+        if "caja" in pose:
+            lienzo += _borde_caja(pose["caja"])
     if tam_pose:
         factor = ALTO_CELDA / tam_pose[1]
         arriba = "0"
@@ -379,6 +391,7 @@ def _forma_valida(data):
         and _escala_valida(p["boca"])
         and ("reposo" not in p or (isinstance(p["reposo"], str) and p["reposo"]))
         and ("parpadea" not in p or isinstance(p["parpadea"], bool))
+        and ("caja" not in p or caja_valida(p["caja"]))
         for p in poses
     )
 
