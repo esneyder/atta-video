@@ -1249,6 +1249,10 @@ class Correcciones(Base):
         self.assertEqual((code, err), (0, ""))
         return self.textos()
 
+    def bytes(self, ruta):
+        with open(ruta, "rb") as f:
+            return f.read()
+
     def test_corrige_con_mayusculas_y_puntuacion(self):
         textos = self.armado("yata.", correcciones={"Yata": "Atta"})
         self.assertIn("Atta.", textos)
@@ -1262,11 +1266,11 @@ class Correcciones(Base):
         self.escena(1, self.palabras("Yata."))
         rutas = ["videos/demo/voz/escena-1.json",
                  "videos/demo/voz/escena-1.bocas.json"]
-        antes = [open(r, "rb").read() for r in rutas]
+        antes = [self.bytes(r) for r in rutas]
         self.config(correcciones={"Yata": "Atta"})
         self.assertEqual(self.armar()[0], 0)
         self.assertIn("Atta.", self.textos())
-        self.assertEqual(antes, [open(r, "rb").read() for r in rutas])
+        self.assertEqual(antes, [self.bytes(r) for r in rutas])
         self.config()
         self.assertEqual(self.armar()[0], 0)
         self.assertIn("Yata.", self.textos())
@@ -1314,6 +1318,33 @@ class Correcciones(Base):
             (code, err),
             (1, "Cada corrección de config.json debe ser un texto: Yata\n"),
         )
+
+    def test_valor_con_surrogate_mismo_mensaje(self):
+        self.escena(1)
+        for valor in ("\ud800", "A\udfffb"):
+            self.config(correcciones={"Yata": valor})
+            err = self.assertFalla()
+            self.assertEqual(
+                err, "Cada corrección de config.json debe ser un texto: Yata\n"
+            )
+
+    def test_clave_con_caso_plegado(self):
+        textos = self.armado("sata.", correcciones={"ſata": "Atta"})
+        self.assertIn("Atta.", textos)
+        textos = self.armado(
+            "sata", correcciones={"ſata": "Uno", "sata": "Dos"}
+        )
+        self.assertIn("Uno", textos)
+
+    def test_tiempos_no_cambian(self):
+        self.escena(1, self.palabras("Hola", "Yata", "mundo"))
+        self.config(correcciones={"Yata": "Atta"})
+        self.assertEqual(self.armar()[0], 0)
+        corregido = self.html()
+        self.escena(1, self.palabras("Hola", "Atta", "mundo"))
+        self.config()
+        self.assertEqual(self.armar()[0], 0)
+        self.assertEqual(corregido, self.html())
 
     def test_clave_hostil_mensaje_acotado(self):
         self.escena(1)
