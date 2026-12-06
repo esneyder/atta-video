@@ -161,7 +161,8 @@ hasta el fin de su última palabra más 0,5 s.
   de `config.json` (`#RGB` o `#RRGGBB`); si falta, `#FFD400`. Un valor no
   válido es un error.
 - Correcciones: `"correcciones"` de `config.json` es un objeto con la palabra
-  mal escrita como clave y la corrección como texto, por ejemplo
+  mal escrita como clave (una sola palabra, sin espacios; una clave con
+  espacios no cambia nada) y la corrección como texto, por ejemplo
   `{"Yata": "Atta"}`. Al armar, cada palabra que reconoció la voz y coincide
   con una clave (sin distinguir mayúsculas, palabra completa) se escribe con
   la corrección y conserva su puntuación: «Yata.» pasa a «Atta.», pero

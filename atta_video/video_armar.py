@@ -94,11 +94,22 @@ def _acento(config):
     return valor
 
 
-def _correcciones(config):
-    """The validated `correcciones` of config.json as {lowercase key: value}.
+def _es_texto(valor):
+    """True when `valor` is a str without NUL that encodes as UTF-8."""
+    if not isinstance(valor, str) or "\x00" in valor:
+        return False
+    try:
+        valor.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
 
-    The first key wins when two keys differ only by case. Empty keys are
-    validated but never match a word.
+
+def _correcciones(config):
+    """The validated `correcciones` of config.json as [(key, value)].
+
+    Keys keep their config.json order, so the first one wins when two keys
+    match the same word. Empty keys are validated but never match a word.
     """
     if "correcciones" not in config:
         return {}
@@ -110,32 +121,35 @@ def _correcciones(config):
             " corrígelo o quita la clave"
         )
     for clave, valor in crudo.items():
-        if not isinstance(valor, str) or "\x00" in valor:
+        if not _es_texto(valor):
             raise _Error(
                 "Cada corrección de config.json debe ser un texto:"
                 f" {_corto(clave)}"
             )
-    reemplazos = {}
-    for clave, valor in crudo.items():
-        if clave:
-            reemplazos.setdefault(clave.lower(), valor)
-    return reemplazos
+    return [(clave, valor) for clave, valor in crudo.items() if clave]
 
 
 def _corregir(escenas, reemplazos):
-    """Apply the corrections to whole words, in a single pass, keeping times."""
+    """Apply the corrections to whole words, in a single pass, keeping times.
+
+    Each key is its own regex group, so the value comes from the key that
+    matched (also for case-folded letters such as «ſ»). Longer keys go
+    first; the stable sort keeps config.json order between equal lengths.
+    """
     if not reemplazos:
         return
-    claves = sorted(reemplazos, key=len, reverse=True)
+    orden = sorted(reemplazos, key=lambda par: len(par[0]), reverse=True)
     patron = re.compile(
-        r"(?<!\w)(?:" + "|".join(re.escape(c) for c in claves) + r")(?!\w)",
+        r"(?<!\w)(?:"
+        + "|".join(f"({re.escape(clave)})" for clave, _ in orden)
+        + r")(?!\w)",
         re.IGNORECASE,
     )
+    valores = [valor for _, valor in orden]
     for esc in escenas:
         esc["palabras"] = [
             dict(p, palabra=patron.sub(
-                lambda m: reemplazos.get(m.group(0).lower(), m.group(0)),
-                p["palabra"],
+                lambda m: valores[m.lastindex - 1], p["palabra"]
             ))
             for p in esc["palabras"]
         ]
