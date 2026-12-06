@@ -112,7 +112,7 @@ def _correcciones(config):
     match the same word. Empty keys are validated but never match a word.
     """
     if "correcciones" not in config:
-        return {}
+        return []
     crudo = config["correcciones"]
     if not isinstance(crudo, dict):
         raise _Error(
