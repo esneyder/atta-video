@@ -1,2 +1,6 @@
 /atta/jobs/
 /.worktrees/
+*.egg-info/
+/personajes/
+/videos/
+/modelos/
