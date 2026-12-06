@@ -397,6 +397,128 @@ class Feliz(Base):
                 "transform:translate(-50%,-50%) scale(2.000)",
             )
 
+    def _pose_vertical_con(self, **campos):
+        png = (
+            b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR"
+            + (540).to_bytes(4, "big") + (960).to_bytes(4, "big")
+            + b"\x08\x06\x00\x00\x00"
+        )
+        with open("personajes/luna/poses/frente.png", "wb") as f:
+            f.write(png)
+        self.pj["poses"][0].update(archivo="poses/frente.png", **campos)
+        self.guardar_personaje()
+        code, _, err = self.armar()
+        self.assertEqual((code, err), (0, ""))
+
+    def test_boca_gira_y_estrecha_antes_de_girar(self):
+        self._pose_vertical_con(
+            boca={"x": 100, "y": 200, "escala": 0.5, "rotacion": -8,
+                  "escala_x": 0.9},
+            ojos={"x": 300, "y": 400},
+        )
+        bocas = self.estilos("boca")
+        self.assertTrue(bocas)
+        for estilo in bocas:
+            self.assertEqual(
+                estilo,
+                "left:200.000px;top:400.000px;"
+                "transform:translate(-50%,-50%) rotate(-8deg)"
+                " scale(0.900, 1.000)",
+            )
+
+    def test_ojos_cerrados_giran_con_rotacion_de_la_pose(self):
+        self._pose_vertical_con(
+            boca={"x": 100, "y": 200}, ojos={"x": 300, "y": 400, "rotacion": -8},
+        )
+        ojos = self.estilos("ojos")
+        self.assertTrue(ojos)
+        for estilo in ojos:
+            self.assertEqual(
+                estilo,
+                "left:600.000px;top:800.000px;"
+                "transform:translate(-50%,-50%) rotate(-8deg) scale(2.000)",
+            )
+
+    def test_sin_campos_nuevos_el_estilo_no_cambia(self):
+        self._pose_vertical_con(
+            boca={"x": 100, "y": 200}, ojos={"x": 300, "y": 400},
+        )
+        for estilo in self.estilos("boca") + self.estilos("ojos"):
+            self.assertNotIn("rotate", estilo)
+        for estilo in self.estilos("boca"):
+            self.assertEqual(
+                estilo,
+                "left:200.000px;top:400.000px;"
+                "transform:translate(-50%,-50%) scale(2.000)",
+            )
+
+    def test_escala_x_entera_enorme_falla_con_siguiente_paso(self):
+        self.pj["poses"][0]["boca"] = {"x": 100, "y": 200, "escala_x": 10 ** 400}
+        self.guardar_personaje()
+        err = self.assertFalla("personajes/luna/personaje.json")
+        self.assertIn("atta-video personaje validar personajes/luna", err)
+
+    def test_escala_por_escala_x_en_el_limite_no_escribe_inf(self):
+        # Pose of unknown size: factor 1, so 1.7 * 1e308 is still finite.
+        self.pj["poses"][0]["boca"] = {"x": 100, "y": 200, "escala": 1.7,
+                                       "escala_x": 1e308}
+        self.guardar_personaje()
+        self.assertEqual(self.armar()[0], 0)
+        bocas = self.estilos("boca")
+        self.assertTrue(bocas)
+        for estilo in bocas:
+            self.assertRegex(estilo, r"scale\(\d{309}\.000, 1\.700\)$")
+            self.assertNotIn("inf", estilo)
+            self.assertNotIn("nan", estilo)
+
+    def test_escala_por_escala_x_que_desborda_falla_con_siguiente_paso(self):
+        self.pj["poses"][0]["boca"] = {"x": 100, "y": 200, "escala": 1.8,
+                                       "escala_x": 1e308}
+        self.guardar_personaje()
+        err = self.assertFalla("personajes/luna/personaje.json")
+        self.assertIn("atta-video personaje validar personajes/luna", err)
+
+    def test_escala_x_que_desborda_con_el_encaje_falla_sin_inf(self):
+        # Valid on its own (1.7e308), but the 2x fit of the pose overflows.
+        png = (
+            b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR"
+            + (540).to_bytes(4, "big") + (960).to_bytes(4, "big")
+            + b"\x08\x06\x00\x00\x00"
+        )
+        with open("personajes/luna/poses/frente.png", "wb") as f:
+            f.write(png)
+        self.pj["poses"][0].update(
+            archivo="poses/frente.png",
+            boca={"x": 100, "y": 200, "escala": 1.7, "escala_x": 1e308},
+        )
+        self.guardar_personaje()
+        err = self.assertFalla("personajes/luna/personaje.json")
+        self.assertIn("atta-video personaje validar personajes/luna", err)
+
+    def test_escala_x_pequena_no_se_redondea_a_cero(self):
+        self._pose_vertical_con(
+            boca={"x": 100, "y": 200, "escala_x": 0.0004},
+            ojos={"x": 300, "y": 400},
+        )
+        bocas = self.estilos("boca")
+        self.assertTrue(bocas)
+        for estilo in bocas:
+            self.assertEqual(
+                estilo,
+                "left:200.000px;top:400.000px;"
+                "transform:translate(-50%,-50%) scale(0.0008, 2.000)",
+            )
+
+    def test_rotacion_cero_y_escala_x_uno_no_cambian_el_estilo(self):
+        self._pose_vertical_con(
+            boca={"x": 100, "y": 200, "rotacion": 0, "escala_x": 1},
+            ojos={"x": 300, "y": 400, "rotacion": 0},
+        )
+        for estilo in self.estilos("boca") + self.estilos("ojos"):
+            self.assertNotIn("rotate", estilo)
+        for estilo in self.estilos("boca"):
+            self.assertTrue(estilo.endswith("scale(2.000)"))
+
     def test_pose_horizontal_centrada_en_el_cuadro_vertical(self):
         # A 1920x1080 pose shrinks to 1080x607.5 and is centred vertically.
         escribir(
@@ -1785,6 +1907,48 @@ class GestosPorEscena(Base):
             return salida
 
         self.assertEqual(resto(con), resto(sin))
+
+    def test_gesto_con_pose_girada_gira_solo_sus_tramos(self):
+        self.pj["poses"][2]["boca"].update({"rotacion": -8, "escala_x": 0.9})
+        self.pj["poses"][2]["ojos"]["rotacion"] = 5
+        self.guardar_personaje()
+        doc = self.ok(["saluda", "saluda-2"], cada=0.4)
+        fin = self.fin_escena_1()
+        tramos = [(float(ini), float(ini) + float(dur), src)
+                  for src, _, ini, dur in self.poses(doc)
+                  if float(ini) < fin - 0.0005]
+
+        def pose_en(t):
+            for ini, fn, src in tramos:
+                if ini - 0.0005 <= t < fn - 0.0005:
+                    return src.rsplit("/", 1)[1]
+            self.fail(f"sin pose en {t}")
+
+        vistas = {"saluda.svg": set(), "saluda-2.svg": set()}
+        for clase, girada, recta in (
+            ("boca", "transform:translate(-50%,-50%) rotate(-8deg)"
+                     " scale(1.350, 1.500)",
+             "transform:translate(-50%,-50%) scale(1.000)"),
+            ("ojos", "transform:translate(-50%,-50%) rotate(5deg)",
+             "transform:translate(-50%,-50%)"),
+        ):
+            clips = re.findall(
+                rf'class="clip {clase}" src="[^"]*" alt="" style="([^"]*)"'
+                r' data-start="([^"]*)"', doc)
+            for estilo, ini in clips:
+                if float(ini) >= fin - 0.0005:
+                    continue
+                pose = pose_en(float(ini))
+                vistas[pose].add(clase)
+                transform = estilo.split(";")[-1]
+                self.assertEqual(
+                    transform,
+                    girada if pose == "saluda-2.svg" else recta,
+                    (clase, ini, pose))
+        # Closed eyes only show while blinking, so only the turned pose is
+        # required to have them in this scene.
+        self.assertIn("boca", vistas["saluda.svg"])
+        self.assertEqual(vistas["saluda-2.svg"], {"boca", "ojos"})
 
     def test_hyperframes_check_gesto_imagen_y_movimiento(self):
         self.MOVIMIENTO = True

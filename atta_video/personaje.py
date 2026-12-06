@@ -18,6 +18,7 @@ BOCAS = ("r", "A", "E", "I", "O", "U", "mbp", "FV", "L", "S")
 SILENCIO = "silencio"
 IMAGE_EXTENSIONS = (".svg", ".png")
 FIX = "corrige el archivo y vuelve a ejecutar"
+ROTACION_MAXIMA = 45
 
 
 @dataclass
@@ -33,6 +34,51 @@ def _is_number(value):
 
 def _is_scale(value):
     return _is_number(value) and math.isfinite(value) and value > 0
+
+
+def _is_rotation(value):
+    return (
+        _is_number(value)
+        and _is_finite(value)
+        and -ROTACION_MAXIMA <= value <= ROTACION_MAXIMA
+    )
+
+
+def cabe_en_float(value):
+    """True if the number converts to a finite float (no huge ints)."""
+    try:
+        return math.isfinite(float(value))
+    except OverflowError:
+        return False
+
+
+def escala_x_cabe(escala, escala_x):
+    """True if `escala * escala_x` is a finite float, so CSS can draw it."""
+    if not (cabe_en_float(escala) and cabe_en_float(escala_x)):
+        return False
+    return math.isfinite(float(escala) * float(escala_x))
+
+
+def _is_positive(value):
+    # escala_x multiplies a float scale, so it must fit in a float.
+    return (
+        _is_number(value)
+        and _is_finite(value)
+        and cabe_en_float(value)
+        and value > 0
+    )
+
+
+def _is_narrowing(boca):
+    """`boca.escala_x` is valid alone and times `boca.escala`.
+
+    An invalid `escala` has its own error, so the product is not checked.
+    """
+    escala_x = boca["escala_x"]
+    if not _is_positive(escala_x):
+        return False
+    escala = boca.get("escala", 1)
+    return not _is_scale(escala) or escala_x_cabe(escala, escala_x)
 
 
 def _is_point(value):
@@ -173,6 +219,15 @@ def _check_pose(base, pose, errores):
     if _is_point(boca) and "escala" in boca and not _is_scale(boca["escala"]):
         errores.append(
             f"La escala de la boca de la pose {nombre} debe ser un número mayor que 0"
+        )
+    if _is_point(boca) and "rotacion" in boca and not _is_rotation(boca["rotacion"]):
+        errores.append(
+            f"La rotación de la boca de la pose {nombre} debe estar entre"
+            f" -{ROTACION_MAXIMA} y {ROTACION_MAXIMA} grados"
+        )
+    if _is_point(boca) and "escala_x" in boca and not _is_narrowing(boca):
+        errores.append(
+            f"La escala_x de la boca de la pose {nombre} debe ser un número mayor que 0"
         )
     if "reposo" in pose:
         reposo = pose["reposo"]

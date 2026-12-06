@@ -1,4 +1,5 @@
 import contextlib
+import copy
 import io
 import json
 import os
@@ -42,6 +43,68 @@ def png(ancho, alto):
 
 def captions(html):
     return re.findall(r"<figcaption>(.*?)</figcaption>", html, re.S)
+
+
+def _celda_fija(parte, etiqueta, estilo):
+    return (
+        '<td><figure class="celda"><div class="caja"><div class="lienzo libre">'
+        '<img src="poses/saluda.svg" alt="">'
+        f'<img src="{parte}" alt="saluda · {etiqueta}" class="encima"'
+        f' style="{estilo}"></div></div><p class="aviso">Tamaño de la pose'
+        " desconocido: la boca y las marcas pueden no estar alineadas.</p>"
+        f"<figcaption>saluda · {etiqueta}</figcaption></figure></td>"
+    )
+
+
+# Full sheet of one pose without rotacion/escala_x, as the code before those
+# fields wrote it.
+HOJA_SIN_CAMPOS_NUEVOS = (
+    '<!DOCTYPE html>\n<html lang="es"><head><meta charset="utf-8">'
+    "<title>Hoja de Luna</title><style>"
+    "body{font-family:sans-serif}"
+    "table.hoja{border-collapse:separate;border-spacing:12px}"
+    "th{font-weight:bold;text-align:center;vertical-align:top;min-width:6em;"
+    "overflow-wrap:anywhere}"
+    "th[scope=row]{text-align:left;position:sticky;left:0;z-index:1;"
+    "background:#fff}"
+    "thead th{position:sticky;top:0;z-index:1;background:#fff}"
+    "thead td{position:sticky;top:0;left:0;z-index:2;background:#fff}"
+    ".desplaza{overflow:auto;max-height:100vh}"
+    ".aviso{margin:4px 0 0;color:#a00;font-size:small;overflow-wrap:anywhere}"
+    ".celda{margin:0}"
+    ".caja{box-sizing:content-box;position:relative;overflow:hidden;"
+    "border:1px solid #666;background:conic-gradient(#ccc 25%,#fff 0 50%,"
+    "#ccc 0 75%,#fff 0) 0 0/16px 16px}"
+    ".lienzo{position:relative;display:inline-block}"
+    ".caja .lienzo{position:absolute}"
+    ".caja .lienzo.libre{position:static;display:block;height:100%}"
+    ".lienzo img{display:block}"
+    ".lienzo img.encima{position:absolute}"
+    ".lienzo.libre img{max-width:100%;max-height:100%;object-fit:contain}"
+    ".marca{position:absolute;width:0;height:0;pointer-events:none}"
+    ".marca::before,.marca::after{content:'';position:absolute;"
+    "background:#f0f;box-shadow:0 0 0 1px #fff}"
+    ".borde-caja{position:absolute;box-sizing:border-box;"
+    "outline:2px dashed #0a0;pointer-events:none}"
+    ".marca::before{left:-10px;top:-1px;width:21px;height:3px}"
+    ".marca::after{left:-1px;top:-10px;width:3px;height:21px}"
+    "figcaption{overflow-wrap:anywhere}"
+    ".caja{width:240px;height:240px}"
+    "</style></head><body><h1>Luna</h1>"
+    '<div class="desplaza"><table class="hoja"><thead><tr><td></td>'
+    + "".join(f'<th scope="col">{b}</th>' for b in BOCAS)
+    + '<th scope="col">ojos cerrados</th></tr></thead><tbody><tr>'
+    '<th scope="row">saluda</th>'
+    + "".join(
+        _celda_fija(
+            f"bocas/{b}.svg", b,
+            "left:1px;top:2px;transform:translate(-50%,-50%) scale(1)",
+        )
+        for b in BOCAS
+    )
+    + _celda_fija("partes/ojos_cerrados.svg", "ojos cerrados", "left:3px;top:4px")
+    + "</tr></tbody></table></div></body></html>\n"
+)
 
 
 class HojaTest(unittest.TestCase):
@@ -460,6 +523,120 @@ class HojaTest(unittest.TestCase):
         self._pose(boca={"x": 100, "y": 200, "escala": 0.5})
         self.hoja()
         self.assertIn('style="left:3px;top:4px"', leer(self.base))
+
+    def test_boca_con_rotacion_y_escala_x_en_todas_las_celdas(self):
+        self._pose(
+            boca={"x": 100, "y": 200, "rotacion": -8, "escala_x": 0.9},
+            reposo="bocas/quieta.svg", parpadea=False,
+        )
+        touch(self.base, "bocas/quieta.svg")
+        with open(os.path.join(self.base, "bocas/A.svg"), "wb") as f:
+            f.write(png(40, 20))
+        self.hoja()
+        html = leer(self.base)
+        estilo = (
+            "left:80.0px;top:190.0px;transform:rotate(-8deg) scale(0.9, 1);"
+            "transform-origin:center"
+        )
+        self.assertIn(f'style="{estilo}" width="40" height="20"', html)
+        # every mouth cell, the reposo column included, is turned
+        self.assertEqual(html.count("rotate(-8deg) scale(0.9, 1)"), 11)
+
+    def test_boca_con_rotacion_sin_tamano_conocido(self):
+        self._pose(boca={"x": 100, "y": 200, "rotacion": -8, "escala_x": 0.9})
+        self.hoja()
+        self.assertIn(
+            "left:100px;top:200px;transform:translate(-50%,-50%)"
+            " rotate(-8deg) scale(0.9, 1)",
+            leer(self.base),
+        )
+
+    def test_boca_con_escala_y_rotacion_combina_ambas(self):
+        self._pose(boca={"x": 100, "y": 200, "escala": 0.5, "rotacion": 10})
+        self.hoja()
+        self.assertIn(
+            "left:100px;top:200px;transform:translate(-50%,-50%)"
+            " rotate(10deg) scale(0.5)",
+            leer(self.base),
+        )
+
+    def test_ojos_cerrados_giran_con_la_rotacion_de_los_ojos(self):
+        self._pose(ojos={"x": 3, "y": 4, "rotacion": -8})
+        self.hoja()
+        self.assertIn(
+            "left:3px;top:4px;transform:translate(-50%,-50%) rotate(-8deg)",
+            leer(self.base),
+        )
+
+    def test_sin_campos_nuevos_la_hoja_no_cambia(self):
+        # HOJA_SIN_CAMPOS_NUEVOS was generated once with the code before
+        # rotacion/escala_x existed.
+        self._pose()
+        path = os.path.join(self.base, "hoja.html")
+        self.assertEqual(self.hoja(), (0, f"Hoja escrita: {path} (11 celdas)\n", ""))
+        self.assertEqual(leer(self.base), HOJA_SIN_CAMPOS_NUEVOS)
+
+    def test_escala_por_escala_x_en_el_limite_no_escribe_inf(self):
+        self._pose(boca={"x": 100, "y": 200, "escala": 1.7, "escala_x": 1e308})
+        self.assertEqual(self.hoja()[0], 0)
+        html = leer(self.base)
+        self.assertIn("scale(1.7e+308, 1.7)", html)
+        self.assertNotIn("inf", html)
+        self.assertNotIn("nan", html)
+
+    def test_escala_por_escala_x_que_desborda_falla_sin_traceback(self):
+        self._pose(boca={"x": 100, "y": 200, "escala": 1.8, "escala_x": 1e308})
+        code, out, err = self.hoja()
+        self.assertEqual((code, out), (1, ""))
+        self.assertEqual(err.splitlines(), [
+            "La escala_x de la boca de la pose saluda debe ser un número"
+            " mayor que 0"
+        ])
+        self.assertFalse(os.path.exists(os.path.join(self.base, "hoja.html")))
+
+    def test_forma_valida_rechaza_escala_por_escala_x_que_desborda(self):
+        from atta_video.hoja import _forma_valida
+        data = self._pose(boca={"x": 1, "y": 2, "escala": 1.7, "escala_x": 1e308})
+        self.assertTrue(_forma_valida(data))
+        for escala, escala_x in ((1.8, 1e308), (2, 10 ** 308), (1e308, 2)):
+            with self.subTest(escala=escala, escala_x=escala_x):
+                d = copy.deepcopy(data)
+                d["poses"][0]["boca"].update(escala=escala, escala_x=escala_x)
+                self.assertFalse(_forma_valida(d))
+
+    def test_escala_x_entera_enorme_falla_sin_traceback(self):
+        self._pose(boca={"x": 100, "y": 200, "escala_x": 10 ** 400})
+        code, out, err = self.hoja()
+        self.assertEqual((code, out), (1, ""))
+        self.assertEqual(err.splitlines(), [
+            "La escala_x de la boca de la pose saluda debe ser un número"
+            " mayor que 0"
+        ])
+        self.assertFalse(os.path.exists(os.path.join(self.base, "hoja.html")))
+
+    def test_forma_valida_rechaza_rotacion_y_escala_x(self):
+        from atta_video.hoja import _forma_valida
+        data = self._pose()
+        casos = (
+            ("boca", "rotacion", (46, -45.0001, "8", True, None,
+                                  float("nan"), float("inf"), 10 ** 5000)),
+            ("boca", "escala_x", (0, -1, "0.9", True, None, float("nan"),
+                                  float("inf"), -(10 ** 5000), 10 ** 5000,
+                                  10 ** 309)),
+            ("ojos", "rotacion", (46, -45.0001, "8", True, None,
+                                  float("nan"), float("inf"), 10 ** 5000)),
+        )
+        for parte, campo, malos in casos:
+            for i, malo in enumerate(malos):
+                with self.subTest(parte=parte, campo=campo, i=i):
+                    d = copy.deepcopy(data)
+                    d["poses"][0][parte][campo] = malo
+                    self.assertFalse(_forma_valida(d))
+        for rot in (-45, 45, 0, -8.5):
+            d = copy.deepcopy(data)
+            d["poses"][0]["boca"].update(rotacion=rot, escala_x=0.9)
+            d["poses"][0]["ojos"]["rotacion"] = rot
+            self.assertTrue(_forma_valida(d))
 
     def test_forma_valida_rechaza_campos_nuevos_mal_tipados(self):
         from atta_video.hoja import _forma_valida
