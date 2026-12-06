@@ -541,6 +541,56 @@ class Feliz(Base):
         for (i, d, _), (j, _, _) in zip(subs, subs[1:]):
             self.assertLessEqual(i + d, j + 1e-9)
 
+    def palabras_cortas(self, textos, dur):
+        """Contiguous words of `dur` seconds; returns the end of the scene (fin + COLA)."""
+        self.escena(1, palabras=[
+            {"palabra": t, "inicio": dur * i, "fin": dur * (i + 1)}
+            for i, t in enumerate(textos)
+        ])
+        code, _, _ = self.armar()
+        self.assertEqual(code, 0)
+        return dur * len(textos) + 0.5
+
+    def assertSubtitulosEnLaEscena(self, textos, fin_escena):
+        subs = self.subs()[:-1]  # the last one is scene 2 ("adiós")
+        self.assertLessEqual(subs[-1][0] + subs[-1][1], fin_escena + 1e-9)
+        self.assertGreaterEqual(self.subs()[-1][0], fin_escena - 1e-9)
+        for (i, d, _), (j, _, _) in zip(subs, subs[1:]):
+            self.assertGreater(d, 0)
+            self.assertLessEqual(i + d, j + 1e-9)
+        vistos = " ".join(re.sub(r"</?span[^>]*>", "", c) for _, _, c in subs)
+        for t in textos:
+            self.assertIn(t, vistos.split())
+
+    def test_subtitulos_palabras_cortas_no_pasan_la_escena(self):
+        for n in (1, 10, 100):
+            with self.subTest(palabras=n):
+                textos = [f"p{i}" for i in range(n)]
+                fin_escena = self.palabras_cortas(textos, 0.03)
+                self.assertSubtitulosEnLaEscena(textos, fin_escena)
+                # The delay does not build up: at most one minimum (0.04 s).
+                subs = self.subs()[:-1]
+                self.assertLessEqual(subs[-1][0] + subs[-1][1], 0.03 * n + 0.04 + 1e-9)
+
+    def test_subtitulos_trozos_cortos_no_pasan_la_escena(self):
+        for n in (1, 10, 100):
+            with self.subTest(trozos=n):
+                textos = [f"p{i}." for i in range(n)]
+                fin_escena = self.palabras_cortas(textos, 0.03)
+                self.assertSubtitulosEnLaEscena(textos, fin_escena)
+                self.assertEqual(self.trozos()[:-1], textos)
+
+    def test_subtitulos_trozos_de_duracion_cero_no_pasan_la_escena(self):
+        textos = [f"p{i}." for i in range(100)]
+        fin_escena = self.palabras_cortas(textos, 0.0)
+        self.assertSubtitulosEnLaEscena(textos, fin_escena)
+        self.assertEqual(self.trozos()[:-1], textos)
+
+    def test_subtitulos_cierre_con_espacio_final(self):
+        self.escena_texto(["Hola. ", "soy"])
+        self.assertEqual(self.trozos(), ["Hola.", "soy", "adiós"])
+        self.assertIn('<span style="color:#FFD400">Hola.</span></div>', self.html())
+
     def test_subtitulos_textos_iguales_son_trozos_distintos(self):
         self.escena_texto(["Sí.", "Sí."])
         self.assertEqual(self.trozos(), ["Sí.", "Sí.", "adiós"])
