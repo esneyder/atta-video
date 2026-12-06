@@ -137,11 +137,14 @@ Genera `videos/demo/index.html` (composición de HyperFrames) con tres capas:
 el personaje (la primera pose de `personaje.json`, con las bocas y los ojos
 cerrados que calcula `animacion.cuadro`), los subtítulos por trozos de frase
 (hasta 28 caracteres, que terminan antes en `.`, `?`, `!` o `:`) y la música.
-Cada palabra se resalta mientras se dice. Cada trozo se ve al menos 0,04 s
-aunque sus palabras duren cero; una palabra que dura menos de 0,04 s dentro
-de un trozo no se resalta sola, y los subtítulos nunca pasan del fin de su
-escena. Hay que ejecutar antes `video voz` y `video bocas`. Las escenas van
-una tras otra y cada una dura hasta el fin de su última palabra más 0,5 s.
+Cada palabra se resalta mientras se dice. Un trozo que dura menos de 0,04 s
+se alarga hasta 0,04 s y retrasa el siguiente, pero ningún subtítulo empieza
+más de 0,04 s después de su palabra; si varios trozos empiezan en el mismo
+instante, solo se ven los que caben en ese margen. Una palabra que dura menos
+de 0,04 s dentro de un trozo no se resalta sola, y los subtítulos nunca pasan
+del fin de su escena. Hay que ejecutar antes `video voz` y `video bocas`. Las
+escenas van una tras otra y cada una dura hasta el fin de su última palabra
+más 0,5 s.
 
 - Imágenes: copia las imágenes del personaje que usa el video (pose, bocas,
   ojos cerrados y reposo) en `videos/demo/personaje/`, y `index.html` las

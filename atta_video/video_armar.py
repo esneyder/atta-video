@@ -35,7 +35,9 @@ from atta_video.video_voz import Fallo, _isdir, _isfile, _leer_config, _ruta
 
 LIMITE_TROZO = 28
 CIERRES = ".?!:"
-MIN_SUBTITULO = 0.04  # seconds: about one frame, so every chunk is visible
+# Seconds: about one frame. A short chunk is stretched to it, and no subtitle
+# starts more than this after its word.
+MIN_SUBTITULO = 0.04
 ACENTO_DEFECTO = "#FFD400"
 ACENTO_RE = re.compile(r"#(?:[0-9A-Fa-f]{3}|[0-9A-Fa-f]{6})", re.ASCII)
 COLA = 0.5
@@ -329,9 +331,10 @@ def _ms(segundos):
 def _piezas(trozo, base, a, b, minimo):
     """[(word, start, end)] in ms covering [a, b) of one chunk.
 
-    Each element lasts until the next word starts. The first word always gets
-    at least `minimo`; a later word whose slot is shorter than `minimo` is
-    absorbed by the previous element, so no delay builds up between words.
+    Each element lasts until the next word starts. The first word gets up to
+    `minimo`, but never delays the second word by more than `minimo`; a later
+    word whose slot is shorter than `minimo` is absorbed by the previous
+    element, so no delay builds up between words.
     """
     piezas = []
     cursor = a
@@ -339,7 +342,7 @@ def _piezas(trozo, base, a, b, minimo):
         fin = _ms(base + trozo[k + 1]["inicio"]) if k + 1 < len(trozo) else b
         fin = min(fin, b)
         if not piezas:
-            fin = min(max(fin, cursor + minimo), b)
+            fin = min(max(fin, cursor + minimo), fin + minimo, b)
             if fin > cursor:
                 piezas.append((p, cursor, fin))
         elif fin - cursor >= minimo and fin > cursor:
@@ -361,17 +364,20 @@ def _capa_subtitulos(escenas, acento):
         limite = _ms(base + esc["vd"])
         inicios = [_ms(base + t[0]["inicio"]) for t in trozos]
         inicios.append(_ms(base + trozos[-1][-1]["fin"]))
-        # Each chunk lasts until the next one starts and at least `minimo`.
-        # A short chunk delays the next one, but every chunk is capped so the
-        # ones still to come fit before the end of the scene: subtitles never
-        # overlap the next scene, and every chunk is shown.
-        minimo = min(_ms(MIN_SUBTITULO), (limite - inicios[0]) // len(trozos))
-        fin_previo = inicios[0]
+        # Each chunk lasts until the next one starts and, when it can, at
+        # least `minimo`. A short chunk delays the next one, but no chunk
+        # starts more than `minimo` after its first word, so the delay never
+        # builds up. Chunks sharing a start with no room left are not shown,
+        # and nothing passes the end of the scene.
+        minimo = _ms(MIN_SUBTITULO)
+        arranques = [inicios[0]]
+        for c in range(1, len(trozos)):
+            empuje = min(arranques[-1] + minimo, inicios[c] + minimo)
+            arranques.append(max(inicios[c], empuje))
+        arranques.append(max(inicios[-1], arranques[-1] + minimo))
+        arranques = [min(t, limite) for t in arranques]
         for c, trozo in enumerate(trozos):
-            quedan = len(trozos) - c
-            a = min(max(inicios[c], fin_previo), limite - quedan * minimo)
-            b = min(max(inicios[c + 1], a + minimo), limite - (quedan - 1) * minimo)
-            fin_previo = b
+            a, b = arranques[c], arranques[c + 1]
             for p, inicio, fin in _piezas(trozo, base, a, b, minimo):
                 texto = " ".join(
                     f'<span style="color:{acento}">{_e(q["palabra"])}</span>'

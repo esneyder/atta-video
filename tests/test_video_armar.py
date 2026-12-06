@@ -600,10 +600,16 @@ class Feliz(Base):
                 self.assertDesfaseAcotado(0.03)
 
     def test_subtitulos_trozos_de_duracion_cero_no_pasan_la_escena(self):
+        # 100 chunks at the same instant cannot all fit in the 0.04 s that the
+        # delay is allowed: the first and the last are shown, none is late by
+        # more than 0.04 s, and nothing passes the end of the scene.
         textos = [f"p{i}." for i in range(100)]
         fin_escena = self.palabras_cortas(textos, 0.0)
-        self.assertSubtitulosEnLaEscena(textos, fin_escena)
-        self.assertEqual(self.trozos()[:-1], textos)
+        subs = self.subs()[:-1]
+        self.assertEqual(self.trozos()[:-1], ["p0.", "p99."])
+        self.assertEqual([(i, d) for i, d, _ in subs], [(0.0, 0.04), (0.04, 0.04)])
+        self.assertLessEqual(subs[-1][0] + subs[-1][1], fin_escena)
+        self.assertDesfaseAcotado(0.0)
 
     def test_subtitulos_cierre_con_espacio_final(self):
         self.escena_texto(["Hola. ", "soy"])
