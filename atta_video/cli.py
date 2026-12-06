@@ -342,7 +342,10 @@ def _build_parser():
         "--grados",
         required=True,
         metavar="N",
-        help="Giro de -90 a 90; negativo gira en sentido antihorario.",
+        help=(
+            "Giro de -90 a 90; negativo gira en sentido antihorario."
+            " Ejemplo: --grados -10 o --grados=-10."
+        ),
     )
     vectorizar_help = (
         "Traza un dibujo PNG o JPG con potrace en un SVG con una capa por color."

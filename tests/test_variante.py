@@ -402,6 +402,7 @@ class VarianteTest(unittest.TestCase):
         for palabra in ("--zona", "--pivote", "--grados", "uso:"):
             self.assertIn(palabra, out)
         self.assertNotIn("usage:", out)
+        self.assertIn("--grados=-10", " ".join(out.split()))
         code, out, err = run(["personaje", "--help"])
         self.assertRegex(" ".join(out.split()), r"<comando> .*\bvariante [A-Z]")
 
