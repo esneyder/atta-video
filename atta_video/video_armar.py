@@ -103,7 +103,8 @@ Formato = namedtuple(
     "nombre ancho alto sufijo subtitulo_abajo subtitulo_letra"
     " subtitulo_lineas trozo_max apoyo_arriba"
     " apoyo_alto_max apoyo_ancho_max separacion lado siempre"
-    " separacion_subtitulo holgura",
+    " separacion_subtitulo holgura derecha",
+    defaults=(False,),
 )
 FORMATOS = {
     "vertical": Formato(
@@ -133,6 +134,9 @@ FORMATOS = {
 }
 VERTICAL = FORMATOS["vertical"]
 AUSENTE = object()
+MENSAJE_LADO = (
+    'lado_personaje de config.json debe ser "izquierda" o "derecha"'
+)
 MENSAJE_FORMATO = (
     'formato de config.json debe ser "vertical", "horizontal" o "cuadrado"'
 )
@@ -195,6 +199,19 @@ def validar_formato(valor=AUSENTE):
     raise FormatoInvalido(MENSAJE_FORMATO)
 
 
+def validar_lado(valor=AUSENTE):
+    """The side of the character for the `lado_personaje` value of config.json.
+
+    Absent means `izquierda`; anything but the two exact strings raises
+    _Error with MENSAJE_LADO.
+    """
+    if valor is AUSENTE:
+        return "izquierda"
+    if isinstance(valor, str) and valor in ("izquierda", "derecha"):
+        return valor
+    raise _Error(MENSAJE_LADO)
+
+
 def _subtitulo_arriba(fmt):
     return (
         fmt.alto - fmt.subtitulo_abajo
@@ -209,12 +226,18 @@ def _libre_abajo(fmt):
 
 
 def _centro_x(fmt):
-    """Centre x of the character zone: the left half in horizontal."""
+    """Centre x of the character zone: the left half in horizontal (the
+    right half with `fmt.derecha`)."""
+    if fmt.lado and fmt.derecha:
+        return fmt.ancho * 3 // 4
     return fmt.ancho // 4 if fmt.lado else fmt.ancho / 2
 
 
 def _centro_apoyo(fmt):
-    """Centre x of the support image: the right half in horizontal."""
+    """Centre x of the support image: the right half in horizontal (the
+    left half with `fmt.derecha`)."""
+    if fmt.lado and fmt.derecha:
+        return fmt.ancho // 4
     return fmt.ancho * 3 // 4 if fmt.lado else fmt.ancho // 2
 
 
@@ -1540,6 +1563,10 @@ def video_armar(carpeta):
     try:
         config = _leer_config(carpeta)
         fmt = FORMATOS[validar_formato(config.get("formato", AUSENTE))]
+        if fmt.lado and validar_lado(
+            config.get("lado_personaje", AUSENTE)
+        ) == "derecha":
+            fmt = fmt._replace(derecha=True)
         acento = _acento(config)
         reemplazos = _correcciones(config)
         movimiento = _movimiento_activo(config)
