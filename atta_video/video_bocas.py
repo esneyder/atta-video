@@ -22,12 +22,33 @@ import json
 import math
 import os
 import re
+import shutil
+import subprocess
 import tempfile
 import unicodedata
 
 from atta_video.personaje import BOCAS, SILENCIO
 from atta_video.video_nuevo import _consejo, _err, _motivo, _mostrar
-from atta_video.video_voz import _isdir, _isfile, _ruta
+from atta_video.video_voz import (
+    Fallo,
+    INSTALAR,
+    TIMEOUT_HERRAMIENTA,
+    _colgado,
+    _isdir,
+    _isfile,
+    _ruta,
+)
+
+MAPA_RHUBARB = {
+    "A": "mbp", "B": "S", "C": "E", "D": "A", "E": "O", "F": "U",
+    "G": "FV", "H": "L", "X": "silencio",
+}
+FALTA_RHUBARB = (
+    "Falta rhubarb: instálalo desde"
+    " https://github.com/DanielSWolf/rhubarb-lip-sync/releases"
+    " (versión 1.14.0) o define ATTA_RHUBARB"
+)
+ERROR_BOCAS = 'bocas de config.json debe ser "texto" o "audio"'
 
 MAPA = {
     "a": "A", "e": "E", "i": "I", "o": "O", "u": "U", "y": "I", "w": "U",
@@ -258,6 +279,125 @@ def _restaurar(carpeta_voz, destino, contenido):
             _quitar(tmp)
 
 
+class CueInvalida(Exception):
+    """A Rhubarb mouth cue that cannot be used."""
+
+
+def buscar_rhubarb(which=shutil.which, env=os.environ, isfile=os.path.isfile):
+    """Path of the rhubarb executable, or None.
+
+    A non-empty ATTA_RHUBARB is the only valid path: it never falls back to PATH.
+    """
+    ruta = env.get("ATTA_RHUBARB")
+    if ruta:
+        try:
+            if isfile(ruta) and os.access(ruta, os.X_OK):
+                return ruta
+        except (ValueError, OSError, TypeError):
+            pass
+        return None
+    return which("rhubarb")
+
+
+def linea_desde_rhubarb(cues):
+    """Build the [[t, boca], ...] timeline from Rhubarb `mouthCues`."""
+    salida = []
+    previo = 0.0
+    for c in cues:
+        if not isinstance(c, dict):
+            raise CueInvalida()
+        valor = c.get("value")
+        if not isinstance(valor, str) or valor not in MAPA_RHUBARB:
+            raise CueInvalida()
+        try:
+            inicio = _numero(c.get("start"))
+        except Invalida:
+            raise CueInvalida() from None
+        if inicio < 0 or inicio < previo:
+            raise CueInvalida()
+        previo = inicio
+        boca = MAPA_RHUBARB[valor]
+        if salida and salida[-1][1] == boca:
+            continue
+        salida.append([inicio, boca])
+    if not salida or salida[0][0] > 0:
+        salida.insert(0, [0.0, SILENCIO])
+    return salida
+
+
+def _correr(argv, nombre):
+    """Run argv and return the finished process; Fallo on timeout or OSError."""
+    try:
+        return subprocess.run(
+            argv, capture_output=True, text=True, errors="replace",
+            timeout=TIMEOUT_HERRAMIENTA, stdin=subprocess.DEVNULL,
+        )
+    except subprocess.TimeoutExpired:
+        raise _colgado(nombre, TIMEOUT_HERRAMIENTA) from None
+    except OSError as exc:
+        raise Fallo(
+            f"no se pudo ejecutar {nombre}: {_motivo(exc)};"
+            " revisa la instalación y vuelve a ejecutar"
+        ) from None
+
+
+def _analizar(rhubarb, ffmpeg, mp3, mostrada):
+    """Run ffmpeg and rhubarb on one scene and return its timeline."""
+    try:
+        tmp = tempfile.mkdtemp(prefix="atta-bocas-")
+    except OSError as exc:
+        raise Fallo(
+            f"No se pudo crear un directorio temporal: {_motivo(exc)};"
+            f" {_consejo(exc)} y vuelve a ejecutar"
+        ) from None
+    try:
+        wav = os.path.join(tmp, "escena.wav")
+        res = _correr(
+            [ffmpeg, "-nostdin", "-y", "-loglevel", "error", "-i", mp3,
+             "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le", wav],
+            "ffmpeg",
+        )
+        if res.returncode != 0:
+            raise Fallo(
+                f"ffmpeg falló (código {res.returncode});"
+                " revisa la instalación y vuelve a ejecutar"
+            )
+        res = _correr(
+            [rhubarb, "-f", "json", "--recognizer", "phonetic", wav], "rhubarb"
+        )
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    invalido = Fallo(
+        f"rhubarb no devolvió bocas válidas para {mostrada}:"
+        " revisa la instalación y vuelve a ejecutar"
+    )
+    if res.returncode != 0:
+        raise invalido
+    try:
+        data = json.loads(res.stdout)
+        cues = data["mouthCues"]
+        if not isinstance(cues, list):
+            raise ValueError
+        return linea_desde_rhubarb(cues)
+    except (ValueError, KeyError, TypeError, RecursionError, CueInvalida):
+        raise invalido from None
+
+
+def _modo_bocas(carpeta):
+    """"texto" or "audio" from config.json; None when the value is invalid."""
+    try:
+        with open(os.path.join(carpeta, "config.json"), "rb") as f:
+            data = json.loads(f.read().decode("utf-8"))
+    except (OSError, ValueError, RecursionError):
+        return "texto"
+    if not isinstance(data, dict) or "bocas" not in data:
+        return "texto"
+    valor = data["bocas"]
+    if isinstance(valor, str) and valor in ("texto", "audio"):
+        return valor
+    return None
+
+
 def video_bocas(carpeta):
     base = carpeta.rstrip("/") or carpeta
     if not _isdir(carpeta):
@@ -265,6 +405,20 @@ def video_bocas(carpeta):
             f"No existe la carpeta de video {_mostrar(carpeta)}. Créala con:"
             " atta-video video nuevo <nombre> --personaje <personaje>"
         )
+    modo = _modo_bocas(carpeta)
+    if modo is None:
+        return _err(ERROR_BOCAS)
+    rhubarb = ffmpeg = None
+    if modo == "audio":
+        rhubarb = buscar_rhubarb(shutil.which, os.environ, os.path.isfile)
+        if rhubarb is None:
+            return _err(FALTA_RHUBARB)
+        ffmpeg = shutil.which("ffmpeg")
+        if ffmpeg is None:
+            return _err(
+                f"Falta ffmpeg: instálalo ({INSTALAR['ffmpeg']})"
+                " y vuelve a ejecutar"
+            )
     falta = f"Falta la voz. Ejecuta: atta-video video voz {_mostrar(carpeta)}"
     carpeta_voz = os.path.join(carpeta, "voz")
     encontradas = descubrir(carpeta_voz) if _isdir(carpeta_voz) else []
@@ -285,7 +439,21 @@ def video_bocas(carpeta):
             )
         if palabras is None:
             return _err(falta)
-        escenas.append((n, {"bocas": linea_de_bocas(palabras)}))
+        if modo == "audio":
+            mp3 = os.path.join(carpeta_voz, f"escena-{n}.mp3")
+            mostrada_mp3 = _ruta(base, "voz", f"escena-{n}.mp3")
+            if not _isfile(mp3):
+                return _err(
+                    f"Falta {mostrada_mp3}. Ejecuta:"
+                    f" atta-video video voz {_mostrar(base)}"
+                )
+            try:
+                linea = _analizar(rhubarb, ffmpeg, mp3, mostrada_mp3)
+            except Fallo as exc:
+                return _err(str(exc))
+        else:
+            linea = linea_de_bocas(palabras)
+        escenas.append((n, {"bocas": linea}))
 
     error = _escribir(carpeta_voz, _ruta(base, "voz"), escenas)
     if error:

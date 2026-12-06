@@ -20,11 +20,13 @@ imprime una línea por dependencia, en este orden: `✓ <nombre>` si está o
 | `hyperframes` | `hyperframes` en el PATH | `npm install -g hyperframes@0.10.11` (paquete oficial, versión fijada) |
 | `voz local` | `say` y la voz Paulina o Mónica en `say -v ?` | Ajustes del Sistema > Accesibilidad > Contenido hablado > Voz del sistema |
 | `ELEVENLABS_API_KEY` | que la variable exista y no esté vacía (opcional) | `export ELEVENLABS_API_KEY=<tu clave>` |
+| `rhubarb` | `rhubarb` en el PATH o el archivo ejecutable de `ATTA_RHUBARB` (opcional; solo para `"bocas": "audio"`) | descarga la versión 1.14.0 desde https://github.com/DanielSWolf/rhubarb-lip-sync/releases y deja `rhubarb` en el PATH o define `ATTA_RHUBARB` |
 
 La última línea es `Todo listo.` y el código de salida 0 cuando están las
 cinco obligatorias; si falta alguna, `Faltan dependencias obligatorias: <n>.`
 y código 1. `ELEVENLABS_API_KEY` es opcional (sin ella se usa la voz local) y
-su valor nunca se muestra: `doctor` solo mira si existe.
+su valor nunca se muestra: `doctor` solo mira si existe. `rhubarb` también es
+opcional: su ausencia no cambia el código de salida.
 
 ### Instalar lo que falta (macOS)
 
@@ -152,6 +154,20 @@ la escena y `boca` es una de `r`, `A`, `E`, `I`, `O`, `U`, `mbp`, `FV`, `L`,
   videos/demo` y termina con código 1. Si algún `escena-N.json` no se puede
   usar, no escribe ningún archivo.
 - Volver a ejecutarlo reemplaza los `.bocas.json` con el mismo resultado.
+- `"bocas": "texto"` en `config.json` (o sin la clave) deduce las bocas del
+  texto, como se describe arriba. Con `"bocas": "audio"` analiza el audio de
+  cada escena (`voz/escena-N.mp3`) con
+  [Rhubarb Lip Sync](https://github.com/DanielSWolf/rhubarb-lip-sync/releases)
+  1.14.0 (`--recognizer phonetic`, sin depender del idioma). `rhubarb` es
+  opcional: se busca en el PATH o en la ruta de `ATTA_RHUBARB` (si está
+  definida, solo vale esa ruta). El modo audio también necesita `ffmpeg`.
+  El archivo tiene el mismo formato y solo las 11 bocas de siempre: A→`mbp`,
+  B→`S`, C→`E`, D→`A`, E→`O`, F→`U`, G→`FV`, H→`L`, X→`silencio`.
+- Errores, todos con código 1 y sin escribir nada: sin `rhubarb`,
+  `Falta rhubarb: instálalo desde
+  https://github.com/DanielSWolf/rhubarb-lip-sync/releases (versión 1.14.0) o
+  define ATTA_RHUBARB`; con otro valor, `bocas de config.json debe ser "texto"
+  o "audio"`.
 
 ## Armar el video
 

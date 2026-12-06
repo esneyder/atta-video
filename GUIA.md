@@ -251,6 +251,7 @@ Consejos: frases cortas, 3 a 6 escenas, unos 10 segundos por escena.
 | `velocidad` | Opcional. El ritmo de la voz de ElevenLabs en este video: un número entre `0.7` (más lenta) y `1.2` (más rápida); `1` es la normal. La voz local la ignora. Si la cambias, repite `voz`, `bocas`, `armar` y `render` |
 | `formato` | Opcional. El tamaño del video: `"vertical"` (por defecto, 1080×1920, sale como `out/<nombre>.mp4`), `"horizontal"` (1920×1080, el personaje a la izquierda, la imagen de apoyo a la derecha y los subtítulos abajo, sale como `out/<nombre>-horizontal.mp4`) o `"cuadrado"` (1080×1080, sale como `out/<nombre>-cuadrado.mp4`). Cualquier otro valor es un error: `formato de config.json debe ser "vertical", "horizontal" o "cuadrado"`. En horizontal y cuadrado cada trozo de subtítulo admite como mucho 28 caracteres: una corrección más larga hace fallar `armar` con un error que nombra la escena. Después de cambiarlo, repite `armar` y `render` |
 | `movimiento` | Opcional. `true` (por defecto) hace que el personaje respire, se balancee y rebote al empezar cada trozo de subtítulo; `false` lo deja quieto, como antes. Cualquier otro valor es un error: usa `true` o `false`, o quita la clave |
+| `bocas` | Opcional. `"texto"` (por defecto) deduce las bocas del texto; `"audio"` las calcula del audio con Rhubarb (`rhubarb` opcional: en el PATH o en `ATTA_RHUBARB`, versión 1.14.0 desde https://github.com/DanielSWolf/rhubarb-lip-sync/releases; necesita también `ffmpeg`). Sin `rhubarb` verás `Falta rhubarb: …`; cualquier otro valor da `bocas de config.json debe ser "texto" o "audio"`. Si la cambias, repite `bocas`, `armar` y `render` |
 | `apertura_por_volumen` | Opcional. `true` (por defecto) abre la boca más o menos según el volumen de la voz de cada escena (entre el 85 % y el 115 % de alto; no afecta a `mbp`, `silencio`, `r` ni al reposo de la pose); `false` deja las bocas como antes. Cualquier otro valor es un error: usa `true` o `false`, o quita la clave |
 | `correcciones` | Opcional. Las palabras que la voz escribe mal, con la palabra mal escrita como clave (una sola palabra, sin espacios) y la corrección como texto, por ejemplo `{"Yata": "Atta"}`. Una clave con espacios no cambia nada. Se aplican al armar el video y no cambian los archivos de `voz/`. Si dos claves coinciden con la misma palabra, gana la más larga. Un valor vacío (`""`) borra la palabra del subtítulo sin mover los tiempos de las demás. En vertical, una corrección de más de 28 caracteres ocupa sola un trozo y puede salir cortada; en horizontal y cuadrado `armar` falla con un error, que se resuelve acortando la corrección o el guion, o usando `"formato": "vertical"` |
 | `escenas` | Opcional. La pose (`"pose"`), el gesto (`"gesto"`, poses que alternan) y la imagen de apoyo (`"imagen"`) de cada escena, por número de escena. Una escena usa `"pose"` o `"gesto"`, no ambos. Las escenas sin entrada usan la primera pose del personaje y no muestran imagen |
@@ -292,6 +293,13 @@ atta-video video bocas videos/demo
 
 Debes ver `Voz: ElevenLabs (…) — 3 escenas` y `Bocas: 3 escenas`. Sin clave de
 ElevenLabs se usa la voz del Mac.
+
+Para que la boca siga el audio y no el texto, pon `"bocas": "audio"` en
+`config.json` e instala `rhubarb` (opcional, versión 1.14.0 desde
+https://github.com/DanielSWolf/rhubarb-lip-sync/releases; déjalo en el PATH o
+define `ATTA_RHUBARB`). Este modo también necesita `ffmpeg`. Si falta
+`rhubarb` verás `Falta rhubarb: …` y no se escribe nada; si `bocas` no es
+`"texto"` ni `"audio"`, verás `bocas de config.json debe ser "texto" o "audio"`.
 
 - Si un nombre se pronuncia mal, escríbelo como se dice en `guion.md` (por
   ejemplo `Áta`) y repite este paso.
