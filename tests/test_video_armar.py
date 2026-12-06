@@ -600,16 +600,43 @@ class Feliz(Base):
                 self.assertDesfaseAcotado(0.03)
 
     def test_subtitulos_trozos_de_duracion_cero_no_pasan_la_escena(self):
-        # 100 chunks at the same instant cannot all fit in the 0.04 s that the
-        # delay is allowed: the first and the last are shown, none is late by
-        # more than 0.04 s, and nothing passes the end of the scene.
+        # Every word stays visible: chunks that would be shown for less than
+        # 0.04 s because the next one starts at the same instant are joined.
         textos = [f"p{i}." for i in range(100)]
         fin_escena = self.palabras_cortas(textos, 0.0)
-        subs = self.subs()[:-1]
-        self.assertEqual(self.trozos()[:-1], ["p0.", "p99."])
-        self.assertEqual([(i, d) for i, d, _ in subs], [(0.0, 0.04), (0.04, 0.04)])
-        self.assertLessEqual(subs[-1][0] + subs[-1][1], fin_escena)
+        self.assertSubtitulosEnLaEscena(textos, fin_escena)
+        self.assertEqual(" ".join(self.trozos()[:-1]), " ".join(textos))
         self.assertDesfaseAcotado(0.0)
+
+    def test_subtitulos_trozos_en_el_mismo_instante_se_unen(self):
+        self.escena(1, palabras=[
+            {"palabra": t, "inicio": 0.1, "fin": 0.1} for t in ("a.", "b.", "c.")
+        ])
+        code, _, _ = self.armar()
+        self.assertEqual(code, 0)
+        self.assertEqual(self.trozos(), ["a.", "b. c.", "adiós"])
+        subs = self.subs()[:-1]
+        self.assertEqual([(i, d) for i, d, _ in subs], [(0.1, 0.04), (0.14, 0.04)])
+
+    def test_subtitulos_trozo_unido_puede_pasar_de_28_caracteres(self):
+        textos = ["a" * 20 + ".", "b" * 20 + ".", "c" * 20 + "."]
+        self.escena(1, palabras=[
+            {"palabra": t, "inicio": 0.1, "fin": 0.1} for t in textos
+        ])
+        self.armar()
+        self.assertEqual(self.trozos()[:-1], [textos[0], textos[1] + " " + textos[2]])
+
+    def test_subtitulos_primera_palabra_de_trozo_retrasado_se_resalta(self):
+        self.escena(1, palabras=[
+            {"palabra": "Hola.", "inicio": 0.1, "fin": 0.1},
+            {"palabra": "soy", "inicio": 0.1, "fin": 0.1},
+            {"palabra": "yo", "inicio": 0.1, "fin": 0.5},
+        ])
+        self.armar()
+        self.assertEqual(self.trozos(), ["Hola.", "soy yo", "adiós"])
+        i, d, c = self.subs()[1]
+        self.assertEqual((i, d), (0.14, 0.36))
+        self.assertTrue(c.startswith('<span style="color:#FFD400">soy</span>'), c)
 
     def test_subtitulos_cierre_con_espacio_final(self):
         self.escena_texto(["Hola. ", "soy"])
