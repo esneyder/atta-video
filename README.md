@@ -143,9 +143,9 @@ dentro de un trozo: esas se ven, pero sin resaltar. Un trozo que dura menos de
 empieza más de 0,04 s después de su palabra. Si un trozo quedaría menos de
 0,04 s en pantalla porque el siguiente empieza en el mismo instante, los dos
 se muestran juntos: ninguna palabra desaparece, y solo en ese caso un trozo
-puede pasar de 28 caracteres. Los subtítulos nunca pasan del fin de su escena. Hay que ejecutar antes `video voz` y `video bocas`. Las
-escenas van una tras otra y cada una dura hasta el fin de su última palabra
-más 0,5 s.
+puede pasar de 28 caracteres. Los subtítulos nunca pasan del fin de su
+escena. Hay que ejecutar antes `video voz` y `video bocas`. Las escenas van
+una tras otra y cada una dura hasta el fin de su última palabra más 0,5 s.
 
 - Imágenes: copia las imágenes del personaje que usa el video (pose, bocas,
   ojos cerrados y reposo) en `videos/demo/personaje/`, y `index.html` las
