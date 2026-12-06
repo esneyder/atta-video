@@ -1,9 +1,10 @@
 # Guía paso a paso: tu video con un personaje que habla
 
-Con `atta-video` haces un video, vertical por defecto (1080×1920, formato de
-redes; también puede ser horizontal o cuadrado, con `formato` en `config.json`), en el que
-un personaje tuyo habla con voz, mueve la boca al ritmo de lo que dice y lleva
-subtítulos por trozos de frase, con la palabra que se dice resaltada. Esta guía
+Con `atta-video` haces un video en el que un personaje tuyo habla con voz,
+mueve la boca al ritmo de lo que dice y lleva subtítulos por trozos de frase,
+con la palabra que se dice resaltada. Por defecto es vertical (1080×1920,
+formato de redes); con `formato` en `config.json` también puede ser
+horizontal o cuadrado. Esta guía
 es para quien no programa: cada paso dice qué escribir en la Terminal y qué
 deberías ver.
 
