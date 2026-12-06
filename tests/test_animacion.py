@@ -294,6 +294,22 @@ class CamposNuevosTest(unittest.TestCase):
                     self.assertIn(texto + " de la pose lado", msg)
                     self.assertIn("corrige personaje.json", msg)
 
+    def test_escala_por_escala_x_debe_caber_en_float(self):
+        p = self.con(boca={"x": 5, "y": 6, "escala": 1.7, "escala_x": 1e308})
+        c = cuadro(p, escena(), 0.1)
+        self.assertEqual((c["escala"], c["escala_x"]), (1.7, 1e308))
+        for escala, escala_x in ((1.8, 1e308), (2, 10 ** 308), (1e308, 2)):
+            with self.subTest(escala=escala, escala_x=escala_x):
+                p = self.con(boca={"x": 5, "y": 6, "escala": escala,
+                                   "escala_x": escala_x})
+                with self.assertRaises(ValueError) as cm:
+                    cuadro(p, escena(), 0.1)
+                self.assertEqual(
+                    str(cm.exception),
+                    "La escala_x de la boca de la pose lado debe ser un número"
+                    " mayor que 0; corrige personaje.json",
+                )
+
     def test_reposo_reemplaza_silencio_y_r(self):
         p = self.con(reposo="bocas/triste-quieta.svg")
         self.assertEqual(cuadro(p, escena(), 0.1)["boca"], "bocas/A.svg")

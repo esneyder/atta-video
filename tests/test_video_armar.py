@@ -458,6 +458,57 @@ class Feliz(Base):
         err = self.assertFalla("personajes/luna/personaje.json")
         self.assertIn("atta-video personaje validar personajes/luna", err)
 
+    def test_escala_por_escala_x_en_el_limite_no_escribe_inf(self):
+        # Pose of unknown size: factor 1, so 1.7 * 1e308 is still finite.
+        self.pj["poses"][0]["boca"] = {"x": 100, "y": 200, "escala": 1.7,
+                                       "escala_x": 1e308}
+        self.guardar_personaje()
+        self.assertEqual(self.armar()[0], 0)
+        bocas = self.estilos("boca")
+        self.assertTrue(bocas)
+        for estilo in bocas:
+            self.assertRegex(estilo, r"scale\(\d{309}\.000, 1\.700\)$")
+            self.assertNotIn("inf", estilo)
+            self.assertNotIn("nan", estilo)
+
+    def test_escala_por_escala_x_que_desborda_falla_con_siguiente_paso(self):
+        self.pj["poses"][0]["boca"] = {"x": 100, "y": 200, "escala": 1.8,
+                                       "escala_x": 1e308}
+        self.guardar_personaje()
+        err = self.assertFalla("personajes/luna/personaje.json")
+        self.assertIn("atta-video personaje validar personajes/luna", err)
+
+    def test_escala_x_que_desborda_con_el_encaje_falla_sin_inf(self):
+        # Valid on its own (1.7e308), but the 2x fit of the pose overflows.
+        png = (
+            b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR"
+            + (540).to_bytes(4, "big") + (960).to_bytes(4, "big")
+            + b"\x08\x06\x00\x00\x00"
+        )
+        with open("personajes/luna/poses/frente.png", "wb") as f:
+            f.write(png)
+        self.pj["poses"][0].update(
+            archivo="poses/frente.png",
+            boca={"x": 100, "y": 200, "escala": 1.7, "escala_x": 1e308},
+        )
+        self.guardar_personaje()
+        err = self.assertFalla("personajes/luna/personaje.json")
+        self.assertIn("atta-video personaje validar personajes/luna", err)
+
+    def test_escala_x_pequena_no_se_redondea_a_cero(self):
+        self._pose_vertical_con(
+            boca={"x": 100, "y": 200, "escala_x": 0.0004},
+            ojos={"x": 300, "y": 400},
+        )
+        bocas = self.estilos("boca")
+        self.assertTrue(bocas)
+        for estilo in bocas:
+            self.assertEqual(
+                estilo,
+                "left:200.000px;top:400.000px;"
+                "transform:translate(-50%,-50%) scale(0.0008, 2.000)",
+            )
+
     def test_rotacion_cero_y_escala_x_uno_no_cambian_el_estilo(self):
         self._pose_vertical_con(
             boca={"x": 100, "y": 200, "rotacion": 0, "escala_x": 1},

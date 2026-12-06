@@ -405,6 +405,24 @@ class PersonajeTest(unittest.TestCase):
                     " número mayor que 0"
                 ])
 
+    def test_escala_por_escala_x_que_no_cabe_en_float_se_rechaza(self):
+        # 1.7e308 is still a finite float; 1.8e308 overflows to inf.
+        data = datos([pose("inclinada")])
+        boca = data["poses"][0]["boca"] = {"x": 7, "y": 9, "escala": 1.7,
+                                           "escala_x": 1e308}
+        crear(self.base, data)
+        self.assertEqual(
+            self.validar(), (0, "Personaje válido: Luna (1 pose, 10 bocas)\n", "")
+        )
+        for escala, escala_x in ((1.8, 1e308), (2, 10 ** 308), (1e308, 2)):
+            with self.subTest(escala=escala, escala_x=escala_x):
+                boca.update(escala=escala, escala_x=escala_x)
+                crear(self.base, data)
+                self.assertEqual(self.errores(), [
+                    "La escala_x de la boca de la pose inclinada debe ser un"
+                    " número mayor que 0"
+                ])
+
     def test_mensajes_nuevos_usan_el_nombre_como_el_error_de_escala(self):
         from atta_video.personaje import _check_pose
         for nombre in ("a\x1b[31m\n", "p" * 5000):
