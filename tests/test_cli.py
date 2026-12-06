@@ -261,6 +261,28 @@ class SpanishOutputTest(unittest.TestCase):
                     self.assertIn("uso:", out)
                     self.assert_spanish(out)
 
+    def test_ayuda_de_formato_en_armar_y_render(self):
+        rutas = ("out/<nombre>.mp4", "out/<nombre>-horizontal.mp4",
+                 "out/<nombre>-cuadrado.mp4")
+        for columns in ("40", "80"):
+            for sub in ("armar", "render"):
+                with self.subTest(sub=sub, columns=columns):
+                    old = os.environ.get("COLUMNS")
+                    os.environ["COLUMNS"] = columns
+                    try:
+                        code, out, err = run(["video", sub, "--help"])
+                    finally:
+                        if old is None:
+                            del os.environ["COLUMNS"]
+                        else:
+                            os.environ["COLUMNS"] = old
+                    self.assertEqual((code, err), (0, ""))
+                    self.assertIn("formato", out)
+                    self.assert_spanish(out)
+                    if sub == "render":
+                        for ruta in rutas:
+                            self.assertIn(ruta, out)
+
     def test_validar_help_sections(self):
         code, out, err = run(["personaje", "validar", "--help"])
         self.assertIn("argumentos:", out)

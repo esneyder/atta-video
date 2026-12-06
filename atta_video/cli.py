@@ -577,7 +577,11 @@ def _build_parser():
     bocas.add_argument(
         "carpeta", help="Carpeta del video, por ejemplo videos/demo."
     )
-    armar_help = "Arma index.html con el personaje, los subtítulos y la música."
+    armar_help = (
+        "Arma index.html con el personaje, los subtítulos y la música. El"
+        ' campo "formato" de config.json elige vertical (por defecto),'
+        " horizontal o cuadrado."
+    )
     armar = video_cmds.add_parser(
         "armar",
         help=armar_help,
@@ -587,7 +591,12 @@ def _build_parser():
     armar.add_argument(
         "carpeta", help="Carpeta del video, por ejemplo videos/demo."
     )
-    render_help = "Exporta out/<nombre>.mp4 en 1080×1920 con audio normalizado."
+    render_help = (
+        "Exporta el mp4 con audio normalizado según el campo \"formato\" de"
+        " config.json: out/<nombre>.mp4 en 1080×1920 (vertical, por defecto),"
+        " out/<nombre>-horizontal.mp4 en 1920×1080 u"
+        " out/<nombre>-cuadrado.mp4 en 1080×1080."
+    )
     render = video_cmds.add_parser(
         "render",
         help=render_help,

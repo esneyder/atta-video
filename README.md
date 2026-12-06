@@ -168,6 +168,12 @@ hasta el fin de su última palabra más 0,5 s.
 - Color de acento: la palabra en curso dentro del trozo usa `"color_acento"`
   de `config.json` (`#RGB` o `#RRGGBB`); si falta, `#FFD400`. Un valor no
   válido es un error.
+- Formato: `"formato"` en `config.json` elige el tamaño del video:
+  `"vertical"` (por defecto, 1080×1920, `out/<nombre>.mp4`), `"horizontal"`
+  (1920×1080, el personaje a la izquierda, la imagen de apoyo a la derecha y
+  los subtítulos abajo, `out/<nombre>-horizontal.mp4`) o `"cuadrado"`
+  (1080×1080, `out/<nombre>-cuadrado.mp4`). Otro valor es un error:
+  `formato de config.json debe ser "vertical", "horizontal" o "cuadrado"`.
 - Movimiento: el personaje respira (su alto varía hasta un 1,5 % cada 3 s),
   se balancea (±1,5° cada 4 s) y rebota 12 px hacia arriba al empezar cada
   trozo de subtítulo. La pose, la boca y los ojos se mueven juntos. Está
@@ -225,17 +231,23 @@ hasta el fin de su última palabra más 0,5 s.
 atta-video video render videos/demo
 ```
 
-Deja `videos/demo/out/demo.mp4` en 1080×1920 con el audio normalizado
+Deja `videos/demo/out/demo.mp4` con el audio normalizado, en 1080×1920
+(o `demo-horizontal.mp4` en 1920×1080 o `demo-cuadrado.mp4` en 1080×1080
+según el campo `formato` de `config.json`; los mp4 de otros formatos no se
+tocan)
 (`loudnorm`, el video se copia sin recodificar). Hay que ejecutar antes
 `video armar`. Pasos, en este orden, y se detiene en el primero que falle:
 
 1. `hyperframes check`.
 2. `hyperframes snapshot`.
 3. `hyperframes render` a un archivo temporal en `out/`; la resolución
-   1080×1920 la fija la composición que arma `video armar`.
+   la fija la composición que arma `video armar` según el formato.
 4. `ffmpeg` normaliza el audio.
-5. `ffprobe` comprueba que mide 1080×1920 y lee la duración.
-6. El resultado reemplaza `out/demo.mp4`.
+5. `ffprobe` comprueba que mide lo que pide el formato (1080×1920,
+   1920×1080 o 1080×1080) y lee la duración.
+6. El resultado reemplaza `out/demo.mp4` (`out/demo-horizontal.mp4` o
+   `out/demo-cuadrado.mp4` con otro formato). Si `formato` no es válido,
+   termina con código 1 antes de ejecutar nada.
 
 - Éxito: `Video listo: videos/demo/out/demo.mp4 (12.4 s)`.
 - Si el video no está armado (no hay `index.html`) muestra `Falta armar el
