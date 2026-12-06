@@ -475,6 +475,36 @@ def _guardar(carpeta_voz, mostrada, n, mp3, datos):
     _quitar(*(copia for copia, _ in apartados))
 
 
+def _leer_pronunciacion(config):
+    """Validated `pronunciacion` map of config.json ({} when absent)."""
+    if "pronunciacion" not in config:
+        return {}
+    mapa = config["pronunciacion"]
+    if not isinstance(mapa, dict):
+        raise Fallo(
+            'pronunciacion de config.json debe ser un objeto:'
+            ' {"palabra": "cómo se dice"}'
+        )
+    for clave, valor in mapa.items():
+        if not isinstance(valor, str):
+            raise Fallo(
+                f"Cada pronunciación de config.json debe ser un texto: {_corto(clave)}"
+            )
+    return {c: v for c, v in mapa.items() if c.strip()}
+
+
+def _pronunciar(texto, mapa):
+    """Replace whole words of `texto` (ignoring case) in a single pass."""
+    if not mapa:
+        return texto
+    claves = sorted(mapa, key=len, reverse=True)
+    patron = re.compile(
+        r"(?<!\w)(?:" + "|".join(f"({re.escape(c)})" for c in claves) + r")(?!\w)",
+        re.IGNORECASE,
+    )
+    return patron.sub(lambda m: mapa[claves[m.lastindex - 1]], texto)
+
+
 def _escena(n, texto, motor, voz, clave, rutas, tmp, carpeta_voz, mostrada):
     mp3 = os.path.join(tmp, f"escena-{n}.mp3")
     if motor == "elevenlabs":
@@ -497,6 +527,7 @@ def video_voz(carpeta):
                 " atta-video video nuevo <nombre> --personaje <personaje>"
             )
         config = _leer_config(carpeta)
+        pronunciacion = _leer_pronunciacion(config)
         escenas = _leer_escenas(carpeta)
         clave = os.environ.get(CLAVE, "")
         if clave:
@@ -531,7 +562,7 @@ def video_voz(carpeta):
     with tempfile.TemporaryDirectory(prefix="atta-voz-") as tmp:
         for n, texto in escenas:
             try:
-                _escena(n, texto, motor, voz, clave, rutas, tmp, carpeta_voz, mostrada)
+                _escena(n, _pronunciar(texto, pronunciacion), motor, voz, clave, rutas, tmp, carpeta_voz, mostrada)
             except Fallo as exc:
                 return _err(f"Escena {n}: {exc}")
             except OSError as exc:
