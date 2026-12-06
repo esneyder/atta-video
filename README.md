@@ -385,12 +385,17 @@ con los mismos campos que la base (`boca`, `ojos`, `caja`…), así que
 `personaje validar` la acepta. Imprime
 `Pose frente-2 creada desde frente (zona girada -10°)`.
 
-- Sirve con poses SVG y PNG. Una base SVG se incluye dentro del SVG nuevo; una
-  base PNG se referencia con `<image>` y no se copia.
+- Sirve con poses SVG y PNG. La base queda dentro del SVG nuevo: una base SVG
+  se incluye tal cual y una base PNG se incrusta como datos (`data:`), sin
+  copiar el archivo a `poses/`. Así la pose se ve en la hoja y en el video,
+  que muestran las poses como imagen y no cargan archivos externos. El SVG
+  nuevo pesa un poco más que el PNG.
 - La zona lleva de 3 a 100 puntos `x,y` (decimales permitidos). Solo gira: no
   mueve ni escala, y no suaviza la unión.
-- El contorno de la zona girada queda dibujado con un trazo rojo (marca
-  visible en el borde).
+- El contorno de la zona girada queda dibujado con un trazo verde discontinuo,
+  como las marcas de la hoja (marca visible en el borde).
+- `personaje.json` se reescribe con sangría de 2 espacios: los datos no
+  cambian, pero el formato del archivo puede cambiar.
 - Si algo falla (pose inexistente, nombre repetido, menos de 3 puntos, grados
   fuera de rango…) sale con código 1 y no escribe nada.
 

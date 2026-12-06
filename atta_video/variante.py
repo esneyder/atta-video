@@ -1,5 +1,6 @@
 """`personaje variante`: a new pose made by rotating a zone of another one."""
 
+import base64
 import copy
 import json
 import math
@@ -8,8 +9,6 @@ import re
 import stat
 import tempfile
 import xml.etree.ElementTree as ET
-from html import escape
-from urllib.parse import quote
 
 from atta_video.ejemplo import nombre_valido
 from atta_video.hoja import _tamano
@@ -21,9 +20,16 @@ MAX_NUMERO = 20
 MAX_GRADOS = 90
 XMLNS = "http://www.w3.org/2000/svg"
 PREFIJO = "atta-variante"
-COLOR_MARCA = "#e0245e"
+# Same mark language as the sheet (hoja.py: dashed green outline).
+COLOR_MARCA = "#0a0"
 
 NUMERO = re.compile(r"[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?", re.ASCII)
+_DECLARACION = re.compile(r"<\?xml.*?\?>|<!DOCTYPE[^>\[]*>|<!--.*?-->", re.S)
+_RAIZ = re.compile(r"<svg\b[^>]*>", re.S)
+_MEDIDAS = re.compile(
+    r"""\s(?:width|height|x|y)\s*=\s*(?:"[^"]*"|'[^']*')""", re.S
+)
+
 ERR_ZONA = (
     "Cada punto de la zona debe ser x,y con números."
     ' Ejemplo: --zona "0,0 10,0 10,10"'
@@ -31,12 +37,6 @@ ERR_ZONA = (
 ERR_PIVOTE = "El pivote debe ser x,y con números. Ejemplo: --pivote 100,100"
 ERR_GRADOS_NUMERO = "Los grados deben ser un número entre -90 y 90"
 ERR_GRADOS_RANGO = "Los grados deben estar entre -90 y 90"
-
-_DECLARACION = re.compile(r"<\?xml.*?\?>|<!DOCTYPE[^>\[]*>|<!--.*?-->", re.S)
-_RAIZ = re.compile(r"<svg\b[^>]*>", re.S)
-_MEDIDAS = re.compile(
-    r"""\s(?:width|height|x|y)\s*=\s*(?:"[^"]*"|'[^']*')""", re.S
-)
 
 
 class VarianteError(Exception):
@@ -143,12 +143,19 @@ def _prefijo(texto):
     return prefijo
 
 
-def _svg_base(ruta, archivo, ancho, alto, nombre):
-    """The base SVG as a nested <svg> of exactly ancho x alto, and its text."""
+def _leer(ruta, archivo, nombre):
     try:
         with open(os.path.join(ruta, archivo), "rb") as f:
-            texto = f.read().decode("utf-8")
-    except (OSError, ValueError):
+            return f.read()
+    except OSError:
+        raise VarianteError(_error_lectura(nombre, archivo)) from None
+
+
+def _svg_base(ruta, archivo, ancho, alto, nombre):
+    """The base SVG as a nested <svg> of exactly ancho x alto."""
+    try:
+        texto = _leer(ruta, archivo, nombre).decode("utf-8")
+    except ValueError:
         raise VarianteError(_error_lectura(nombre, archivo)) from None
     texto = _DECLARACION.sub("", texto).strip()
     raiz = _RAIZ.match(texto)
@@ -159,7 +166,7 @@ def _svg_base(ruta, archivo, ancho, alto, nombre):
     if "viewBox" not in etiqueta:
         extra += f' viewBox="0 0 {_fmt(ancho)} {_fmt(alto)}"'
     etiqueta = etiqueta.replace("<svg", "<svg" + extra, 1)
-    return etiqueta + texto[raiz.end():], texto
+    return etiqueta + texto[raiz.end():]
 
 
 def _error_lectura(nombre, archivo):
@@ -170,22 +177,23 @@ def _error_lectura(nombre, archivo):
 
 
 def _contenido_base(ruta, archivo, ancho, alto, nombre):
-    """Return (markup of the base drawing, text used to pick the id prefix)."""
+    """Markup of the base drawing, with no reference to outside files.
+
+    Poses are shown as <img> in the sheet and the video, and an SVG loaded
+    that way loads no external resource, so a PNG base is embedded as a
+    data: URI instead of being linked.
+    """
     if archivo.lower().endswith(".svg"):
         return _svg_base(ruta, archivo, ancho, alto, nombre)
-    rel = os.path.relpath(
-        os.path.join(ruta, archivo), os.path.join(ruta, "poses")
-    ).replace(os.sep, "/")
-    href = escape(quote(rel), quote=True)
-    imagen = (
-        f'<image href="{href}" x="0" y="0"'
+    datos = base64.b64encode(_leer(ruta, archivo, nombre)).decode("ascii")
+    return (
+        f'<image href="data:image/png;base64,{datos}" x="0" y="0"'
         f' width="{_fmt(ancho)}" height="{_fmt(alto)}"/>'
     )
-    return imagen, ""
 
 
-def _generar_svg(base, texto_base, ancho, alto, zona, pivote, grados):
-    p = _prefijo(texto_base)
+def _generar_svg(base, ancho, alto, zona, pivote, grados):
+    p = _prefijo(base)
     puntos = " ".join(f"{_fmt(x)},{_fmt(y)}" for x, y in zona)
     contorno = "M" + " L".join(f"{_fmt(x)} {_fmt(y)}" for x, y in zona) + " Z"
     w, h = _fmt(ancho), _fmt(alto)
@@ -204,7 +212,7 @@ def _generar_svg(base, texto_base, ancho, alto, zona, pivote, grados):
         f'<g transform="{giro}">\n'
         f'<g clip-path="url(#{p}-dentro)"><use href="#{p}-base"/></g>\n'
         f'<polygon points="{puntos}" fill="none" stroke="{COLOR_MARCA}"'
-        f' stroke-width="{trazo}"/>\n'
+        f' stroke-width="{trazo}" stroke-dasharray="{trazo} {trazo}"/>\n'
         "</g>\n</svg>\n"
     )
     try:
@@ -297,10 +305,8 @@ def crear_variante(personaje, base, nuevo, zona, pivote, grados):
             f" Revisa {_corto(archivo)} y vuelve a ejecutar."
         )
     ancho, alto = tamano
-    contenido, texto_base = _contenido_base(
-        ruta, archivo, ancho, alto, nombre_base
-    )
-    svg = _generar_svg(contenido, texto_base, ancho, alto, puntos, centro, giro)
+    contenido = _contenido_base(ruta, archivo, ancho, alto, nombre_base)
+    svg = _generar_svg(contenido, ancho, alto, puntos, centro, giro)
 
     nueva = copy.deepcopy(pose)
     nueva["nombre"] = nuevo
