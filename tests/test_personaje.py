@@ -1,3 +1,4 @@
+import base64
 import contextlib
 import io
 import json
@@ -1211,7 +1212,14 @@ class EspejoTest(unittest.TestCase):
         self.assertIn('width="1080"', svg)
         self.assertIn('viewBox="0 0 1080 1920"', svg)
         self.assertIn('transform="translate(1080 0) scale(-1 1)"', svg)
-        self.assertIn('href="frente.svg"', svg)
+        with open(os.path.join(self.base, "poses/frente.svg"), "rb") as f:
+            datos_base = f.read()
+        self.assertIn(
+            'href="data:image/svg+xml;base64,'
+            + base64.b64encode(datos_base).decode("ascii") + '"',
+            svg,
+        )
+        self.assertNotIn('href="frente.svg"', svg)
         self.assertEqual(validar_personaje(self.base).errores, [])
         self.assertEqual(run(["personaje", "validar", self.base])[0], 0)
         self.assertEqual(os.listdir(os.path.join(self.base, "poses")).count(".tmp"), 0)
@@ -1235,9 +1243,66 @@ class EspejoTest(unittest.TestCase):
         code, out, err = self.espejo()
         self.assertEqual((code, err), (0, ""))
         svg = open(os.path.join(self.base, "poses/frente-izq.svg")).read()
-        self.assertIn('href="../base.png"', svg)
+        self.assertIn(
+            'href="data:image/png;base64,'
+            + base64.b64encode(_png(1080, 1920)).decode("ascii") + '"',
+            svg,
+        )
+        self.assertNotIn("../base.png", svg)
         self.assertEqual(self.cargar()["poses"][1]["boca"]["x"], 680)
         self.assertEqual(run(["personaje", "validar", self.base])[0], 0)
+
+    def _hrefs(self):
+        import xml.etree.ElementTree as ET
+
+        arbol = ET.parse(os.path.join(self.base, "poses/frente-izq.svg"))
+        res = []
+        for el in arbol.iter():
+            for clave, valor in el.attrib.items():
+                if clave == "href" or clave.endswith("}href"):
+                    res.append(valor)
+        return res
+
+    def test_sin_href_externo(self):
+        for archivo in ("poses/frente.svg", "base.png"):
+            with self.subTest(archivo=archivo):
+                self._tmp.cleanup()
+                self._tmp = tempfile.TemporaryDirectory()
+                self.base = os.path.join(self._tmp.name, "ana")
+                os.makedirs(os.path.join(self.base, "poses"))
+                self.montar(archivo=archivo)
+                self.assertEqual(self.espejo()[0], 0)
+                hrefs = self._hrefs()
+                self.assertTrue(hrefs)
+                for h in hrefs:
+                    self.assertTrue(h.startswith(("data:", "#")), h)
+
+    def test_base_svg_incrustada_byte_a_byte(self):
+        self.montar()
+        self.assertEqual(self.espejo()[0], 0)
+        (href,) = self._hrefs()
+        prefijo = "data:image/svg+xml;base64,"
+        self.assertTrue(href.startswith(prefijo))
+        with open(os.path.join(self.base, "poses/frente.svg"), "rb") as f:
+            self.assertEqual(base64.b64decode(href[len(prefijo):]), f.read())
+        svg = open(os.path.join(self.base, "poses/frente-izq.svg")).read()
+        self.assertIn('width="1080" height="1920"/>', svg)
+        self.assertIn('transform="translate(1080 0) scale(-1 1)"', svg)
+
+    def test_hoja_con_pose_espejada(self):
+        self.montar()
+        self.assertEqual(self.espejo()[0], 0)
+        self.assertEqual(run(["personaje", "hoja", self.base])[0], 0)
+
+    def test_lectura_fallida(self):
+        self.montar()
+        with mock.patch(
+            "atta_video.personaje._leer_base", side_effect=OSError("boom")
+        ):
+            self.error(
+                "No se pudo leer la imagen de la pose frente en ana: revisa el"
+                " archivo y vuelve a ejecutar"
+            )
 
     def test_carpeta_inexistente(self):
         code, out, err = run(["personaje", "espejo", "/no/existe", "a", "b"])

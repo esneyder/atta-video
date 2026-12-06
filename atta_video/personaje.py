@@ -1,5 +1,6 @@
 """Validation of the character folder format (personaje.json + parts)."""
 
+import base64
 import copy
 import errno
 import html
@@ -330,6 +331,11 @@ def _svg_espejo(ancho, alto, href):
     )
 
 
+def _leer_base(ruta):
+    with open(ruta, "rb") as f:
+        return f.read()
+
+
 def espejar_pose(ruta, origen, nueva):
     """Create pose `nueva` as the horizontal mirror of pose `origen`."""
     # video_nuevo imports ejemplo, which imports this module: import late.
@@ -398,9 +404,15 @@ def espejar_pose(ruta, origen, nueva):
     nuevo_json = dict(data)
     nuevo_json["poses"] = poses + [nuevo]
 
-    href = os.path.relpath(
-        os.path.join(ruta, archivo), os.path.join(ruta, "poses")
-    ).replace(os.sep, "/")
+    try:
+        datos = _leer_base(os.path.join(ruta, archivo))
+    except OSError:
+        raise EspejoError(
+            f"No se pudo leer la imagen de la pose {pose} en {nombre}: revisa"
+            " el archivo y vuelve a ejecutar"
+        ) from None
+    mime = "image/png" if archivo.lower().endswith(".png") else "image/svg+xml"
+    href = f"data:{mime};base64,{base64.b64encode(datos).decode('ascii')}"
     svg = _svg_espejo(ancho, alto, href)
     texto = json.dumps(nuevo_json, indent=2, ensure_ascii=False) + "\n"
 
