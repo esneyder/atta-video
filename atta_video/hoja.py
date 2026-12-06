@@ -11,7 +11,7 @@ from html import escape
 
 from atta_video.personaje import (
     BOCAS, FIX, ROTACION_MAXIMA, cabe_en_float, caja_valida,
-    validar_personaje,
+    escala_x_cabe, validar_personaje,
 )
 
 NOMBRE_ARCHIVO = "hoja.html"
@@ -471,6 +471,8 @@ def _giro_valido(boca, ojos):
             not _numero_finito(escala_x)
             or not cabe_en_float(escala_x)
             or escala_x <= 0
+            # Runs after _escala_valida; the cell is drawn at the product.
+            or not escala_x_cabe(boca.get("escala", 1), escala_x)
         ):
             return False
     return _rotacion_valida(boca) and _rotacion_valida(ojos)

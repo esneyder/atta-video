@@ -60,6 +60,8 @@ VOLUMEN_VOZ = 1.0
 VOLUMEN_ALTO = 1.0
 VOLUMEN_BAJO = 0.15
 ANCHO, ALTO = 1080, 1920
+# Mouth x scales (escala * escala_x) below this keep significant digits.
+ESCALA_X_DIMINUTA = 0.01
 IMAGENES = "personaje"
 PREFIJO = IMAGENES + "/"
 DIGITOS_ESCENA = 6
@@ -115,10 +117,22 @@ def _giro(grados):
 
 
 def _escala_boca(escala, escala_x):
-    """Scale arguments: x is narrowed by `escala_x` before the rotation."""
+    """Scale arguments: x is narrowed by `escala_x` before the rotation.
+
+    `escala` already includes the fit of the pose in the frame, so the x
+    scale can overflow even with a valid personaje.json: OverflowError then
+    becomes the usual "personaje.json no sirve" error. An x scale below
+    ESCALA_X_DIMINUTA keeps 3 significant digits instead of 3 decimals,
+    which would round it to 0.000 (invisible mouth) or 0.001.
+    """
     if escala_x == 1:
         return _n(escala)
-    return f"{_n(escala * escala_x)}, {_n(escala)}"
+    ancho = float(escala) * float(escala_x)
+    if not math.isfinite(ancho):
+        raise OverflowError("escala * escala_x no cabe en un float")
+    if ancho < ESCALA_X_DIMINUTA:
+        return f"{format(ancho, '.3g')}, {_n(escala)}"
+    return f"{_n(ancho)}, {_n(escala)}"
 
 
 def _e(texto):

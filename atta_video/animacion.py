@@ -3,7 +3,7 @@
 import math
 
 from atta_video.personaje import (
-    BOCAS, ROTACION_MAXIMA, SILENCIO, cabe_en_float,
+    BOCAS, ROTACION_MAXIMA, SILENCIO, cabe_en_float, escala_x_cabe,
 )
 
 INICIO_PARPADEO = 2.0
@@ -115,10 +115,12 @@ def _rotacion(encontrada, parte, sujeto):
     )
 
 
-def _escala_x(encontrada):
+def _escala_x(encontrada, escala):
+    # The mouth is drawn at escala * escala_x, so the product must fit too.
     return _numero_de_pose(
         encontrada, "boca", "escala_x", 1, "La escala_x de la boca",
-        lambda v: v > 0 and cabe_en_float(v), "debe ser un número mayor que 0",
+        lambda v: v > 0 and cabe_en_float(v) and escala_x_cabe(escala, v),
+        "debe ser un número mayor que 0",
     )
 
 
@@ -243,7 +245,7 @@ def cuadro(personaje, escena, t):
     pose = _buscar_pose(cruda)
     escala = _escala(cruda)
     rotacion = _rotacion(cruda, "boca", "La rotación de la boca")
-    escala_x = _escala_x(cruda)
+    escala_x = _escala_x(cruda, escala)
     ojos_rotacion = _rotacion(cruda, "ojos", "La rotación de los ojos")
     reposo = _reposo(cruda)
     parpadea = _parpadea(cruda)
