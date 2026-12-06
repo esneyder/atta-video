@@ -1,4 +1,5 @@
 import contextlib
+import copy
 import io
 import json
 import os
@@ -460,6 +461,80 @@ class HojaTest(unittest.TestCase):
         self._pose(boca={"x": 100, "y": 200, "escala": 0.5})
         self.hoja()
         self.assertIn('style="left:3px;top:4px"', leer(self.base))
+
+    def test_boca_con_rotacion_y_escala_x_en_todas_las_celdas(self):
+        self._pose(
+            boca={"x": 100, "y": 200, "rotacion": -8, "escala_x": 0.9},
+            reposo="bocas/quieta.svg", parpadea=False,
+        )
+        touch(self.base, "bocas/quieta.svg")
+        with open(os.path.join(self.base, "bocas/A.svg"), "wb") as f:
+            f.write(png(40, 20))
+        self.hoja()
+        html = leer(self.base)
+        estilo = (
+            "left:80.0px;top:190.0px;transform:rotate(-8deg) scale(0.9, 1);"
+            "transform-origin:center"
+        )
+        self.assertIn(f'style="{estilo}" width="40" height="20"', html)
+        # every mouth cell, the reposo column included, is turned
+        self.assertEqual(html.count("rotate(-8deg) scale(0.9, 1)"), 11)
+
+    def test_boca_con_rotacion_sin_tamano_conocido(self):
+        self._pose(boca={"x": 100, "y": 200, "rotacion": -8, "escala_x": 0.9})
+        self.hoja()
+        self.assertIn(
+            "left:100px;top:200px;transform:translate(-50%,-50%)"
+            " rotate(-8deg) scale(0.9, 1)",
+            leer(self.base),
+        )
+
+    def test_boca_con_escala_y_rotacion_combina_ambas(self):
+        self._pose(boca={"x": 100, "y": 200, "escala": 0.5, "rotacion": 10})
+        self.hoja()
+        self.assertIn(
+            "left:100px;top:200px;transform:translate(-50%,-50%)"
+            " rotate(10deg) scale(0.5)",
+            leer(self.base),
+        )
+
+    def test_ojos_cerrados_giran_con_la_rotacion_de_los_ojos(self):
+        self._pose(ojos={"x": 3, "y": 4, "rotacion": -8})
+        self.hoja()
+        self.assertIn(
+            "left:3px;top:4px;transform:translate(-50%,-50%) rotate(-8deg)",
+            leer(self.base),
+        )
+
+    def test_sin_campos_nuevos_la_hoja_no_cambia(self):
+        self._pose()
+        self.hoja()
+        html = leer(self.base)
+        self.assertNotIn("rotate", html.split("</style>")[-1])
+        self.assertIn('style="left:3px;top:4px"', html)
+
+    def test_forma_valida_rechaza_rotacion_y_escala_x(self):
+        from atta_video.hoja import _forma_valida
+        data = self._pose()
+        casos = (
+            ("boca", "rotacion", (46, -45.0001, "8", True, None,
+                                  float("nan"), float("inf"), 10 ** 5000)),
+            ("boca", "escala_x", (0, -1, "0.9", True, None, float("nan"),
+                                  float("inf"), -(10 ** 5000))),
+            ("ojos", "rotacion", (46, -45.0001, "8", True, None,
+                                  float("nan"), float("inf"), 10 ** 5000)),
+        )
+        for parte, campo, malos in casos:
+            for i, malo in enumerate(malos):
+                with self.subTest(parte=parte, campo=campo, i=i):
+                    d = copy.deepcopy(data)
+                    d["poses"][0][parte][campo] = malo
+                    self.assertFalse(_forma_valida(d))
+        for rot in (-45, 45, 0, -8.5):
+            d = copy.deepcopy(data)
+            d["poses"][0]["boca"].update(rotacion=rot, escala_x=0.9)
+            d["poses"][0]["ojos"]["rotacion"] = rot
+            self.assertTrue(_forma_valida(d))
 
     def test_forma_valida_rechaza_campos_nuevos_mal_tipados(self):
         from atta_video.hoja import _forma_valida

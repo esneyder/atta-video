@@ -9,7 +9,9 @@ import tempfile
 from dataclasses import dataclass, field
 from html import escape
 
-from atta_video.personaje import BOCAS, FIX, caja_valida, validar_personaje
+from atta_video.personaje import (
+    BOCAS, FIX, ROTACION_MAXIMA, caja_valida, validar_personaje,
+)
 
 NOMBRE_ARCHIVO = "hoja.html"
 OJOS_CERRADOS = "ojos cerrados"
@@ -148,25 +150,46 @@ def _img(src, alt="", extra=""):
     )
 
 
-def _centrada(punto, escala, natural):
-    """Style and size attributes placing the image's center on `punto`."""
+def _giro(rotacion, escala_x):
+    """CSS functions turning and narrowing an image around its center."""
+    piezas = []
+    if rotacion != 0:
+        piezas.append(f"rotate({_num(rotacion)}deg)")
+    if escala_x != 1:
+        piezas.append(f"scale({_num(escala_x)}, 1)")
+    return " ".join(piezas)
+
+
+def _centrada(punto, escala, natural, rotacion=0, escala_x=1):
+    """Style and size attributes placing the image's center on `punto`.
+
+    `escala` None means no scaling (eyes). `rotacion` and `escala_x` turn and
+    narrow the image around its center; with the defaults nothing is added.
+    """
     x, y = punto["x"], punto["y"]
+    giro = _giro(rotacion, escala_x)
     if natural:
         try:
             ancho, alto = natural
-            if escala != 1:
+            if escala is not None and escala != 1:
                 ancho, alto = ancho * escala, alto * escala
                 dims = f' width="{_num(ancho)}" height="{_num(alto)}"'
             else:
                 dims = _dims(natural)
             estilo = f"left:{_num(x - ancho / 2)}px;top:{_num(y - alto / 2)}px"
+            if giro:
+                estilo += f";transform:{giro};transform-origin:center"
             return estilo, dims
         except OverflowError:
             pass
-    estilo = (
-        f"left:{_num(x)}px;top:{_num(y)}px;"
-        f"transform:translate(-50%,-50%) scale({_num(escala)})"
-    )
+    transformacion = "translate(-50%,-50%)"
+    if rotacion != 0:
+        transformacion += f" rotate({_num(rotacion)}deg)"
+    if escala_x != 1:
+        transformacion += f" scale({_num(escala * escala_x)}, {_num(escala)})"
+    elif escala is not None:
+        transformacion += f" scale({_num(escala)})"
+    estilo = f"left:{_num(x)}px;top:{_num(y)}px;transform:{transformacion}"
     return estilo, ""
 
 
@@ -189,15 +212,18 @@ def _vacia():
     return '<figure class="celda"><div class="caja"></div></figure>'
 
 
-def _celda(pose, etiqueta, parte, punto, tamano, escala, natural, caja, marcas):
-    """One cell; with `escala` the part is centered on `punto` and scaled."""
+def _celda(
+    pose, etiqueta, parte, punto, tamano, escala, natural, caja, marcas,
+    giro=(0, 1),
+):
+    """One cell; with `escala` or a `giro` the part is centered on `punto`."""
     rotulo = f"{pose['nombre']} · {etiqueta}"
     ancho_caja, tam_pose = caja
-    if escala is None:
+    if escala is None and giro == (0, 1):
         estilo = f"left:{_num(punto['x'])}px;top:{_num(punto['y'])}px"
         dims = tamano(parte)
     else:
-        estilo, dims = _centrada(punto, escala, natural(parte))
+        estilo, dims = _centrada(punto, escala, natural(parte), *giro)
     lienzo = _img(pose["archivo"], extra=tamano(pose["archivo"])) + _img(
         parte, rotulo, f' class="encima" style="{estilo}"{dims}'
     )
@@ -229,18 +255,22 @@ def _celda(pose, etiqueta, parte, punto, tamano, escala, natural, caja, marcas):
 
 
 def _partes(pose, data, columna):
-    """(image, point, scale) for a column of `pose`, or None if empty."""
+    """(image, point, scale, turn) for a column of `pose`, or None if empty."""
     escala = pose["boca"].get("escala", 1)
+    giro = (pose["boca"].get("rotacion", 0), pose["boca"].get("escala_x", 1))
     if columna == OJOS_CERRADOS:
         if not pose.get("parpadea", True):
             return None
-        return pose.get("ojos_cerrados", data["ojos_cerrados"]), pose["ojos"], None
+        giro_ojos = (pose["ojos"].get("rotacion", 0), 1)
+        imagen = pose.get("ojos_cerrados", data["ojos_cerrados"])
+        return imagen, pose["ojos"], None, giro_ojos
     if columna == REPOSO:
         if "reposo" not in pose:
             return None
-        return pose["reposo"], pose["boca"], escala
+        return pose["reposo"], pose["boca"], escala, giro
     propias = pose.get("bocas", {})
-    return propias.get(columna, data["bocas"][columna]), pose["boca"], escala
+    imagen = propias.get(columna, data["bocas"][columna])
+    return imagen, pose["boca"], escala, giro
 
 
 def _tabla(ruta, data, poses, marcas):
@@ -277,11 +307,11 @@ def _tabla(ruta, data, poses, marcas):
             if partes is None:
                 tds.append(_vacia())
                 continue
-            parte, punto, escala = partes
+            parte, punto, escala, giro = partes
             tds.append(
                 _celda(
                     pose, columna, parte, punto, tamano, escala, natural,
-                    caja, marcas,
+                    caja, marcas, giro,
                 )
             )
             total += 1
@@ -390,6 +420,7 @@ def _forma_valida(data):
         and _es_punto(p.get("boca"))
         and _es_punto(p.get("ojos"))
         and _escala_valida(p["boca"])
+        and _giro_valido(p["boca"], p["ojos"])
         and ("reposo" not in p or (isinstance(p["reposo"], str) and p["reposo"]))
         and ("parpadea" not in p or isinstance(p["parpadea"], bool))
         and ("ojos_cerrados" not in p or _ruta_valida(p["ojos_cerrados"]))
@@ -418,6 +449,26 @@ def _escala_valida(boca):
     if isinstance(escala, float) and not math.isfinite(escala):
         return False
     return escala > 0
+
+
+def _numero_finito(valor):
+    # Huge ints cannot go through math.isfinite (OverflowError).
+    return _es_numero(valor) and (isinstance(valor, int) or math.isfinite(valor))
+
+
+def _rotacion_valida(punto):
+    if "rotacion" not in punto:
+        return True
+    valor = punto["rotacion"]
+    return _numero_finito(valor) and -ROTACION_MAXIMA <= valor <= ROTACION_MAXIMA
+
+
+def _giro_valido(boca, ojos):
+    if "escala_x" in boca:
+        escala_x = boca["escala_x"]
+        if not _numero_finito(escala_x) or escala_x <= 0:
+            return False
+    return _rotacion_valida(boca) and _rotacion_valida(ojos)
 
 
 def _coordenada_no_finita(poses):
