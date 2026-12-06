@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from decimal import Decimal
 from unittest import mock
 
 from atta_video import video_armar
@@ -454,17 +455,310 @@ class Feliz(Base):
             err = self.assertFalla("color_acento")
             self.assertIn("#RRGGBB", err)
 
+    def subs(self):
+        return [
+            (float(i), float(d), c)
+            for i, d, c in re.findall(
+                r'<div[^>]*data-role="subtitulo"[^>]*data-start="([\d.]+)"'
+                r'[^>]*data-duration="([\d.]+)"[^>]*>(.*?)</div>',
+                self.html())
+        ]
+
+    def subs_crudos(self):
+        return re.findall(
+            r'<div[^>]*data-role="subtitulo"[^>]*data-start="([\d.]+)"'
+            r'[^>]*data-duration="([\d.]+)"[^>]*>(.*?)</div>',
+            self.html())
+
+    def trozos(self):
+        """Plain chunk texts in order; a chunk starts where its first word is active."""
+        salida = []
+        for _, _, c in self.subs():
+            texto = re.sub(r"</?span[^>]*>", "", c)
+            if not salida or c.startswith("<span"):
+                salida.append(texto)
+        return salida
+
+    def escena_texto(self, textos, **extra):
+        self.escena(1, palabras=[
+            {"palabra": t, "inicio": 0.1 * i, "fin": 0.1 * i + 0.09}
+            for i, t in enumerate(textos)
+        ])
+        if extra:
+            self.config(**extra)
+        code, _, _ = self.armar()
+        self.assertEqual(code, 0)
+
+    def test_subtitulos_por_trozos_de_frase(self):
+        self.escena_texto("Hola, soy Atta. Soy una hormiga cortadora de hojas."
+                          .split())
+        self.assertEqual(
+            self.trozos(),
+            ["Hola, soy Atta.", "Soy una hormiga cortadora de", "hojas.", "adiós"])
+        for t in self.trozos():
+            self.assertLessEqual(len(t), 28)
+
+    def test_subtitulos_resaltan_la_palabra_activa(self):
+        palabras = "Hola, soy Atta. Soy una hormiga".split()
+        self.escena_texto(palabras, color_acento="#0af")
+        subs = self.subs()
+        self.assertEqual(len(subs), len(palabras) + 1)
+        for (_, _, c), palabra in zip(subs[:-1], palabras):
+            spans = re.findall(r'<span style="color:#0af">(.*?)</span>', c)
+            self.assertEqual(spans, [palabra])
+            self.assertEqual(c.count("<span"), 1)
+        etiqueta = re.search(
+            r'<div[^>]*data-role="subtitulo"[^>]*>', self.html()).group(0)
+        self.assertNotIn("color:", etiqueta)
+
+    def test_subtitulos_el_trozo_cambia_con_la_primera_palabra(self):
+        self.escena_texto("Hola, soy Atta. Soy una".split())
+        subs = self.subs()[:-1]
+        for (i, d, _), (j, _, _) in zip(subs, subs[1:]):
+            self.assertAlmostEqual(i + d, j, places=6)
+
+    def test_subtitulos_tiempos_redondeados_encajan_exactos(self):
+        self.escena(1, palabras=[
+            {"palabra": "Hola", "inicio": 0.1004, "fin": 0.2},
+            {"palabra": "mundo", "inicio": 0.3016, "fin": 0.5},
+        ])
+        self.armar()
+        (i1, d1, _), (i2, _, _) = self.subs_crudos()[:2]
+        self.assertEqual(Decimal(i1) + Decimal(d1), Decimal(i2))
+
+    def test_subtitulos_palabra_de_duracion_cero_se_ve(self):
+        self.escena(1, palabras=[
+            {"palabra": "Hola.", "inicio": 0.1, "fin": 0.1},
+            {"palabra": "soy", "inicio": 0.1, "fin": 0.5},
+        ])
+        code, _, _ = self.armar()
+        self.assertEqual(code, 0)
+        self.assertEqual(self.trozos(), ["Hola.", "soy", "adiós"])
+        subs = self.subs()
+        self.assertEqual(len(subs), 3)
+        for _, dur, _ in subs:
+            self.assertGreaterEqual(dur, 0.04 - 1e-9)
+        for (i, d, _), (j, _, _) in zip(subs, subs[1:]):
+            self.assertLessEqual(i + d, j + 1e-9)
+
+    def palabras_cortas(self, textos, dur):
+        """Contiguous words of `dur` seconds; returns the end of the scene (fin + COLA)."""
+        self.escena(1, palabras=[
+            {"palabra": t, "inicio": dur * i, "fin": dur * (i + 1)}
+            for i, t in enumerate(textos)
+        ])
+        code, _, _ = self.armar()
+        self.assertEqual(code, 0)
+        return dur * len(textos) + 0.5
+
+    def assertSubtitulosEnLaEscena(self, textos, fin_escena):
+        subs = self.subs()[:-1]  # the last one is scene 2 ("adiós")
+        self.assertLessEqual(subs[-1][0] + subs[-1][1], fin_escena + 1e-9)
+        self.assertGreaterEqual(self.subs()[-1][0], fin_escena - 1e-9)
+        for (i, d, _), (j, _, _) in zip(subs, subs[1:]):
+            self.assertGreater(d, 0)
+            self.assertLessEqual(i + d, j + 1e-9)
+        vistos = " ".join(re.sub(r"</?span[^>]*>", "", c) for _, _, c in subs)
+        for t in textos:
+            self.assertIn(t, vistos.split())
+
+    def activas(self):
+        """[(start, duration, active word)] of the first scene's elements."""
+        return [
+            (i, d, re.search(r'<span style="color:#FFD400">(.*?)</span>', c).group(1))
+            for i, d, c in self.subs()[:-1]
+        ]
+
+    def assertCadaPalabraEnSuTurno(self, textos):
+        """Each word is highlighted once, in order, in a visible element."""
+        activas = self.activas()
+        self.assertEqual([p for _, _, p in activas], textos)
+        for (i, d, _), (j, _, _) in zip(activas, activas[1:]):
+            self.assertGreater(d, 0)
+            self.assertLessEqual(i + d, j + 1e-9)
+            self.assertGreater(j, i)
+        self.assertGreater(activas[-1][1], 0)
+
+    def test_subtitulos_palabra_de_duracion_cero_se_resalta_0_04_s(self):
+        # Feedback-2, test (1).
+        self.escena(1, palabras=[
+            {"palabra": "soy", "inicio": 0.10, "fin": 0.10},
+            {"palabra": "yo", "inicio": 0.10, "fin": 0.50},
+        ])
+        code, _, _ = self.armar()
+        self.assertEqual(code, 0)
+        self.assertEqual(self.activas(), [(0.1, 0.04, "soy"), (0.14, 0.36, "yo")])
+
+    def test_subtitulos_cien_palabras_en_el_mismo_instante(self):
+        # Feedback-2, test (2): a 5 s scene (last word ends at 4.5 + COLA).
+        textos = [f"p{i}" for i in range(100)]
+        palabras = [{"palabra": t, "inicio": 0.0, "fin": 0.0} for t in textos]
+        palabras[-1]["fin"] = 4.5
+        self.escena(1, palabras=palabras)
+        code, _, _ = self.armar()
+        self.assertEqual(code, 0)
+        self.assertCadaPalabraEnSuTurno(textos)
+        i, d, _ = self.activas()[-1]
+        self.assertLess(i + d, 5.0)
+        self.assertGreaterEqual(self.subs()[-1][0], 5.0 - 1e-9)
+        for (i, _, _), (j, _, _) in zip(self.activas(), self.activas()[1:]):
+            self.assertGreaterEqual(j - i, 0.04 - 1e-9)
+
+    def test_subtitulos_palabras_normalizadas_con_sitio_en_la_escena(self):
+        # Words of 0.03 s: each one starts 0.04 s after the previous one and
+        # lasts at least 0.04 s, because the scene has room (10 words, 0.8 s).
+        textos = [f"p{i}" for i in range(10)]
+        self.palabras_cortas(textos, 0.03)
+        self.assertCadaPalabraEnSuTurno(textos)
+        self.assertEqual([(i, d) for i, d, _ in self.activas()],
+                         [(round(0.04 * k, 2), 0.04) for k in range(10)])
+
+    def test_subtitulos_sin_sitio_se_reparten_en_la_escena(self):
+        # 100 words of 0.03 s need 4 s at 0.04 s each, the scene lasts 3.5 s:
+        # the times are spread proportionally up to the end of the scene.
+        textos = [f"p{i}" for i in range(100)]
+        fin_escena = self.palabras_cortas(textos, 0.03)
+        self.assertAlmostEqual(fin_escena, 3.5, places=6)
+        self.assertCadaPalabraEnSuTurno(textos)
+        activas = self.activas()
+        self.assertEqual(activas[0][0], 0.0)
+        i, d, _ = activas[-1]
+        self.assertAlmostEqual(i + d, fin_escena, places=6)
+        self.assertEqual({d for _, d, _ in activas}, {0.035})
+
+    def test_subtitulos_palabras_cortas_no_pasan_la_escena(self):
+        for n in (1, 10, 100):
+            with self.subTest(palabras=n):
+                textos = [f"p{i}" for i in range(n)]
+                fin_escena = self.palabras_cortas(textos, 0.03)
+                self.assertSubtitulosEnLaEscena(textos, fin_escena)
+                self.assertCadaPalabraEnSuTurno(textos)
+
+    def test_subtitulos_trozos_cortos_no_pasan_la_escena(self):
+        for n in (1, 10, 100):
+            with self.subTest(trozos=n):
+                textos = [f"p{i}." for i in range(n)]
+                fin_escena = self.palabras_cortas(textos, 0.03)
+                self.assertSubtitulosEnLaEscena(textos, fin_escena)
+                self.assertEqual(self.trozos()[:-1], textos)
+                self.assertCadaPalabraEnSuTurno(textos)
+
+    def test_subtitulos_trozos_de_duracion_cero_no_pasan_la_escena(self):
+        # Every word stays visible: the times are spread inside the scene, so
+        # no chunk is joined with the next one.
+        textos = [f"p{i}." for i in range(100)]
+        fin_escena = self.palabras_cortas(textos, 0.0)
+        self.assertSubtitulosEnLaEscena(textos, fin_escena)
+        self.assertEqual(self.trozos()[:-1], textos)
+        self.assertCadaPalabraEnSuTurno(textos)
+
+    def test_subtitulos_trozos_en_el_mismo_instante_no_se_unen(self):
+        self.escena(1, palabras=[
+            {"palabra": t, "inicio": 0.1, "fin": 0.1} for t in ("a.", "b.", "c.")
+        ])
+        code, _, _ = self.armar()
+        self.assertEqual(code, 0)
+        self.assertEqual(self.trozos(), ["a.", "b.", "c.", "adiós"])
+        subs = self.subs()[:-1]
+        self.assertEqual([(i, d) for i, d, _ in subs],
+                         [(0.1, 0.04), (0.14, 0.04), (0.18, 0.04)])
+
+    def test_subtitulos_trozos_en_el_mismo_instante_no_pasan_de_28(self):
+        textos = ["a" * 20 + ".", "b" * 20 + ".", "c" * 20 + "."]
+        self.escena(1, palabras=[
+            {"palabra": t, "inicio": 0.1, "fin": 0.1} for t in textos
+        ])
+        self.armar()
+        self.assertEqual(self.trozos()[:-1], textos)
+        for _, _, c in self.subs():
+            self.assertLessEqual(len(re.sub(r"</?span[^>]*>", "", c)), 28)
+
+    def test_subtitulos_palabras_de_trozo_retrasado_se_resaltan(self):
+        self.escena(1, palabras=[
+            {"palabra": "Hola.", "inicio": 0.1, "fin": 0.1},
+            {"palabra": "soy", "inicio": 0.1, "fin": 0.1},
+            {"palabra": "yo", "inicio": 0.1, "fin": 0.5},
+        ])
+        self.armar()
+        self.assertEqual(self.trozos(), ["Hola.", "soy yo", "adiós"])
+        self.assertEqual(self.activas(),
+                         [(0.1, 0.04, "Hola."), (0.14, 0.04, "soy"), (0.18, 0.32, "yo")])
+
+    def test_subtitulos_cierre_con_espacio_final(self):
+        self.escena_texto(["Hola. ", "soy"])
+        self.assertEqual(self.trozos(), ["Hola.", "soy", "adiós"])
+        self.assertIn('<span style="color:#FFD400">Hola.</span></div>', self.html())
+
+    def test_subtitulos_textos_iguales_son_trozos_distintos(self):
+        self.escena_texto(["Sí.", "Sí."])
+        self.assertEqual(self.trozos(), ["Sí.", "Sí.", "adiós"])
+
+    def test_subtitulo_dura_hasta_el_inicio_de_la_siguiente(self):
+        self.escena(1, palabras=[
+            {"palabra": "Hola", "inicio": 0.1, "fin": 0.3},
+            {"palabra": "mundo", "inicio": 0.7, "fin": 1.0},
+        ])
+        self.armar()
+        (i1, d1, _), (i2, d2, _) = self.subs()[:2]
+        self.assertAlmostEqual(i1, 0.1, places=3)
+        self.assertAlmostEqual(d1, 0.6, places=3)
+        self.assertAlmostEqual(i2 + d2, 1.0, places=3)
+
+    def test_subtitulos_limite_de_28_caracteres(self):
+        self.escena_texto(["a" * 28, "b"])
+        self.assertEqual(self.trozos(), ["a" * 28, "b"] + ["adiós"])
+        self.escena_texto(["a" * 28])
+        self.assertEqual(self.trozos(), ["a" * 28] + ["adiós"])
+        self.escena_texto(["a" * 13, "b" * 14, "c"])
+        self.assertEqual(self.trozos(),
+                         ["a" * 13 + " " + "b" * 14, "c", "adiós"])
+        self.escena_texto(["a" * 13, "b" * 15])
+        self.assertEqual(self.trozos(), ["a" * 13, "b" * 15, "adiós"])
+
+    def test_subtitulos_palabra_larga_ocupa_su_trozo(self):
+        self.escena_texto(["Hola", "a" * 40, "mundo"])
+        self.assertEqual(self.trozos(), ["Hola", "a" * 40, "mundo"] + ["adiós"])
+        self.assertIn("a" * 40, self.html())
+
+    def test_subtitulos_los_dos_puntos_cierran_el_trozo(self):
+        self.escena_texto(["Lista:", "uno"])
+        self.assertEqual(self.trozos(), ["Lista:", "uno"] + ["adiós"])
+
+    def test_subtitulos_no_cruzan_escenas(self):
+        self.escena(1, palabras=[{"palabra": "Hola", "inicio": 0.1, "fin": 0.5}])
+        self.escena(2, palabras=[{"palabra": "mundo", "inicio": 0.1, "fin": 0.5}])
+        self.armar()
+        self.assertEqual(self.trozos(), ["Hola", "mundo"])
+
+    def test_subtitulos_palabras_vacias_no_cuentan(self):
+        self.escena_texto(["Hola", "", "  ", "mundo"])
+        self.assertEqual(len(self.subs()), 3)
+        self.assertEqual(self.trozos(), ["Hola mundo"] + ["adiós"])
+
+    def test_subtitulos_escena_sin_palabras(self):
+        self.escena(1, palabras=[])
+        code, _, _ = self.armar()
+        self.assertEqual(code, 0)
+        self.assertEqual(self.trozos(), ["adiós"])
+        self.assertEqual(len(re.findall(r'data-role="voz"', self.html())), 2)
+
+    def test_subtitulos_ids_unicos(self):
+        self.escena_texto("Hola, soy Atta. Soy una hormiga".split())
+        ids = re.findall(r'<(?:div|img|audio)[^>]*\bid="([^"]+)"[^>]*data-start',
+                         self.html())
+        self.assertGreater(len(ids), 5)
+        self.assertEqual(len(ids), len(set(ids)))
+
     def test_subtitulos_una_palabra_a_la_vez(self):
         self.armar()
-        html = self.html()
-        subs = re.findall(
-            r'<div[^>]*data-role="subtitulo"[^>]*data-start="([\d.]+)"'
-            r'[^>]*data-duration="([\d.]+)"[^>]*>(.*?)</div>', html)
-        self.assertEqual([s[2] for s in subs].count("Hola"), 1)
+        subs = self.subs()
+        activas = [c for _, _, c in subs
+                   if '<span style="color:#FFD400">Hola</span>' in c]
+        self.assertEqual(len(activas), 1)
         previo = 0.0
         for inicio, dur, _ in subs:
-            self.assertGreaterEqual(float(inicio), previo - 1e-9)
-            previo = float(inicio) + float(dur)
+            self.assertGreaterEqual(inicio, previo - 1e-9)
+            previo = inicio + dur
 
     def test_escape_de_subtitulos(self):
         peligrosas = ['<script>alert(1)</script>', '"&\'', "</script>", "a<b>c"]

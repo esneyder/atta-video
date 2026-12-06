@@ -4,8 +4,9 @@ Joins three layers into `videos/<nombre>/index.html`:
 
 - character: the pose of the character plus the mouth and closed-eyes images
   that `animacion.cuadro` returns at every mouth change and blink;
-- subtitles: one word at a time, in the accent colour (`color_acento` in
-  `config.json`, `#RGB` or `#RRGGBB`, default `#FFD400`);
+- subtitles: phrase chunks of up to 28 characters, with the spoken word in the
+  accent colour (`color_acento` in `config.json`, `#RGB` or `#RRGGBB`,
+  default `#FFD400`);
 - music: `musica.*` of the video folder, lowered while the voice speaks.
 
 Scenes play one after another; each lasts the end of its last word plus a
@@ -39,6 +40,11 @@ from atta_video.video_voz import (
     _ruta,
 )
 
+LIMITE_TROZO = 28
+CIERRES = ".?!:"
+# Seconds: about one frame. Each word starts at least this after the previous
+# one and is highlighted at least this long, when the scene has room for it.
+MIN_SUBTITULO = 0.04
 ACENTO_DEFECTO = "#FFD400"
 ACENTO_RE = re.compile(r"#(?:[0-9A-Fa-f]{3}|[0-9A-Fa-f]{6})", re.ASCII)
 COLA = 0.5
@@ -451,20 +457,86 @@ def _etiqueta_img(atributos, inicio, fin, pista):
     )
 
 
+def _trozos(palabras):
+    """Group non-empty words into chunks of at most LIMITE_TROZO characters.
+
+    Each word is stripped of surrounding spaces, so «Hola. » closes its chunk
+    and the chunk text has single spaces between words.
+    """
+    trozos = []
+    actual = []
+    for p in palabras:
+        texto = p["palabra"].strip()
+        if not texto:
+            continue
+        p = dict(p, palabra=texto)
+        if actual and len(" ".join(q["palabra"] for q in actual + [p])) > LIMITE_TROZO:
+            trozos.append(actual)
+            actual = []
+        actual.append(p)
+        if texto[-1] in CIERRES:
+            trozos.append(actual)
+            actual = []
+    if actual:
+        trozos.append(actual)
+    return trozos
+
+
+def _ms(segundos):
+    """Seconds to whole milliseconds: times are rounded once, then chained."""
+    return round(segundos * 1000)
+
+
+def _normalizar(palabras, base, limite):
+    """The words of one scene with the ms "a"-"b" during which each one is active.
+
+    Each word starts at least MIN_SUBTITULO after the previous one and is
+    active until the next one starts; the last one until its own end, and at
+    least MIN_SUBTITULO. When those times do not fit before `limite` (the end
+    of the scene, in ms), they are scaled proportionally from the first
+    word's start so the last one ends at `limite`.
+    """
+    minimo = _ms(MIN_SUBTITULO)
+    marcas = []
+    for p in palabras:
+        t = _ms(base + p["inicio"])
+        marcas.append(max(t, marcas[-1] + minimo) if marcas else t)
+    if not marcas:
+        return []
+    marcas.append(max(_ms(base + palabras[-1]["fin"]), marcas[-1] + minimo))
+    primera, ultima = marcas[0], marcas[-1]
+    if ultima > limite:
+        marcas = [
+            primera + (t - primera) * (limite - primera) // (ultima - primera)
+            for t in marcas
+        ]
+    return [
+        dict(p, a=marcas[k], b=marcas[k + 1]) for k, p in enumerate(palabras)
+    ]
+
+
 def _capa_subtitulos(escenas, acento):
     lineas = []
     for esc in escenas:
-        for p in esc["palabras"]:
-            inicio = esc["inicio"] + p["inicio"]
-            fin = esc["inicio"] + p["fin"]
-            if fin - inicio < 0.001:
-                continue
-            lineas.append(
-                '    <div id="{id}" class="clip subtitulo" data-role="subtitulo"'
-                f' data-start="{_n(inicio)}" data-duration="{_n(fin - inicio)}"'
-                f' data-track-index="3" style="color:{acento}">'
-                f"{_e(p['palabra'])}</div>"
-            )
+        base = esc["inicio"]
+        validas = [p for p in esc["palabras"] if p["palabra"].strip()]
+        palabras = _normalizar(validas, base, _ms(base + esc["vd"]))
+        for trozo in _trozos(palabras):
+            for p in trozo:
+                if p["b"] <= p["a"]:
+                    continue
+                texto = " ".join(
+                    f'<span style="color:{acento}">{_e(q["palabra"])}</span>'
+                    if q is p
+                    else _e(q["palabra"])
+                    for q in trozo
+                )
+                lineas.append(
+                    '    <div id="{id}" class="clip subtitulo" data-role="subtitulo"'
+                    f' data-start="{_n(p["a"] / 1000)}"'
+                    f' data-duration="{_n((p["b"] - p["a"]) / 1000)}"'
+                    f' data-track-index="3">{texto}</div>'
+                )
     return lineas
 
 

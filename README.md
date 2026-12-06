@@ -141,16 +141,25 @@ atta-video video armar videos/demo
 
 Genera `videos/demo/index.html` (composición de HyperFrames) con tres capas:
 el personaje (la primera pose de `personaje.json`, con las bocas y los ojos
-cerrados que calcula `animacion.cuadro`), los subtítulos palabra por palabra y
-la música. Hay que ejecutar antes `video voz` y `video bocas`. Las escenas van
-una tras otra y cada una dura hasta el fin de su última palabra más 0,5 s.
+cerrados que calcula `animacion.cuadro`), los subtítulos por trozos de frase
+(hasta 28 caracteres, que terminan antes en `.`, `?`, `!` o `:`) y la música.
+Cada palabra se resalta mientras se dice, hasta que empieza la siguiente.
+Antes de armar los subtítulos se ajustan los tiempos de cada escena: cada
+palabra empieza al menos 0,04 s después de la anterior y se resalta al menos
+0,04 s. Si en la escena no caben, los tiempos se reparten de forma
+proporcional desde la primera palabra hasta el fin de la escena, así que
+pueden quedar por debajo de 0,04 s. Los subtítulos nunca pasan del fin de su
+escena, y los archivos de `voz/` no cambian. Hay que ejecutar antes
+`video voz` y `video bocas`. Las escenas van una tras otra y cada una dura
+hasta el fin de su última palabra más 0,5 s.
 
 - Imágenes: copia las imágenes del personaje que usa el video (pose, bocas,
   ojos cerrados y reposo) en `videos/demo/personaje/`, y `index.html` las
   usa con rutas `personaje/...`. HyperFrames no acepta rutas fuera de la
   carpeta del video. Volver a armar reemplaza esa copia.
-- Color de acento: la palabra en curso usa `"color_acento"` de `config.json`
-  (`#RGB` o `#RRGGBB`); si falta, `#FFD400`. Un valor no válido es un error.
+- Color de acento: la palabra en curso dentro del trozo usa `"color_acento"`
+  de `config.json` (`#RGB` o `#RRGGBB`); si falta, `#FFD400`. Un valor no
+  válido es un error.
 - Música: si hay `videos/demo/musica.*` (varios: el primero por orden
   alfabético), suena con volumen 1.0 y baja a 0.15 mientras habla la voz. Sin
   ese archivo el video se arma sin música.
