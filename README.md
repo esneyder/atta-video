@@ -422,8 +422,9 @@ al final de `poses` en `personaje.json` e imprime `Pose frente-izq creada como
 espejo de frente`. En la pose nueva, `boca.x`, `ojos.x` y `caja.x` se
 recalculan como espejo sobre el ancho de la imagen (en una imagen de 1080 px,
 `boca.x` 400 pasa a 680) y los demás campos se copian; el resultado pasa
-`personaje validar`. El SVG nuevo referencia la imagen de origen (SVG o PNG), no
-la convierte. Las bocas y los ojos cerrados se copian sin invertir. Si la pose
+`personaje validar`. El SVG nuevo incrusta la imagen de origen (SVG o PNG) como
+`data:`, sin convertirla, así que no depende de ningún archivo externo y se ve
+en `personaje hoja` y `video armar`. Las bocas y los ojos cerrados se copian sin invertir. Si la pose
 origen no existe (`No existe la pose frente en ana`) o la nueva ya existe
 (`Ya existe la pose frente-izq en ana`), termina con código 1 y no cambia nada.
 
