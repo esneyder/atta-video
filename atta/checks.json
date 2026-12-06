@@ -1,7 +1,20 @@
 {
-  "_comment": "Placeholder de Atta: sin checks el Filtro siempre falla. Agrega los checks reales del proyecto en orden (ver docstring de atta/spine/gate.py). Ejemplo: {\"name\": \"tests\", \"run\": \"python -m unittest\", \"shell\": {\"windows\": \"pwsh\", \"default\": \"bash\"}}. Un check lento puede llevar \"when\": \"risk>=medium\": con riesgo efectivo bajo el Filtro lo saltea (merge-checks siempre corre todo).",
+  "_comment": "Placeholder de Atta: sin checks el Filtro siempre falla. Agrega los checks reales del proyecto en orden (ver docstring de atta/spine/gate.py). Ejemplo: {\"name\": \"tests\", \"run\": \"python -m unittest\", \"shell\": {\"windows\": \"pwsh\", \"default\": \"bash\"}}. Un check lento puede llevar \"when\": \"risk>=medium\": con riesgo efectivo bajo el Filtro lo saltea (merge-checks siempre corre todo). deps crea un venv por worktree fuera del repo (Homebrew Python bloquea pip global, PEP 668) e instala solo las dependencias de pyproject.toml (sin pip install -e, que deja atta_video.egg-info en el worktree y el Filtro lo ve como cambios sin commitear); tests corre con ese venv.",
   "checks": [
-    {"name": "tests", "run": "python -m unittest discover -s tests -t ."}
+    {
+      "name": "deps",
+      "run": "V=\"${TMPDIR:-/tmp}/atta-video-venv-${PWD##*/}\" && { [ -x \"$V/bin/python\" ] || python -m venv \"$V\"; } && \"$V/bin/python\" -c 'import tomllib; print(\"\\n\".join(tomllib.load(open(\"pyproject.toml\", \"rb\"))[\"project\"].get(\"dependencies\", [])))' > \"$V/requisitos.txt\" && { [ ! -s \"$V/requisitos.txt\" ] || \"$V/bin/python\" -m pip install -q --disable-pip-version-check -r \"$V/requisitos.txt\"; }",
+      "shell": {
+        "default": "bash"
+      }
+    },
+    {
+      "name": "tests",
+      "run": "\"${TMPDIR:-/tmp}/atta-video-venv-${PWD##*/}/bin/python\" -m unittest discover -s tests -t .",
+      "shell": {
+        "default": "bash"
+      }
+    }
   ],
   "timeout_s": 900
 }
