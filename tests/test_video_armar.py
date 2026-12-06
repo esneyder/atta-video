@@ -562,15 +562,77 @@ class Feliz(Base):
         for t in textos:
             self.assertIn(t, vistos.split())
 
+    def activas(self):
+        """[(start, duration, active word)] of the first scene's elements."""
+        return [
+            (i, d, re.search(r'<span style="color:#FFD400">(.*?)</span>', c).group(1))
+            for i, d, c in self.subs()[:-1]
+        ]
+
+    def assertCadaPalabraEnSuTurno(self, textos):
+        """Each word is highlighted once, in order, in a visible element."""
+        activas = self.activas()
+        self.assertEqual([p for _, _, p in activas], textos)
+        for (i, d, _), (j, _, _) in zip(activas, activas[1:]):
+            self.assertGreater(d, 0)
+            self.assertLessEqual(i + d, j + 1e-9)
+            self.assertGreater(j, i)
+        self.assertGreater(activas[-1][1], 0)
+
+    def test_subtitulos_palabra_de_duracion_cero_se_resalta_0_04_s(self):
+        # Feedback-2, test (1).
+        self.escena(1, palabras=[
+            {"palabra": "soy", "inicio": 0.10, "fin": 0.10},
+            {"palabra": "yo", "inicio": 0.10, "fin": 0.50},
+        ])
+        code, _, _ = self.armar()
+        self.assertEqual(code, 0)
+        self.assertEqual(self.activas(), [(0.1, 0.04, "soy"), (0.14, 0.36, "yo")])
+
+    def test_subtitulos_cien_palabras_en_el_mismo_instante(self):
+        # Feedback-2, test (2): a 5 s scene (last word ends at 4.5 + COLA).
+        textos = [f"p{i}" for i in range(100)]
+        palabras = [{"palabra": t, "inicio": 0.0, "fin": 0.0} for t in textos]
+        palabras[-1]["fin"] = 4.5
+        self.escena(1, palabras=palabras)
+        code, _, _ = self.armar()
+        self.assertEqual(code, 0)
+        self.assertCadaPalabraEnSuTurno(textos)
+        i, d, _ = self.activas()[-1]
+        self.assertLess(i + d, 5.0)
+        self.assertGreaterEqual(self.subs()[-1][0], 5.0 - 1e-9)
+        for (i, _, _), (j, _, _) in zip(self.activas(), self.activas()[1:]):
+            self.assertGreaterEqual(j - i, 0.04 - 1e-9)
+
+    def test_subtitulos_palabras_normalizadas_con_sitio_en_la_escena(self):
+        # Words of 0.03 s: each one starts 0.04 s after the previous one and
+        # lasts at least 0.04 s, because the scene has room (10 words, 0.8 s).
+        textos = [f"p{i}" for i in range(10)]
+        self.palabras_cortas(textos, 0.03)
+        self.assertCadaPalabraEnSuTurno(textos)
+        self.assertEqual([(i, d) for i, d, _ in self.activas()],
+                         [(round(0.04 * k, 2), 0.04) for k in range(10)])
+
+    def test_subtitulos_sin_sitio_se_reparten_en_la_escena(self):
+        # 100 words of 0.03 s need 4 s at 0.04 s each, the scene lasts 3.5 s:
+        # the times are spread proportionally up to the end of the scene.
+        textos = [f"p{i}" for i in range(100)]
+        fin_escena = self.palabras_cortas(textos, 0.03)
+        self.assertAlmostEqual(fin_escena, 3.5, places=6)
+        self.assertCadaPalabraEnSuTurno(textos)
+        activas = self.activas()
+        self.assertEqual(activas[0][0], 0.0)
+        i, d, _ = activas[-1]
+        self.assertAlmostEqual(i + d, fin_escena, places=6)
+        self.assertEqual({d for _, d, _ in activas}, {0.035})
+
     def test_subtitulos_palabras_cortas_no_pasan_la_escena(self):
         for n in (1, 10, 100):
             with self.subTest(palabras=n):
                 textos = [f"p{i}" for i in range(n)]
                 fin_escena = self.palabras_cortas(textos, 0.03)
                 self.assertSubtitulosEnLaEscena(textos, fin_escena)
-                # The delay does not build up: at most one minimum (0.04 s).
-                subs = self.subs()[:-1]
-                self.assertLessEqual(subs[-1][0] + subs[-1][1], 0.03 * n + 0.04 + 1e-9)
+                self.assertCadaPalabraEnSuTurno(textos)
 
     def test_subtitulos_trozos_cortos_no_pasan_la_escena(self):
         for n in (1, 10, 100):
@@ -579,54 +641,39 @@ class Feliz(Base):
                 fin_escena = self.palabras_cortas(textos, 0.03)
                 self.assertSubtitulosEnLaEscena(textos, fin_escena)
                 self.assertEqual(self.trozos()[:-1], textos)
-
-    def assertDesfaseAcotado(self, dur):
-        """Every element starts at most MIN_SUBTITULO after its active word."""
-        for i, _, c in self.subs()[:-1]:
-            activa = re.search(r"<span[^>]*>(.*?)</span>", c).group(1)
-            nominal = dur * int(activa.strip(".")[1:])
-            self.assertLessEqual(abs(i - nominal), 0.04 + 1e-9, activa)
-
-    def test_subtitulos_el_desfase_no_crece_con_los_trozos(self):
-        for n in (1, 10, 100):
-            with self.subTest(trozos=n):
-                self.palabras_cortas([f"p{i}." for i in range(n)], 0.03)
-                self.assertDesfaseAcotado(0.03)
-
-    def test_subtitulos_el_desfase_no_crece_con_las_palabras(self):
-        for n in (1, 10, 100):
-            with self.subTest(palabras=n):
-                self.palabras_cortas([f"p{i}" for i in range(n)], 0.03)
-                self.assertDesfaseAcotado(0.03)
+                self.assertCadaPalabraEnSuTurno(textos)
 
     def test_subtitulos_trozos_de_duracion_cero_no_pasan_la_escena(self):
-        # Every word stays visible: chunks that would be shown for less than
-        # 0.04 s because the next one starts at the same instant are joined.
+        # Every word stays visible: the times are spread inside the scene, so
+        # no chunk is joined with the next one.
         textos = [f"p{i}." for i in range(100)]
         fin_escena = self.palabras_cortas(textos, 0.0)
         self.assertSubtitulosEnLaEscena(textos, fin_escena)
-        self.assertEqual(" ".join(self.trozos()[:-1]), " ".join(textos))
-        self.assertDesfaseAcotado(0.0)
+        self.assertEqual(self.trozos()[:-1], textos)
+        self.assertCadaPalabraEnSuTurno(textos)
 
-    def test_subtitulos_trozos_en_el_mismo_instante_se_unen(self):
+    def test_subtitulos_trozos_en_el_mismo_instante_no_se_unen(self):
         self.escena(1, palabras=[
             {"palabra": t, "inicio": 0.1, "fin": 0.1} for t in ("a.", "b.", "c.")
         ])
         code, _, _ = self.armar()
         self.assertEqual(code, 0)
-        self.assertEqual(self.trozos(), ["a.", "b. c.", "adiós"])
+        self.assertEqual(self.trozos(), ["a.", "b.", "c.", "adiós"])
         subs = self.subs()[:-1]
-        self.assertEqual([(i, d) for i, d, _ in subs], [(0.1, 0.04), (0.14, 0.04)])
+        self.assertEqual([(i, d) for i, d, _ in subs],
+                         [(0.1, 0.04), (0.14, 0.04), (0.18, 0.04)])
 
-    def test_subtitulos_trozo_unido_puede_pasar_de_28_caracteres(self):
+    def test_subtitulos_trozos_en_el_mismo_instante_no_pasan_de_28(self):
         textos = ["a" * 20 + ".", "b" * 20 + ".", "c" * 20 + "."]
         self.escena(1, palabras=[
             {"palabra": t, "inicio": 0.1, "fin": 0.1} for t in textos
         ])
         self.armar()
-        self.assertEqual(self.trozos()[:-1], [textos[0], textos[1] + " " + textos[2]])
+        self.assertEqual(self.trozos()[:-1], textos)
+        for _, _, c in self.subs():
+            self.assertLessEqual(len(re.sub(r"</?span[^>]*>", "", c)), 28)
 
-    def test_subtitulos_primera_palabra_de_trozo_retrasado_se_resalta(self):
+    def test_subtitulos_palabras_de_trozo_retrasado_se_resaltan(self):
         self.escena(1, palabras=[
             {"palabra": "Hola.", "inicio": 0.1, "fin": 0.1},
             {"palabra": "soy", "inicio": 0.1, "fin": 0.1},
@@ -634,9 +681,8 @@ class Feliz(Base):
         ])
         self.armar()
         self.assertEqual(self.trozos(), ["Hola.", "soy yo", "adiós"])
-        i, d, c = self.subs()[1]
-        self.assertEqual((i, d), (0.14, 0.36))
-        self.assertTrue(c.startswith('<span style="color:#FFD400">soy</span>'), c)
+        self.assertEqual(self.activas(),
+                         [(0.1, 0.04, "Hola."), (0.14, 0.04, "soy"), (0.18, 0.32, "yo")])
 
     def test_subtitulos_cierre_con_espacio_final(self):
         self.escena_texto(["Hola. ", "soy"])
