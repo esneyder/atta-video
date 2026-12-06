@@ -5,6 +5,7 @@ import math
 import os
 import re
 import stat
+import subprocess
 import tempfile
 import unittest
 from unittest import mock
@@ -23,6 +24,11 @@ def run(argv):
         except SystemExit as exc:
             code = exc.code
     return code, out.getvalue(), err.getvalue()
+
+
+def bytes_de(ruta):
+    with open(ruta, "rb") as f:
+        return f.read()
 
 
 def palabra(texto, inicio, fin):
@@ -434,6 +440,446 @@ class ComandoTest(Base):
         self.assertEqual(code, 1)
         self.assertNotIn("Traceback", err)
         self.assertTrue(re.search(r"escena-1\.json", err))
+
+
+FALTA_RHUBARB = (
+    "Falta rhubarb: instálalo desde"
+    " https://github.com/DanielSWolf/rhubarb-lip-sync/releases"
+    " (versión 1.14.0) o define ATTA_RHUBARB"
+)
+BOCAS_ERROR = 'bocas de config.json debe ser "texto" o "audio"'
+EQUIVALENCIA = {
+    "A": "mbp", "B": "S", "C": "E", "D": "A", "E": "O", "F": "U",
+    "G": "FV", "H": "L", "X": "silencio",
+}
+
+
+def cue(start, value):
+    return {"start": start, "end": start + 0.1, "value": value}
+
+
+def completado(code=0, stdout="", stderr=""):
+    return subprocess.CompletedProcess([], code, stdout=stdout, stderr=stderr)
+
+
+class FalsoRhubarb:
+    """Replace subprocess.run: ffmpeg and rhubarb fakes, calls recorded."""
+
+    def __init__(self, cues=None, rhubarb=None, ffmpeg=None):
+        self.cues = cues if cues is not None else [cue(0.0, "X"), cue(0.5, "D")]
+        self.rhubarb = rhubarb
+        self.ffmpeg = ffmpeg
+        self.calls = []
+
+    def __call__(self, argv, **kwargs):
+        self.calls.append((list(argv), kwargs))
+        if os.path.basename(argv[0]) == "ffmpeg":
+            if self.ffmpeg is not None:
+                return self._dar(self.ffmpeg, argv)
+            return completado()
+        if self.rhubarb is not None:
+            return self._dar(self.rhubarb, argv)
+        return completado(stdout=json.dumps({"mouthCues": self.cues}))
+
+    def _dar(self, valor, argv):
+        if isinstance(valor, BaseException):
+            raise valor
+        if callable(valor):
+            return valor(argv)
+        return valor
+
+    def rhubarb_calls(self):
+        return [c for c in self.calls if os.path.basename(c[0][0]) != "ffmpeg"]
+
+    def ffmpeg_calls(self):
+        return [c for c in self.calls if os.path.basename(c[0][0]) == "ffmpeg"]
+
+
+class ConfigBocas(Base):
+    def config(self, contenido):
+        with open(os.path.join(self.carpeta, "config.json"), "w", encoding="utf-8") as f:
+            f.write(contenido)
+
+    def mp3(self, n):
+        with open(os.path.join(self.voz, f"escena-{n}.mp3"), "wb") as f:
+            f.write(b"mp3")
+
+    def audio(self, n=1, **kw):
+        self.escena(n, [palabra("hola", 0.0, 1.0)])
+        self.mp3(n)
+
+    def ejecutar(self, falso=None, which=None, env=None):
+        falso = falso or FalsoRhubarb()
+        if which is None:
+            which = lambda nombre: f"/bin/{nombre}"
+        entorno = {} if env is None else env
+        with mock.patch("atta_video.video_bocas.subprocess.run", falso), \
+                mock.patch("atta_video.video_bocas.shutil.which", which), \
+                mock.patch.dict(os.environ, entorno), \
+                mock.patch("atta_video.video_bocas.os.access", return_value=True):
+            res = run(["video", "bocas", self.carpeta])
+        return res, falso
+
+    def sin_archivos_nuevos(self, antes):
+        self.assertEqual(sorted(os.listdir(self.voz)), antes)
+
+
+class ModoTest(ConfigBocas):
+    def test_text_modes_are_identical(self):
+        self.escena(1, [palabra("hola", 0.0, 1.0)])
+        run(["video", "bocas", self.carpeta])
+        base = bytes_de(os.path.join(self.voz, "escena-1.bocas.json"))
+        for contenido in (None, "{}", '{"bocas": "texto"}', "no json", "[1]"):
+            with self.subTest(contenido=contenido):
+                for f in self.bocas():
+                    os.unlink(os.path.join(self.voz, f))
+                if contenido is not None:
+                    self.config(contenido)
+                falso = FalsoRhubarb()
+                (code, out, err), falso = self.ejecutar(falso)
+                self.assertEqual((code, err), (0, ""))
+                self.assertEqual(out, "Bocas: 1 escena\n")
+                self.assertEqual(falso.calls, [])
+                self.assertEqual(
+                    bytes_de(os.path.join(self.voz, "escena-1.bocas.json")),
+                    base,
+                )
+
+    def test_invalid_values(self):
+        self.audio()
+        antes = sorted(os.listdir(self.voz))
+        for valor in ('"Audio"', "null", "1", '""', "true", '["audio"]'):
+            with self.subTest(valor=valor):
+                self.config('{"bocas": %s}' % valor)
+                (code, out, err), falso = self.ejecutar()
+                self.assertEqual(code, 1)
+                self.assertEqual(out, "")
+                self.assertEqual(err, BOCAS_ERROR + "\n")
+                self.sin_archivos_nuevos(antes)
+                self.assertEqual(falso.calls, [])
+
+    def test_audio_mode_is_used(self):
+        self.audio()
+        self.config('{"bocas": "audio"}')
+        (code, out, err), falso = self.ejecutar()
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(len(falso.rhubarb_calls()), 1)
+
+
+class BuscarRhubarbTest(unittest.TestCase):
+    def test_env_valid(self):
+        with mock.patch("atta_video.video_bocas.os.access", return_value=True):
+            ruta = video_bocas.buscar_rhubarb(
+                which=lambda n: "/path/rhubarb",
+                env={"ATTA_RHUBARB": "/x/rh"},
+                isfile=lambda p: p == "/x/rh",
+            )
+        self.assertEqual(ruta, "/x/rh")
+
+    def test_env_missing_file_does_not_fall_back(self):
+        ruta = video_bocas.buscar_rhubarb(
+            which=lambda n: "/path/rhubarb",
+            env={"ATTA_RHUBARB": "/x/rh"},
+            isfile=lambda p: False,
+        )
+        self.assertIsNone(ruta)
+
+    def test_env_not_executable(self):
+        with mock.patch("atta_video.video_bocas.os.access", return_value=False):
+            ruta = video_bocas.buscar_rhubarb(
+                which=lambda n: "/path/rhubarb",
+                env={"ATTA_RHUBARB": "/x/rh"},
+                isfile=lambda p: True,
+            )
+        self.assertIsNone(ruta)
+
+    def test_env_real_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ruta = os.path.join(tmp, "rhubarb")
+            open(ruta, "w").close()
+            os.chmod(ruta, 0o644)
+            self.assertIsNone(video_bocas.buscar_rhubarb(
+                which=lambda n: None, env={"ATTA_RHUBARB": ruta}))
+            os.chmod(ruta, 0o755)
+            self.assertEqual(video_bocas.buscar_rhubarb(
+                which=lambda n: None, env={"ATTA_RHUBARB": ruta}), ruta)
+
+    def test_path_used_when_env_unset_or_empty(self):
+        for env in ({}, {"ATTA_RHUBARB": ""}):
+            with self.subTest(env=env):
+                seen = []
+
+                def which(nombre):
+                    seen.append(nombre)
+                    return "/usr/bin/rhubarb"
+
+                self.assertEqual(
+                    video_bocas.buscar_rhubarb(which=which, env=env),
+                    "/usr/bin/rhubarb",
+                )
+                self.assertEqual(seen, ["rhubarb"])
+
+    def test_nothing_found(self):
+        self.assertIsNone(video_bocas.buscar_rhubarb(which=lambda n: None, env={}))
+
+
+class LineaRhubarbTest(unittest.TestCase):
+    def test_full_equivalence(self):
+        for letra, boca in EQUIVALENCIA.items():
+            with self.subTest(letra=letra):
+                self.assertEqual(video_bocas.MAPA_RHUBARB[letra], boca)
+        self.assertEqual(set(video_bocas.MAPA_RHUBARB), set(EQUIVALENCIA))
+        cues = [cue(float(i), v) for i, v in enumerate("XABCDEFGH")]
+        res = video_bocas.linea_desde_rhubarb(cues)
+        self.assertEqual(
+            res,
+            [[float(i), EQUIVALENCIA[v]] for i, v in enumerate("XABCDEFGH")],
+        )
+        self.assertTrue(all(b in BOCAS or b == SILENCIO for _, b in res))
+        _validar_linea(res, set(BOCAS) | {SILENCIO})
+
+    def test_merge_repeats_keeps_first(self):
+        res = video_bocas.linea_desde_rhubarb(
+            [cue(0, "X"), cue(0.2, "X"), cue(0.4, "A"), cue(0.6, "A"), cue(0.8, "X")]
+        )
+        self.assertEqual(res, [[0.0, "silencio"], [0.4, "mbp"], [0.8, "silencio"]])
+
+    def test_prepends_silence(self):
+        res = video_bocas.linea_desde_rhubarb([cue(0.3, "D")])
+        self.assertEqual(res, [[0.0, "silencio"], [0.3, "A"]])
+        self.assertIsInstance(res[0][0], float)
+
+    def test_empty(self):
+        self.assertEqual(video_bocas.linea_desde_rhubarb([]), [[0.0, "silencio"]])
+
+    def test_invalid_cues(self):
+        malas = [
+            ["x"], [None], [{"start": 0.0, "value": "Z"}],
+            [{"start": 0.0, "value": "a"}], [{"start": 0.0}],
+            [{"start": "0", "value": "A"}], [{"start": True, "value": "A"}],
+            [{"start": float("nan"), "value": "A"}],
+            [{"start": float("inf"), "value": "A"}],
+            [{"start": -0.1, "value": "A"}],
+            [cue(1.0, "A"), cue(0.5, "B")],
+            [{"value": "A"}],
+        ]
+        for cues in malas:
+            with self.subTest(cues=cues):
+                with self.assertRaises(video_bocas.CueInvalida):
+                    video_bocas.linea_desde_rhubarb(cues)
+
+    def test_equal_starts_allowed(self):
+        res = video_bocas.linea_desde_rhubarb([cue(0, "A"), cue(0, "B")])
+        self.assertEqual(res, [[0.0, "mbp"], [0.0, "S"]])
+
+
+class ModoAudioTest(ConfigBocas):
+    def setUp(self):
+        super().setUp()
+        self.config('{"bocas": "audio"}')
+
+    def test_exact_output(self):
+        self.audio(1)
+        falso = FalsoRhubarb(cues=[cue(0.0, "X"), cue(0.5, "D"), cue(0.9, "X")])
+        (code, out, err), falso = self.ejecutar(falso)
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(out, "Bocas: 1 escena\n")
+        self.assertEqual(
+            self.leer(1),
+            {"bocas": [[0.0, "silencio"], [0.5, "A"], [0.9, "silencio"]]},
+        )
+        crudo = bytes_de(os.path.join(self.voz, "escena-1.bocas.json")).decode("utf-8")
+        self.assertEqual(
+            crudo,
+            json.dumps(self.leer(1), ensure_ascii=False, indent=2) + "\n",
+        )
+        for _, boca in self.leer(1)["bocas"]:
+            self.assertTrue(boca in BOCAS or boca == SILENCIO)
+
+    def test_commands(self):
+        self.audio(1)
+        (code, out, err), falso = self.ejecutar(env={"ATTA_RHUBARB": ""})
+        self.assertEqual(code, 0)
+        (ff, kw1), = falso.ffmpeg_calls()
+        (rh, kw2), = falso.rhubarb_calls()
+        mp3 = os.path.join(self.voz, "escena-1.mp3")
+        wav = ff[-1]
+        self.assertEqual(
+            ff,
+            ["/bin/ffmpeg", "-nostdin", "-y", "-loglevel", "error", "-i", mp3,
+             "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le", wav],
+        )
+        self.assertTrue(wav.endswith(".wav"))
+        self.assertEqual(
+            rh, ["/bin/rhubarb", "-f", "json", "--recognizer", "phonetic", wav]
+        )
+        for kw in (kw1, kw2):
+            self.assertEqual(kw["timeout"], 300)
+            self.assertIs(kw["stdin"], subprocess.DEVNULL)
+            self.assertTrue(kw["capture_output"])
+        self.assertFalse(os.path.exists(os.path.dirname(wav)))
+
+    def test_atta_rhubarb_used(self):
+        self.audio(1)
+        ruta = os.path.join(self._tmp.name, "mi-rhubarb")
+        with open(ruta, "w") as f:
+            f.write("#!/bin/sh\n")
+        os.chmod(ruta, 0o755)
+        (code, out, err), falso = self.ejecutar(
+            env={"ATTA_RHUBARB": ruta},
+            which=lambda n: None if n == "rhubarb" else f"/bin/{n}",
+        )
+        self.assertEqual(code, 0)
+        self.assertEqual(falso.rhubarb_calls()[0][0][0], ruta)
+
+    def test_missing_rhubarb(self):
+        self.audio(1)
+        antes = sorted(os.listdir(self.voz))
+        (code, out, err), falso = self.ejecutar(
+            which=lambda n: None if n == "rhubarb" else f"/bin/{n}"
+        )
+        self.assertEqual((code, out, err), (1, "", FALTA_RHUBARB + "\n"))
+        self.sin_archivos_nuevos(antes)
+        self.assertEqual(falso.calls, [])
+        self.assertEqual(self.bocas(), [])
+
+    def test_env_nonexistent_does_not_fall_back(self):
+        self.audio(1)
+        with mock.patch("atta_video.video_bocas.os.access", return_value=True):
+            pass
+        falso = FalsoRhubarb()
+        with mock.patch("atta_video.video_bocas.subprocess.run", falso), \
+                mock.patch("atta_video.video_bocas.shutil.which",
+                           lambda n: f"/bin/{n}"), \
+                mock.patch.dict(os.environ, {"ATTA_RHUBARB": "/no/existe/rhubarb"}):
+            code, out, err = run(["video", "bocas", self.carpeta])
+        self.assertEqual((code, out, err), (1, "", FALTA_RHUBARB + "\n"))
+        self.assertEqual(falso.calls, [])
+        self.assertEqual(self.bocas(), [])
+        self.assertFalse([f for f in os.listdir(self.voz) if f.endswith(".tmp")])
+
+    def test_missing_ffmpeg(self):
+        self.audio(1)
+        (code, out, err), falso = self.ejecutar(
+            which=lambda n: None if n == "ffmpeg" else f"/bin/{n}"
+        )
+        self.assertEqual(code, 1)
+        self.assertEqual(
+            err, "Falta ffmpeg: instálalo (brew install ffmpeg) y vuelve a ejecutar\n"
+        )
+        self.assertEqual(falso.calls, [])
+        self.assertEqual(self.bocas(), [])
+
+    def test_missing_mp3(self):
+        self.escena(1, [palabra("hola", 0.0, 1.0)])
+        antes = sorted(os.listdir(self.voz))
+        (code, out, err), falso = self.ejecutar()
+        self.assertEqual(code, 1)
+        self.assertEqual(
+            err,
+            f"Falta {self.carpeta}/voz/escena-1.mp3. Ejecuta:"
+            f" atta-video video voz {self.carpeta}\n",
+        )
+        self.sin_archivos_nuevos(antes)
+
+    def test_missing_voice(self):
+        (code, out, err), _ = self.ejecutar()
+        self.assertEqual(code, 1)
+        self.assertEqual(
+            err, f"Falta la voz. Ejecuta: atta-video video voz {self.carpeta}\n"
+        )
+
+    def test_failure_in_scene_2_leaves_previous_files(self):
+        for n in (1, 2, 3):
+            self.audio(n)
+        previos = {}
+        for n in (1, 2, 3):
+            ruta = os.path.join(self.voz, f"escena-{n}.bocas.json")
+            with open(ruta, "w") as f:
+                f.write(f'{{"bocas": [[0.0, "silencio"]], "x": {n}}}')
+            previos[ruta] = bytes_de(ruta)
+        llamadas = []
+
+        def rhubarb(argv):
+            llamadas.append(argv)
+            if len(llamadas) == 2:
+                return completado(code=1)
+            return completado(stdout=json.dumps({"mouthCues": [cue(0, "A")]}))
+
+        (code, out, err), falso = self.ejecutar(FalsoRhubarb(rhubarb=rhubarb))
+        self.assertEqual(code, 1)
+        self.assertEqual(
+            err,
+            "rhubarb no devolvió bocas válidas para"
+            f" {self.carpeta}/voz/escena-2.mp3:"
+            " revisa la instalación y vuelve a ejecutar\n",
+        )
+        for ruta, contenido in previos.items():
+            self.assertEqual(bytes_de(ruta), contenido)
+        self.assertFalse([f for f in os.listdir(self.voz) if f.endswith(".tmp")])
+
+    def test_invalid_rhubarb_outputs(self):
+        self.audio(1)
+        salidas = [
+            completado(stdout="no json"),
+            completado(stdout="{}"),
+            completado(stdout='{"mouthCues": 3}'),
+            completado(stdout='{"mouthCues": [{"start": 0, "value": "Z"}]}'),
+            completado(stdout="[]"),
+        ]
+        for salida in salidas:
+            with self.subTest(salida=salida.stdout):
+                (code, out, err), _ = self.ejecutar(FalsoRhubarb(rhubarb=salida))
+                self.assertEqual(code, 1)
+                self.assertIn("rhubarb no devolvió bocas válidas para", err)
+                self.assertEqual(self.bocas(), [])
+
+    def test_ffmpeg_failure(self):
+        self.audio(1)
+        (code, out, err), _ = self.ejecutar(FalsoRhubarb(ffmpeg=completado(code=3)))
+        self.assertEqual(code, 1)
+        self.assertEqual(
+            err,
+            "ffmpeg falló (código 3); revisa la instalación y vuelve a ejecutar\n",
+        )
+        self.assertEqual(self.bocas(), [])
+
+    def test_timeout(self):
+        self.audio(1)
+        exc = subprocess.TimeoutExpired(["rhubarb"], 300)
+        (code, out, err), _ = self.ejecutar(FalsoRhubarb(rhubarb=exc))
+        self.assertEqual(code, 1)
+        self.assertEqual(
+            err,
+            "rhubarb no terminó en 300 s; revisa la instalación y vuelve a ejecutar\n",
+        )
+        self.assertEqual(self.bocas(), [])
+
+    def test_oserror(self):
+        self.audio(1)
+        exc = OSError(8, "Exec format error")
+        (code, out, err), _ = self.ejecutar(FalsoRhubarb(rhubarb=exc))
+        self.assertEqual(code, 1)
+        self.assertEqual(
+            err,
+            "no se pudo ejecutar rhubarb: Exec format error;"
+            " revisa la instalación y vuelve a ejecutar\n",
+        )
+        self.assertEqual(self.bocas(), [])
+
+    def test_temp_dir_removed_on_error(self):
+        self.audio(1)
+        vistos = []
+
+        def rhubarb(argv):
+            vistos.append(os.path.dirname(argv[-1]))
+            return completado(code=1)
+
+        (code, out, err), _ = self.ejecutar(FalsoRhubarb(rhubarb=rhubarb))
+        self.assertEqual(code, 1)
+        self.assertTrue(vistos)
+        for d in vistos:
+            self.assertFalse(os.path.exists(d))
 
 
 if __name__ == "__main__":

@@ -1,4 +1,4 @@
-"""`video render`: export the final 1080x1920 mp4 of an assembled video.
+"""`video render`: export the final mp4 of an assembled video.
 
 Pipeline, stopping at the first stage that fails:
 
@@ -7,8 +7,11 @@ Pipeline, stopping at the first stage that fails:
 3. `hyperframes render` to a temporary file inside `out/`; the resolution comes
    from the composition (`data-width`/`data-height`), never from CLI flags
 4. `ffmpeg` with `loudnorm` (video copied, not re-encoded) to a second temporary
-5. `ffprobe` verifies 1080x1920 and reads the duration
-6. `os.replace` moves the result to `out/<nombre>.mp4`
+5. `ffprobe` verifies the size of the format (`formato` in `config.json`:
+   1080x1920 vertical by default, 1920x1080 horizontal, 1080x1080 cuadrado)
+   and reads the duration
+6. `os.replace` moves the result to `out/<nombre><sufijo>.mp4` (`-horizontal`,
+   `-cuadrado`, nothing for vertical)
 
 Temporaries are always removed, and a previous mp4 is never touched on error.
 The `hyperframes` subcommands and flags live in the constants below; they were
@@ -23,11 +26,13 @@ import shutil
 import subprocess
 
 from atta_video.doctor import INSTALAR_HYPERFRAMES
+from atta_video.video_armar import (
+    AUSENTE, FORMATOS, FormatoInvalido, validar_formato,
+)
 from atta_video.video_nuevo import _consejo, _corto, _err, _motivo, _mostrar
 from atta_video.video_voz import INSTALAR, _isdir, _isfile
 
-ANCHO = 1080
-ALTO = 1920
+VERTICAL = FORMATOS["vertical"]
 HYPERFRAMES_CHECK = ("hyperframes", "check")
 HYPERFRAMES_SNAPSHOT = ("hyperframes", "snapshot")
 HYPERFRAMES_RENDER = ("hyperframes", "render")
@@ -97,8 +102,32 @@ def _motivo_es(exc):
     return MOTIVOS.get(exc.errno) or _motivo(exc)
 
 
-def _medir(ruta):
-    """Return the duration in seconds after checking the video is 1080x1920."""
+def _formato(carpeta):
+    """The format of `config.json`; `vertical` when it can't say otherwise.
+
+    Render never validates the rest of the config: a missing or unreadable
+    file, or one that is not a JSON object, is the vertical format. An invalid
+    `formato` raises `Fallo`.
+    """
+    ruta = os.path.join(carpeta, "config.json")
+    try:
+        if not _isfile(ruta):
+            return VERTICAL
+        with open(ruta, encoding="utf-8") as f:
+            config = json.load(f)
+    except (OSError, ValueError, RecursionError):
+        return VERTICAL
+    if not isinstance(config, dict):
+        return VERTICAL
+    try:
+        return FORMATOS[validar_formato(config.get("formato", AUSENTE))]
+    except FormatoInvalido as exc:
+        raise Fallo(str(exc)) from None
+
+
+def _medir(ruta, fmt=VERTICAL):
+    """Return the duration in seconds after checking the video has the size
+    of the format."""
     argv = [
         "ffprobe", "-v", "error", "-select_streams", "v:0",
         "-show_entries", "stream=width,height:format=duration",
@@ -118,11 +147,12 @@ def _medir(ruta):
         raise malo from None
     if not math.isfinite(duracion) or duracion < 0:
         raise malo
-    if (ancho, alto) != (ANCHO, ALTO):
+    if (ancho, alto) != (fmt.ancho, fmt.alto):
         raise Fallo(
             f"El video exportado mide {_corto(str(ancho))}×{_corto(str(alto))}"
-            f" y se esperaba {ANCHO}×{ALTO}; no se publicó el mp4."
-            " Revisa la composición y vuelve a ejecutar"
+            f" y se esperaba {fmt.ancho}×{fmt.alto} por el formato"
+            f" {fmt.nombre} de config.json; no se publicó el mp4. Ejecuta de"
+            " nuevo atta-video video armar y luego atta-video video render"
         )
     return duracion
 
@@ -135,7 +165,7 @@ def _quitar(*rutas):
             pass
 
 
-def _exportar(carpeta, nombre, mostrada):
+def _exportar(carpeta, nombre, mostrada, fmt=VERTICAL):
     salida = os.path.join(carpeta, "out")
     try:
         os.makedirs(salida, exist_ok=True)
@@ -147,7 +177,7 @@ def _exportar(carpeta, nombre, mostrada):
     pid = os.getpid()
     bruto = os.path.join(salida, f".{nombre}.{pid}.render.mp4")
     final = os.path.join(salida, f".{nombre}.{pid}.final.mp4")
-    destino = os.path.join(salida, f"{nombre}.mp4")
+    destino = os.path.join(salida, f"{nombre}{fmt.sufijo}.mp4")
     try:
         _ejecutar([*HYPERFRAMES_CHECK, carpeta], "hyperframes check", TIMEOUT_ETAPA)
         _ejecutar(
@@ -164,12 +194,12 @@ def _exportar(carpeta, nombre, mostrada):
             ],
             "ffmpeg", TIMEOUT_ETAPA, final,
         )
-        duracion = _medir(final)
+        duracion = _medir(final, fmt)
         try:
             os.replace(final, destino)
         except OSError as exc:
             raise Fallo(
-                f"No se pudo escribir {mostrada}/out/{_mostrar(nombre)}.mp4:"
+                f"No se pudo escribir {mostrada}/out/{_mostrar(nombre)}{fmt.sufijo}.mp4:"
                 f" {_motivo_es(exc)}; {_consejo(exc)} y vuelve a ejecutar"
             ) from None
         return duracion
@@ -189,6 +219,10 @@ def video_render(carpeta):
         return _err(
             f"Falta armar el video. Ejecuta: atta-video video armar {mostrada}"
         )
+    try:
+        fmt = _formato(carpeta)
+    except Fallo as exc:
+        return _err(str(exc))
     faltan = [
         f"Falta {nombre}. Instálalo con: {instalar} y vuelve a ejecutar"
         for nombre, instalar in HERRAMIENTAS
@@ -198,9 +232,9 @@ def video_render(carpeta):
         return _err("\n".join(faltan))
     nombre = os.path.basename(base)
     try:
-        duracion = _exportar(carpeta, nombre, mostrada)
+        duracion = _exportar(carpeta, nombre, mostrada, fmt)
     except Fallo as exc:
         return _err(str(exc))
-    ruta = "/".join([mostrada, "out", f"{_mostrar(nombre)}.mp4"])
+    ruta = "/".join([mostrada, "out", f"{_mostrar(nombre)}{fmt.sufijo}.mp4"])
     print(f"Video listo: {ruta} ({duracion:.1f} s)")
     return 0

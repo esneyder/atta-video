@@ -80,7 +80,7 @@ while IFS= read -r linea; do
 		comando=${linea#"  Instalar: "}
 		if [ -n "$nombre" ]; then
 			case "$nombre:$comando" in
-			"ELEVENLABS_API_KEY:"*)
+			"ELEVENLABS_API_KEY:"* | "rhubarb:"*)
 				manuales="$manuales  $nombre (opcional): $comando$nl"
 				;;
 			"voz local:"* | *":Ajustes del Sistema"*)
