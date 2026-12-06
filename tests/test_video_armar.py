@@ -1908,6 +1908,48 @@ class GestosPorEscena(Base):
 
         self.assertEqual(resto(con), resto(sin))
 
+    def test_gesto_con_pose_girada_gira_solo_sus_tramos(self):
+        self.pj["poses"][2]["boca"].update({"rotacion": -8, "escala_x": 0.9})
+        self.pj["poses"][2]["ojos"]["rotacion"] = 5
+        self.guardar_personaje()
+        doc = self.ok(["saluda", "saluda-2"], cada=0.4)
+        fin = self.fin_escena_1()
+        tramos = [(float(ini), float(ini) + float(dur), src)
+                  for src, _, ini, dur in self.poses(doc)
+                  if float(ini) < fin - 0.0005]
+
+        def pose_en(t):
+            for ini, fn, src in tramos:
+                if ini - 0.0005 <= t < fn - 0.0005:
+                    return src.rsplit("/", 1)[1]
+            self.fail(f"sin pose en {t}")
+
+        vistas = {"saluda.svg": set(), "saluda-2.svg": set()}
+        for clase, girada, recta in (
+            ("boca", "transform:translate(-50%,-50%) rotate(-8deg)"
+                     " scale(1.350, 1.500)",
+             "transform:translate(-50%,-50%) scale(1.000)"),
+            ("ojos", "transform:translate(-50%,-50%) rotate(5deg)",
+             "transform:translate(-50%,-50%)"),
+        ):
+            clips = re.findall(
+                rf'class="clip {clase}" src="[^"]*" alt="" style="([^"]*)"'
+                r' data-start="([^"]*)"', doc)
+            for estilo, ini in clips:
+                if float(ini) >= fin - 0.0005:
+                    continue
+                pose = pose_en(float(ini))
+                vistas[pose].add(clase)
+                transform = estilo.split(";")[-1]
+                self.assertEqual(
+                    transform,
+                    girada if pose == "saluda-2.svg" else recta,
+                    (clase, ini, pose))
+        # Closed eyes only show while blinking, so only the turned pose is
+        # required to have them in this scene.
+        self.assertIn("boca", vistas["saluda.svg"])
+        self.assertEqual(vistas["saluda-2.svg"], {"boca", "ojos"})
+
     def test_hyperframes_check_gesto_imagen_y_movimiento(self):
         self.MOVIMIENTO = True
         for n in (3, 4, 5):
