@@ -43,6 +43,9 @@ TIMEOUT_HERRAMIENTA = 300
 TIMEOUT_WHISPER = 1800
 MAX_AUDIO = 50 * 1024 * 1024
 UMBRAL = 90
+# ElevenLabs voice_settings.speed range; 1 is the voice's normal pace.
+VELOCIDAD_MIN = 0.7
+VELOCIDAD_MAX = 1.2
 VOCES_LOCALES = ("Paulina", "Mónica")
 VOZ_LOCAL_RE = re.compile(r"^(.+?)\s+[a-z]{2,3}[_-][A-Za-z0-9]+\s")
 ENCABEZADO_RE = re.compile(r"^##(?!#)(.*)$")
@@ -295,8 +298,11 @@ def _ejecutar(argv, nombre, salida, timeout=TIMEOUT_HERRAMIENTA):
         )
 
 
-def _peticion(texto, voz, clave):
-    cuerpo = json.dumps({"text": texto, "model_id": MODELO_TTS}).encode("utf-8")
+def _peticion(texto, voz, clave, velocidad=None):
+    datos = {"text": texto, "model_id": MODELO_TTS}
+    if velocidad is not None:
+        datos["voice_settings"] = {"speed": velocidad}
+    cuerpo = json.dumps(datos).encode("utf-8")
     req = Request(
         URL.format(voz),
         data=cuerpo,
@@ -308,8 +314,8 @@ def _peticion(texto, voz, clave):
     return req
 
 
-def _elevenlabs(texto, voz, clave, destino):
-    req = _peticion(texto, voz, clave)
+def _elevenlabs(texto, voz, clave, destino, velocidad=None):
+    req = _peticion(texto, voz, clave, velocidad)
     error = None
     try:
         with urlopen(req, timeout=TIMEOUT) as resp:
@@ -500,6 +506,23 @@ def _leer_pronunciacion(config):
     return {c: v for c, v in mapa.items() if c.strip()}
 
 
+def _leer_velocidad(config):
+    """Validated ElevenLabs `velocidad` of config.json (None when absent)."""
+    if "velocidad" not in config:
+        return None
+    valor = config["velocidad"]
+    if (
+        isinstance(valor, bool)
+        or not isinstance(valor, (int, float))
+        or not VELOCIDAD_MIN <= valor <= VELOCIDAD_MAX
+    ):
+        raise Fallo(
+            f"velocidad de config.json debe ser un número entre {VELOCIDAD_MIN}"
+            f" y {VELOCIDAD_MAX} (1 es la normal)"
+        )
+    return valor
+
+
 def _pronunciar(texto, mapa):
     """Replace whole words of `texto` (ignoring case) in a single pass."""
     if not mapa:
@@ -512,10 +535,11 @@ def _pronunciar(texto, mapa):
     return patron.sub(lambda m: mapa[claves[m.lastindex - 1]], texto)
 
 
-def _escena(n, texto, motor, voz, clave, rutas, tmp, carpeta_voz, mostrada):
+def _escena(n, texto, motor, voz, clave, rutas, tmp, carpeta_voz, mostrada,
+            velocidad=None):
     mp3 = os.path.join(tmp, f"escena-{n}.mp3")
     if motor == "elevenlabs":
-        _elevenlabs(texto, voz, clave, mp3)
+        _elevenlabs(texto, voz, clave, mp3, velocidad)
     else:
         _local(texto, voz, rutas, tmp, n, mp3)
     palabras = _tiempos(mp3, rutas, tmp, n)
@@ -535,6 +559,7 @@ def video_voz(carpeta):
             )
         config = _leer_config(carpeta)
         pronunciacion = _leer_pronunciacion(config)
+        velocidad = _leer_velocidad(config)
         escenas = _leer_escenas(carpeta)
         clave = os.environ.get(CLAVE, "")
         if clave:
@@ -569,7 +594,10 @@ def video_voz(carpeta):
     with tempfile.TemporaryDirectory(prefix="atta-voz-") as tmp:
         for n, texto in escenas:
             try:
-                _escena(n, _pronunciar(texto, pronunciacion), motor, voz, clave, rutas, tmp, carpeta_voz, mostrada)
+                _escena(
+                    n, _pronunciar(texto, pronunciacion), motor, voz, clave,
+                    rutas, tmp, carpeta_voz, mostrada, velocidad,
+                )
             except Fallo as exc:
                 return _err(f"Escena {n}: {exc}")
             except OSError as exc:

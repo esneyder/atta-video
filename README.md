@@ -93,6 +93,14 @@ Para corregir cómo la voz dice una palabra, añade en `config.json`
 completas, sin distinguir mayúsculas, antes de enviar el texto a la voz;
 `guion.md` no cambia. Cada valor debe ser un texto.
 
+Para cambiar el ritmo de la voz en un video, añade en `config.json`
+`"velocidad": 1.1`: un número entre 0.7 (más lenta) y 1.2 (más rápida); 1 es
+la normal. Se envía a ElevenLabs como `voice_settings.speed`; la voz local la
+ignora. Sin la clave, la petición no cambia. Otro valor es un error:
+`velocidad de config.json debe ser un número entre 0.7 y 1.2 (1 es la normal)`.
+Después de cambiarla, vuelve a ejecutar `video voz`, `video bocas`,
+`video armar` y `video render`.
+
 Los tiempos por palabra salen de whisper.cpp. Si en una escena se reconoce
 menos del 90 % del guion, avisa (`Escena 2: la voz dice 82% del guion`) y
 sigue. Herramientas externas (el comando no las instala):
