@@ -135,6 +135,8 @@ def _corregir(escenas, reemplazos):
     Each key is its own regex group, so the value comes from the key that
     matched (also for case-folded letters such as «ſ»). Longer keys go
     first; the stable sort keeps config.json order between equal lengths.
+    The recognised text stays in "reconocida", so a word corrected to ""
+    keeps its time and the neighbouring words keep theirs.
     """
     if not reemplazos:
         return
@@ -148,7 +150,7 @@ def _corregir(escenas, reemplazos):
     valores = [valor for _, valor in orden]
     for esc in escenas:
         esc["palabras"] = [
-            dict(p, palabra=patron.sub(
+            dict(p, reconocida=p["palabra"], palabra=patron.sub(
                 lambda m: valores[m.lastindex - 1], p["palabra"]
             ))
             for p in esc["palabras"]
@@ -580,7 +582,10 @@ def _capa_subtitulos(escenas, acento):
     lineas = []
     for esc in escenas:
         base = esc["inicio"]
-        validas = [p for p in esc["palabras"] if p["palabra"].strip()]
+        validas = [
+            p for p in esc["palabras"]
+            if p.get("reconocida", p["palabra"]).strip()
+        ]
         palabras = _normalizar(validas, base, _ms(base + esc["vd"]))
         for trozo in _trozos(palabras):
             for p in trozo:
