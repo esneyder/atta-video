@@ -34,6 +34,33 @@ def _is_point(value):
     )
 
 
+def _is_finite(value):
+    # Huge ints cannot go through math.isfinite (OverflowError).
+    return isinstance(value, int) or math.isfinite(value)
+
+
+def caja_valida(caja):
+    """True when `caja` is {x, y, ancho, alto}: numbers, size > 0, origin >= 0."""
+    if not isinstance(caja, dict):
+        return False
+    for clave in ("x", "y", "ancho", "alto"):
+        valor = caja.get(clave)
+        if not _is_number(valor) or not _is_finite(valor):
+            return False
+    return (
+        caja["x"] >= 0 and caja["y"] >= 0
+        and caja["ancho"] > 0 and caja["alto"] > 0
+    )
+
+
+def _fuera_de_imagen(caja, tamano):
+    ancho, alto = tamano
+    try:
+        return caja["x"] + caja["ancho"] > ancho or caja["y"] + caja["alto"] > alto
+    except OverflowError:
+        return True
+
+
 def _is_outside(base, rel):
     if os.path.isabs(rel):
         return True
@@ -94,18 +121,41 @@ def _load(ruta):
     return data, None
 
 
+def _check_caja(base, archivo, error_archivo, nombre, caja, errores):
+    if not caja_valida(caja):
+        errores.append(
+            f"La caja de la pose {nombre} debe tener x, y, ancho y alto"
+            " numéricos, con ancho y alto mayores que 0 y x e y no negativos"
+        )
+        return
+    if not isinstance(archivo, str) or error_archivo:
+        return
+    # hoja.py imports this module, so the import cannot be at the top.
+    from atta_video.hoja import _tamano
+
+    tamano = _tamano(base, archivo, {})
+    if tamano and _fuera_de_imagen(caja, tamano):
+        errores.append(
+            f"La caja de la pose {nombre} se sale de la imagen"
+            f" ({tamano[0]}×{tamano[1]})"
+        )
+
+
 def _check_pose(base, pose, errores):
     nombre = pose.get("nombre") if isinstance(pose, dict) else None
     if not isinstance(nombre, str) or not nombre:
         errores.append("Una pose no tiene nombre")
         return
     archivo = pose.get("archivo")
+    error_archivo = None
     if not isinstance(archivo, str):
         errores.append(f"La pose {nombre} no indica su archivo")
     else:
-        error = _check_file(base, archivo, f"La pose {nombre}")
-        if error:
-            errores.append(error)
+        error_archivo = _check_file(base, archivo, f"La pose {nombre}")
+        if error_archivo:
+            errores.append(error_archivo)
+    if "caja" in pose:
+        _check_caja(base, archivo, error_archivo, nombre, pose["caja"], errores)
     boca = pose.get("boca")
     if not _is_point(boca):
         errores.append(f"La pose {nombre} no indica dónde va la boca")

@@ -2,6 +2,7 @@ import contextlib
 import io
 import json
 import os
+import struct
 import tempfile
 import unittest
 
@@ -430,6 +431,113 @@ class PersonajeTest(unittest.TestCase):
         self.assertEqual(self.errores(), [
             "Falta la boca silencio", "Falta la imagen de ojos cerrados"
         ])
+
+
+def png_bytes(ancho, alto):
+    return (
+        b"\x89PNG\r\n\x1a\n" + struct.pack(">I", 13) + b"IHDR"
+        + struct.pack(">II", ancho, alto) + b"\x08\x02\x00\x00\x00"
+        + b"\x00\x00\x00\x00"
+    )
+
+
+class CajaTest(unittest.TestCase):
+    FORMA = (
+        "La caja de la pose frente debe tener x, y, ancho y alto numéricos,"
+        " con ancho y alto mayores que 0 y x e y no negativos"
+    )
+    FUERA = "La caja de la pose frente se sale de la imagen (1080×1920)"
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.base = os.path.join(self._tmp.name, "luna")
+        os.makedirs(self.base)
+
+    def preparar(self, caja, contenido=None, con_caja=True):
+        p = pose("frente", "poses/frente.png")
+        if con_caja:
+            p["caja"] = caja
+        crear(self.base, datos([p]))
+        with open(os.path.join(self.base, "poses/frente.png"), "wb") as f:
+            f.write(contenido if contenido is not None else png_bytes(1080, 1920))
+        return run(["personaje", "validar", self.base])
+
+    def test_caja_valida_no_anade_errores(self):
+        code, out, err = self.preparar(
+            {"x": 300, "y": 400, "ancho": 520, "alto": 860})
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(out, "Personaje válido: Luna (1 pose, 10 bocas)\n")
+
+    def test_sin_caja_sigue_igual(self):
+        code, out, err = self.preparar(None, con_caja=False)
+        self.assertEqual((code, err), (0, ""))
+
+    def test_justo_en_el_limite_es_valida_y_uno_mas_no(self):
+        code, _, err = self.preparar({"x": 0, "y": 0, "ancho": 1080, "alto": 1920})
+        self.assertEqual((code, err), (0, ""))
+        for caja in (
+            {"x": 0, "y": 0, "ancho": 1081, "alto": 1920},
+            {"x": 0, "y": 0, "ancho": 1080, "alto": 1921},
+            {"x": 1, "y": 0, "ancho": 1080, "alto": 1920},
+            {"x": 0, "y": 1, "ancho": 1080, "alto": 1920},
+        ):
+            with self.subTest(caja=caja):
+                code, out, err = self.preparar(caja)
+                self.assertEqual((code, out, err), (1, "", self.FUERA + "\n"))
+
+    def test_forma_invalida_un_caso_por_tipo(self):
+        base = {"x": 1, "y": 2, "ancho": 3, "alto": 4}
+        casos = [
+            "texto", [1], 5, None, {},
+            {"y": 2, "ancho": 3, "alto": 4},
+            {"x": 1, "ancho": 3, "alto": 4},
+            {"x": 1, "y": 2, "alto": 4},
+            {"x": 1, "y": 2, "ancho": 3},
+            {**base, "x": "1"}, {**base, "ancho": True}, {**base, "y": False},
+            {**base, "x": float("nan")}, {**base, "ancho": float("inf")},
+            {**base, "alto": float("-inf")},
+            {**base, "x": -1}, {**base, "y": -0.5},
+            {**base, "ancho": 0}, {**base, "alto": 0},
+            {**base, "ancho": -3}, {**base, "alto": -4},
+        ]
+        for caja in casos:
+            with self.subTest(caja=caja):
+                code, out, err = self.preparar(caja)
+                self.assertEqual((code, out, err), (1, "", self.FORMA + "\n"))
+
+    def test_entero_de_400_digitos_sin_traceback(self):
+        for campo in ("x", "ancho", "alto"):
+            caja = {"x": 0, "y": 0, "ancho": 10, "alto": 10}
+            caja[campo] = 10 ** 400
+            with self.subTest(campo=campo):
+                code, out, err = self.preparar(caja)
+                self.assertEqual((code, out, err), (1, "", self.FUERA + "\n"))
+
+    def test_entero_enorme_con_float_sin_traceback(self):
+        code, out, err = self.preparar(
+            {"x": 10 ** 400, "y": 0, "ancho": 0.5, "alto": 10})
+        self.assertEqual((code, out, err), (1, "", self.FUERA + "\n"))
+
+    def test_tamano_ilegible_no_comprueba_el_limite(self):
+        code, out, err = self.preparar(
+            {"x": 5000, "y": 5000, "ancho": 9999, "alto": 9999},
+            contenido=b"x")
+        self.assertEqual((code, err), (0, ""))
+
+    def test_pose_con_svg_ilegible(self):
+        p = pose("frente")
+        p["caja"] = {"x": 5000, "y": 0, "ancho": 10, "alto": 10}
+        crear(self.base, datos([p]))
+        code, out, err = run(["personaje", "validar", self.base])
+        self.assertEqual((code, err), (0, ""))
+
+    def test_tamano_se_muestra_tal_cual(self):
+        code, out, err = self.preparar(
+            {"x": 0, "y": 0, "ancho": 11, "alto": 10},
+            contenido=png_bytes(10, 10))
+        self.assertEqual(
+            err, "La caja de la pose frente se sale de la imagen (10×10)\n")
 
 
 if __name__ == "__main__":

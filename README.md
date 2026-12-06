@@ -354,6 +354,19 @@ usa los puntos tal cual, como píxeles del cuadro.
 - `La boca de reposo de la pose triste apunta a bocas/triste-quieta.svg, que no existe`
 - `La boca de reposo de la pose triste debe ser la ruta de una imagen`
 - `El parpadeo de la pose triste debe ser true o false`
+- `La caja de la pose triste debe tener x, y, ancho y alto numéricos, con ancho y alto mayores que 0 y x e y no negativos`
+- `La caja de la pose triste se sale de la imagen (1080×1920)`
+
+**`caja` (opcional):** `{"x": 300, "y": 400, "ancho": 520, "alto": 860}`, en
+píxeles de la imagen de la pose, marca la zona donde está el personaje. Solo la
+usa `video armar` en las escenas con `imagen`: la imagen de apoyo se dibuja
+centrada desde 60 px del borde superior, hasta 972×1056 px, completa y sin
+deformar, y la caja se escala para caber entre 40 px por debajo de la imagen y
+los subtítulos, centrada en horizontal. Sin `caja` se usa el lienzo completo de
+la pose. El personaje puede salirse de su caja: la pose se dibuja entera. Las
+escenas sin `imagen` no cambian. Si la forma de la `caja` no es válida,
+`video armar` falla y pide ejecutar `atta-video personaje validar`. La comprobación
+de límites solo se hace si se puede leer el tamaño de la pose.
 
 `personaje hoja` añade, si alguna pose tiene `reposo`, una columna `reposo`
 con la celda `triste · reposo`; las poses sin `reposo` la dejan vacía.
@@ -376,7 +389,8 @@ Los encabezados de pose y de boca se quedan visibles al desplazarse.
 
 - `--pose NOMBRE`: incluye solo la pose con ese nombre exacto.
 - `--marcas`: dibuja una cruz en el punto `boca` y otra en el punto `ojos` de
-  cada celda, para ver si una boca quedó desalineada o fuera de la cara.
+  cada celda, para ver si una boca quedó desalineada o fuera de la cara. En las
+  poses con `caja` dibuja también el borde de esa caja.
 
 Si no se puede leer el tamaño de la imagen de una pose (SVG sin `width`,
 `height` ni `viewBox`, o PNG roto), sus celdas lo avisan: «Tamaño de la pose
