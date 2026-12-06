@@ -1119,3 +1119,240 @@ class BocasPorPoseTest(unittest.TestCase):
         self.assertNotIn("Traceback", err)
         self.assertIn("La pose camina define la boca", err)
         self.assertIn("La boca A de la pose camina", err)
+
+
+def _svg(ancho, alto):
+    return (
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="{ancho}"'
+        f' height="{alto}" viewBox="0 0 {ancho} {alto}"></svg>'
+    )
+
+
+def _png(ancho, alto):
+    return (
+        b"\x89PNG\r\n\x1a\n" + struct.pack(">I", 13) + b"IHDR"
+        + struct.pack(">II", ancho, alto) + b"\x08\x06\x00\x00\x00"
+    )
+
+
+class EspejoTest(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.base = os.path.join(self._tmp.name, "ana")
+        os.makedirs(os.path.join(self.base, "poses"))
+
+    def montar(self, archivo="poses/frente.svg", extra=None, ancho=1080):
+        ruta = os.path.join(self.base, archivo)
+        if archivo.endswith(".png"):
+            with open(ruta, "wb") as f:
+                f.write(_png(ancho, 1920))
+        else:
+            with open(ruta, "w", encoding="utf-8") as f:
+                f.write(_svg(ancho, 1920))
+        p = {
+            "nombre": "frente",
+            "archivo": archivo,
+            "boca": {"x": 400, "y": 900, "escala": 0.8},
+            "ojos": {"x": 450, "y": 700},
+            "caja": {"x": 100, "y": 200, "ancho": 300, "alto": 800},
+            "parpadea": False,
+        }
+        p.update(extra or {})
+        data = datos([p])
+        data["nombre"] = "ana"
+        for rel in list(data["bocas"].values()) + [data["ojos_cerrados"]]:
+            touch(self.base, rel)
+        with open(os.path.join(self.base, "personaje.json"), "w") as f:
+            json.dump(data, f)
+
+    def espejo(self, origen="frente", nueva="frente-izq"):
+        return run(["personaje", "espejo", self.base, origen, nueva])
+
+    def instantanea(self):
+        res = {}
+        for raiz, _, archivos in os.walk(self.base):
+            for a in archivos:
+                ruta = os.path.join(raiz, a)
+                with open(ruta, "rb") as f:
+                    res[os.path.relpath(ruta, self.base)] = f.read()
+        return res
+
+    def error(self, msg, **kw):
+        antes = self.instantanea()
+        code, out, err = self.espejo(**kw)
+        self.assertEqual((code, out), (1, ""))
+        self.assertEqual(err, msg + "\n")
+        self.assertEqual(self.instantanea(), antes)
+
+    def cargar(self):
+        with open(os.path.join(self.base, "personaje.json"), encoding="utf-8") as f:
+            return json.load(f)
+
+    def test_exito(self):
+        self.montar()
+        code, out, err = self.espejo()
+        self.assertEqual(code, 0)
+        self.assertEqual(out, "Pose frente-izq creada como espejo de frente\n")
+        self.assertEqual(err, "")
+        poses = self.cargar()["poses"]
+        nueva = poses[1]
+        self.assertEqual(poses[0]["nombre"], "frente")
+        self.assertEqual(nueva["nombre"], "frente-izq")
+        self.assertEqual(nueva["archivo"], "poses/frente-izq.svg")
+        self.assertEqual(nueva["boca"], {"x": 680, "y": 900, "escala": 0.8})
+        self.assertIsInstance(nueva["boca"]["x"], int)
+        self.assertEqual(nueva["ojos"], {"x": 630, "y": 700})
+        self.assertEqual(
+            nueva["caja"], {"x": 680, "y": 200, "ancho": 300, "alto": 800}
+        )
+        self.assertIs(nueva["parpadea"], False)
+        svg = open(os.path.join(self.base, "poses/frente-izq.svg")).read()
+        self.assertIn('width="1080"', svg)
+        self.assertIn('viewBox="0 0 1080 1920"', svg)
+        self.assertIn('transform="translate(1080 0) scale(-1 1)"', svg)
+        self.assertIn('href="frente.svg"', svg)
+        self.assertEqual(validar_personaje(self.base).errores, [])
+        self.assertEqual(run(["personaje", "validar", self.base])[0], 0)
+        self.assertEqual(os.listdir(os.path.join(self.base, "poses")).count(".tmp"), 0)
+
+    def test_sin_caja_no_se_crea(self):
+        self.montar()
+        data = self.cargar()
+        del data["poses"][0]["caja"]
+        with open(os.path.join(self.base, "personaje.json"), "w") as f:
+            json.dump(data, f)
+        self.assertEqual(self.espejo()[0], 0)
+        self.assertNotIn("caja", self.cargar()["poses"][1])
+
+    def test_x_float_da_float(self):
+        self.montar(extra={"boca": {"x": 400.5, "y": 1}})
+        self.assertEqual(self.espejo()[0], 0)
+        self.assertEqual(self.cargar()["poses"][1]["boca"]["x"], 679.5)
+
+    def test_base_png(self):
+        self.montar(archivo="base.png")
+        code, out, err = self.espejo()
+        self.assertEqual((code, err), (0, ""))
+        svg = open(os.path.join(self.base, "poses/frente-izq.svg")).read()
+        self.assertIn('href="../base.png"', svg)
+        self.assertEqual(self.cargar()["poses"][1]["boca"]["x"], 680)
+        self.assertEqual(run(["personaje", "validar", self.base])[0], 0)
+
+    def test_carpeta_inexistente(self):
+        code, out, err = run(["personaje", "espejo", "/no/existe", "a", "b"])
+        self.assertEqual((code, out), (1, ""))
+        self.assertEqual(err, "La carpeta /no/existe no existe\n")
+
+    def test_pose_inexistente(self):
+        self.montar()
+        self.error("No existe la pose lado en ana", origen="lado")
+
+    def test_nombre_repetido(self):
+        self.montar()
+        self.error("Ya existe la pose frente en ana", nueva="frente")
+        self.montar()
+        self.espejo()
+        self.error("Ya existe la pose frente-izq en ana")
+
+    def test_svg_existente_sin_registrar(self):
+        self.montar()
+        with open(os.path.join(self.base, "poses/frente-izq.svg"), "w") as f:
+            f.write("previo")
+        self.error("Ya existe la pose frente-izq en ana")
+
+    def test_nombre_no_valido(self):
+        self.montar()
+        for malo in ("../x", "a/b", "..", "", "a\x00b", "a\nb"):
+            with self.subTest(malo=malo):
+                code, out, err = self.espejo(nueva=malo)
+                self.assertEqual((code, out), (1, ""))
+                self.assertTrue(err.startswith("Nombre de pose no válido: "))
+                self.assertTrue(err.endswith(
+                    ". Usa letras, números, guiones o guiones bajos.\n"))
+                self.assertNotIn("Traceback", err)
+        self.assertEqual(os.listdir(os.path.join(self.base, "poses")), ["frente.svg"])
+
+    def test_nombre_no_valido_se_trunca(self):
+        self.montar()
+        fin = ". Usa letras, números, guiones o guiones bajos."
+        self.error("Nombre de pose no válido: " + "/" * 20 + fin, nueva="/" * 20)
+        self.error(
+            "Nombre de pose no válido: " + "/" * 20 + "…" + fin, nueva="/" * 21
+        )
+        largo = "a/" * 2500
+        self.error(
+            "Nombre de pose no válido: " + largo[:20] + "…" + fin, nueva=largo
+        )
+
+    def test_nombre_demasiado_largo(self):
+        self.montar()
+        antes = self.instantanea()
+        code, out, err = self.espejo(nueva="a" * 5000)
+        self.assertEqual((code, out), (1, ""))
+        self.assertIn("a" * 20 + "…", err)
+        self.assertNotIn("a" * 21, err)
+        self.assertIn("Revisa el espacio en disco o los permisos", err)
+        self.assertNotIn("Traceback", err)
+        self.assertEqual(self.instantanea(), antes)
+        self.assertEqual(
+            sorted(os.listdir(os.path.join(self.base, "poses"))), ["frente.svg"]
+        )
+
+    def test_imagen_sin_tamano(self):
+        self.montar()
+        with open(os.path.join(self.base, "poses/frente.svg"), "w") as f:
+            f.write("<svg></svg>")
+        self.error(
+            "No se pudo medir la imagen de la pose frente en ana: revisa que su"
+            " SVG tenga width/height o viewBox y vuelve a ejecutar"
+        )
+
+    def test_pose_mal_formada(self):
+        for campo, valor in (("boca", {"y": 1}), ("ojos", "x"),
+                             ("caja", {"x": "a"})):
+            with self.subTest(campo=campo):
+                self.montar(extra={campo: valor})
+                code, out, err = self.espejo()
+                self.assertEqual((code, out), (1, ""))
+                self.assertIn("La pose frente", err)
+                self.assertIn("personaje validar", err)
+                self.assertNotIn("Traceback", err)
+                self.assertEqual(len(self.cargar()["poses"]), 1)
+
+    def test_fallo_de_escritura(self):
+        from unittest import mock
+
+        self.montar()
+        antes = self.instantanea()
+        for fallar_en in (1, 2):
+            reales = os.replace
+            llamadas = []
+
+            def replace(a, b):
+                llamadas.append(b)
+                if len(llamadas) == fallar_en:
+                    raise OSError(28, "No space left on device")
+                return reales(a, b)
+
+            with self.subTest(fallar_en=fallar_en):
+                with mock.patch("os.replace", replace):
+                    code, out, err = self.espejo()
+                self.assertEqual((code, out), (1, ""))
+                self.assertIn("No space left on device", err)
+                self.assertIn("Revisa el espacio en disco y vuelve a ejecutar", err)
+                self.assertNotIn("Traceback", err)
+                self.assertEqual(self.instantanea(), antes)
+                for carpeta in (self.base, os.path.join(self.base, "poses")):
+                    self.assertEqual(
+                        [n for n in os.listdir(carpeta) if n.endswith(".tmp")], []
+                    )
+
+    def test_argumentos_faltantes(self):
+        for argv in (["personaje", "espejo"], ["personaje", "espejo", "ana", "frente"]):
+            with self.subTest(argv=argv):
+                code, out, err = run(argv)
+                self.assertEqual((code, out), (2, ""))
+                self.assertIn(
+                    "Escribe: atta-video personaje espejo <personaje>"
+                    " <pose-origen> <pose-nueva>", err)

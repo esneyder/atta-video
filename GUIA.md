@@ -187,6 +187,19 @@ Opciones útiles por pose:
 > cualquier pieza que se mueva al hablar: antenas, orejas, un brillo. Así se hizo
 > la hormiga de Atta, que habla con las antenas.
 
+### Crear la pose espejada
+
+¿Necesitas que el personaje mire o señale al otro lado? No la dibujes de nuevo:
+
+```bash
+atta-video personaje espejo personajes/luna frente frente-izq
+```
+
+Debes ver `Pose frente-izq creada como espejo de frente`. Se crea
+`poses/frente-izq.svg` y la pose se añade a `personaje.json` con la boca, los
+ojos y la caja ya colocados al otro lado. Si el nombre ya existe, o la pose de
+origen no existe, el comando lo dice y no cambia nada.
+
 ### Revisa antes de seguir
 
 ```bash
