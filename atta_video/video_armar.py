@@ -334,7 +334,9 @@ def _piezas(trozo, base, a, b, minimo):
     Each element lasts until the next word starts. The first word gets up to
     `minimo`, but never delays the second word by more than `minimo`; a later
     word whose slot is shorter than `minimo` is absorbed by the previous
-    element, so no delay builds up between words.
+    element, so no delay builds up between words. When the first word has no
+    slot left (its chunk was delayed past the next word's start), the next
+    words are absorbed by it, so the chunk still starts with its first word.
     """
     piezas = []
     cursor = a
@@ -342,16 +344,38 @@ def _piezas(trozo, base, a, b, minimo):
         fin = _ms(base + trozo[k + 1]["inicio"]) if k + 1 < len(trozo) else b
         fin = min(fin, b)
         if not piezas:
-            fin = min(max(fin, cursor + minimo), fin + minimo, b)
-            if fin > cursor:
-                piezas.append((p, cursor, fin))
-        elif fin - cursor >= minimo and fin > cursor:
+            fin = max(min(max(fin, cursor + minimo), fin + minimo, b), cursor)
+            piezas.append((p, cursor, fin))
+        elif fin - cursor >= minimo and piezas[-1][2] > piezas[-1][1]:
             piezas.append((p, cursor, fin))
         elif fin > cursor:
             q, inicio, _ = piezas[-1]
             piezas[-1] = (q, inicio, fin)
         cursor = max(cursor, fin)
-    return piezas
+    return [x for x in piezas if x[2] > x[1]]
+
+
+def _grupos(trozos, inicios, minimo):
+    """[[words, start ms]]: the chunks shown, with their start.
+
+    Each chunk is shown until the next one starts and, when it can, at least
+    `minimo`. A short chunk delays the next one, but no chunk starts more than
+    `minimo` after its first word, so the delay never builds up. A chunk that
+    would be shown for less than `minimo` because the next one starts at the
+    same instant is joined with it, so no word disappears; only such a joined
+    chunk can pass LIMITE_TROZO characters.
+    """
+    grupos = []
+    for c, trozo in enumerate(trozos):
+        inicio = inicios[c]
+        if grupos:
+            previo = grupos[-1][1]
+            inicio = max(inicio, min(previo + minimo, inicio + minimo))
+            if inicio - previo < minimo and inicios[c] == inicios[c - 1]:
+                grupos[-1][0] = grupos[-1][0] + trozo
+                continue
+        grupos.append([trozo, inicio])
+    return grupos
 
 
 def _capa_subtitulos(escenas, acento):
@@ -364,19 +388,13 @@ def _capa_subtitulos(escenas, acento):
         limite = _ms(base + esc["vd"])
         inicios = [_ms(base + t[0]["inicio"]) for t in trozos]
         inicios.append(_ms(base + trozos[-1][-1]["fin"]))
-        # Each chunk lasts until the next one starts and, when it can, at
-        # least `minimo`. A short chunk delays the next one, but no chunk
-        # starts more than `minimo` after its first word, so the delay never
-        # builds up. Chunks sharing a start with no room left are not shown,
-        # and nothing passes the end of the scene.
+        # Nothing passes the end of the scene.
         minimo = _ms(MIN_SUBTITULO)
-        arranques = [inicios[0]]
-        for c in range(1, len(trozos)):
-            empuje = min(arranques[-1] + minimo, inicios[c] + minimo)
-            arranques.append(max(inicios[c], empuje))
+        grupos = _grupos(trozos, inicios, minimo)
+        arranques = [inicio for _, inicio in grupos]
         arranques.append(max(inicios[-1], arranques[-1] + minimo))
         arranques = [min(t, limite) for t in arranques]
-        for c, trozo in enumerate(trozos):
+        for c, (trozo, _) in enumerate(grupos):
             a, b = arranques[c], arranques[c + 1]
             for p, inicio, fin in _piezas(trozo, base, a, b, minimo):
                 texto = " ".join(
