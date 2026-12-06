@@ -3032,6 +3032,57 @@ class Formato(Base):
         origen = re.search(r"transform-origin:([\d.]+)px", self.html())
         self.assertLess(float(origen.group(1)), 960)
 
+    def envolvente(self, doc, inicio, caja):
+        """Bounding box of `caja` (x, y, w, h) over the extreme instants of
+        the body movement of the scene that starts at `inicio`: sway at
+        ±BALANCEO, breathing at its maximum scale and the full bounce."""
+        cuerpo = re.search(
+            r'class="clip cuerpo" style="transform-origin:([\d.]+)px'
+            r' ([\d.]+)px;[^"]*" data-start="' + re.escape(f"{inicio:.3f}"),
+            doc)
+        self.assertIsNotNone(cuerpo)
+        ox, oy = float(cuerpo.group(1)), float(cuerpo.group(2))
+        x, y, w, h = caja
+        esquinas = [(x, y), (x + w, y), (x, y + h), (x + w, y + h)]
+        xs, ys = [], []
+        for grados in (-video_armar.BALANCEO, 0, video_armar.BALANCEO):
+            a = math.radians(grados)
+            for escala in (1, 1 + video_armar.RESPIRACION):
+                for salto in (0, -video_armar.REBOTE):
+                    for px, py in esquinas:
+                        dx, dy = (px - ox) * escala, (py - oy) * escala
+                        xs.append(ox + dx * math.cos(a) - dy * math.sin(a))
+                        ys.append(oy + salto + dx * math.sin(a)
+                                  + dy * math.cos(a))
+        return min(xs), min(ys), max(xs) - min(xs), max(ys) - min(ys)
+
+    def verificar_movimiento(self, formato, ancho, alto, izquierda=False):
+        doc = self.armado(formato=formato, movimiento=True)
+        sub_arriba, sub_alto = self.banda(doc, alto)
+        sub = (0, sub_arriba, ancho, sub_alto)
+        inicios = self.tiempos(doc)
+        self.assertEqual(len(inicios), 2)
+        for inicio in inicios:
+            poses, apoyos = self.escena_cajas(doc, inicio)
+            p = poses[0]
+            e = self.envolvente(
+                doc, inicio, (p["left"], p["top"], p["width"], p["height"]))
+            self.assertGreaterEqual(e[0], 0, (inicio, e))
+            self.assertGreaterEqual(e[1], 0, (inicio, e))
+            self.assertLessEqual(e[0] + e[2], ancho, (inicio, e))
+            self.assertFalse(_cruzan(e, sub), (inicio, e, sub))
+            if izquierda:
+                self.assertLessEqual(e[0] + e[2], ancho / 2, (inicio, e))
+            for a in apoyos:
+                ac = (a["left"], a["top"], a["width"], a["height"])
+                self.assertFalse(_cruzan(e, ac), (inicio, e, ac))
+
+    def test_horizontal_el_movimiento_no_sale_del_cuadro(self):
+        self.verificar_movimiento("horizontal", 1920, 1080, izquierda=True)
+
+    def test_cuadrado_el_movimiento_no_sale_del_cuadro(self):
+        self.verificar_movimiento("cuadrado", 1080, 1080)
+
     def test_valor_invalido_falla_sin_escribir(self):
         for valor in ("panorámico", None, 5, "Horizontal", "", [], True):
             with self.subTest(valor=valor):
