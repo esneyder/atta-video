@@ -6,6 +6,8 @@ import sys
 import tempfile
 import unittest
 
+from atta_video import doctor as doctor_mod
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SCRIPT = os.path.join(ROOT, "install.sh")
 SYSTEM_PATH = "/usr/bin:/bin"
@@ -283,7 +285,10 @@ class InstallShTest(unittest.TestCase):
         self.assertTrue(out.endswith("✓ whisper\n✓ hyperframes\n✓ voz local\n"
                                      "✗ ELEVENLABS_API_KEY\n"
                                      "  Instalar: export ELEVENLABS_API_KEY="
-                                     "<tu clave>\nTodo listo.\n"), out)
+                                     "<tu clave>\n✗ rhubarb\n"
+                                     "  Instalar: "
+                                     + doctor_mod.INSTALAR_RHUBARB
+                                     + "\nTodo listo.\n"), out)
 
     def test_failed_model_download_leaves_no_model(self):
         # curl writes part of the file and fails (as with -f on a 404 or a

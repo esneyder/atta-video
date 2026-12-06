@@ -11,6 +11,7 @@ import subprocess
 import sys
 import unicodedata
 
+from atta_video.video_bocas import buscar_rhubarb
 from atta_video.video_voz import (
     CLAVE,
     INSTALAR,
@@ -42,11 +43,17 @@ INSTALAR_VOZ = (
     "Ajustes del Sistema > Accesibilidad > Contenido hablado > Voz del sistema"
 )
 INSTALAR_CLAVE = f"export {CLAVE}=<tu clave>"
+INSTALAR_RHUBARB = (
+    "descarga la versión 1.14.0 desde"
+    " https://github.com/DanielSWolf/rhubarb-lip-sync/releases y deja"
+    " rhubarb en el PATH o define ATTA_RHUBARB"
+)
 NODE_RE = re.compile(r"v(\d+)\.")
 AYUDA = (
-    "Comprueba node >= 22, ffmpeg, whisper, HyperFrames, la voz local y"
-    f" {CLAVE}, y muestra cómo instalar lo que falta. Sale con 0 si están"
-    f" todas las obligatorias ({CLAVE} es opcional) y con 1 si falta alguna."
+    "Comprueba node >= 22, ffmpeg, whisper, HyperFrames, la voz local,"
+    f" {CLAVE} y rhubarb, y muestra cómo instalar lo que falta. Sale con 0 si"
+    f" están todas las obligatorias ({CLAVE} y rhubarb son opcionales) y con 1"
+    " si falta alguna."
     " El modelo whisper small se busca en ~/.cache/atta-video/ggml-small.bin"
     f" (o en {MODELO_ENV})."
 )
@@ -123,6 +130,8 @@ def comprobar(which=shutil.which, run=_run, env=None, isfile=os.path.isfile):
          None if which("hyperframes") is not None else INSTALAR_HYPERFRAMES),
         ("voz local", True, None if _voz_local(which, run) else INSTALAR_VOZ),
         (CLAVE, False, None if env.get(CLAVE) else INSTALAR_CLAVE),
+        ("rhubarb", False,
+         None if buscar_rhubarb(which, env, isfile) else INSTALAR_RHUBARB),
     ]
 
 

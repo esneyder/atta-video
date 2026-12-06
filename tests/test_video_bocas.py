@@ -26,6 +26,11 @@ def run(argv):
     return code, out.getvalue(), err.getvalue()
 
 
+def bytes_de(ruta):
+    with open(ruta, "rb") as f:
+        return f.read()
+
+
 def palabra(texto, inicio, fin):
     return {"palabra": texto, "inicio": inicio, "fin": fin}
 
@@ -523,7 +528,7 @@ class ModoTest(ConfigBocas):
     def test_text_modes_are_identical(self):
         self.escena(1, [palabra("hola", 0.0, 1.0)])
         run(["video", "bocas", self.carpeta])
-        base = open(os.path.join(self.voz, "escena-1.bocas.json"), "rb").read()
+        base = bytes_de(os.path.join(self.voz, "escena-1.bocas.json"))
         for contenido in (None, "{}", '{"bocas": "texto"}', "no json", "[1]"):
             with self.subTest(contenido=contenido):
                 for f in self.bocas():
@@ -536,7 +541,7 @@ class ModoTest(ConfigBocas):
                 self.assertEqual(out, "Bocas: 1 escena\n")
                 self.assertEqual(falso.calls, [])
                 self.assertEqual(
-                    open(os.path.join(self.voz, "escena-1.bocas.json"), "rb").read(),
+                    bytes_de(os.path.join(self.voz, "escena-1.bocas.json")),
                     base,
                 )
 
@@ -683,7 +688,7 @@ class ModoAudioTest(ConfigBocas):
             self.leer(1),
             {"bocas": [[0.0, "silencio"], [0.5, "A"], [0.9, "silencio"]]},
         )
-        crudo = open(os.path.join(self.voz, "escena-1.bocas.json"), encoding="utf-8").read()
+        crudo = bytes_de(os.path.join(self.voz, "escena-1.bocas.json")).decode("utf-8")
         self.assertEqual(
             crudo,
             json.dumps(self.leer(1), ensure_ascii=False, indent=2) + "\n",
@@ -716,12 +721,16 @@ class ModoAudioTest(ConfigBocas):
 
     def test_atta_rhubarb_used(self):
         self.audio(1)
+        ruta = os.path.join(self._tmp.name, "mi-rhubarb")
+        with open(ruta, "w") as f:
+            f.write("#!/bin/sh\n")
+        os.chmod(ruta, 0o755)
         (code, out, err), falso = self.ejecutar(
-            env={"ATTA_RHUBARB": "/opt/rhubarb"},
+            env={"ATTA_RHUBARB": ruta},
             which=lambda n: None if n == "rhubarb" else f"/bin/{n}",
         )
         self.assertEqual(code, 0)
-        self.assertEqual(falso.rhubarb_calls()[0][0][0], "/opt/rhubarb")
+        self.assertEqual(falso.rhubarb_calls()[0][0][0], ruta)
 
     def test_missing_rhubarb(self):
         self.audio(1)
@@ -788,7 +797,7 @@ class ModoAudioTest(ConfigBocas):
             ruta = os.path.join(self.voz, f"escena-{n}.bocas.json")
             with open(ruta, "w") as f:
                 f.write(f'{{"bocas": [[0.0, "silencio"]], "x": {n}}}')
-            previos[ruta] = open(ruta, "rb").read()
+            previos[ruta] = bytes_de(ruta)
         llamadas = []
 
         def rhubarb(argv):
@@ -806,7 +815,7 @@ class ModoAudioTest(ConfigBocas):
             " revisa la instalación y vuelve a ejecutar\n",
         )
         for ruta, contenido in previos.items():
-            self.assertEqual(open(ruta, "rb").read(), contenido)
+            self.assertEqual(bytes_de(ruta), contenido)
         self.assertFalse([f for f in os.listdir(self.voz) if f.endswith(".tmp")])
 
     def test_invalid_rhubarb_outputs(self):
