@@ -646,6 +646,33 @@ class PosesPorEscena(Base):
                 self.config(escenas=escenas)
                 self.assertFalla(texto)
 
+    def test_clave_larga_sin_traceback(self):
+        for clave in ("9" * 5000, "1" * 7):
+            with self.subTest(digitos=len(clave)):
+                self.config(escenas={clave: {"pose": "saluda"}})
+                err = self.assertFalla("no es un número de escena")
+                self.assertNotIn("Traceback", err)
+                self.assertLess(len(err), 200)
+
+    def test_clave_en_el_limite_es_numero_de_escena(self):
+        self.config(escenas={"999999": {"pose": "saluda"}})
+        self.assertIn("menciona la escena 999999", self.assertFalla())
+
+    def test_forma_antes_que_escena_inexistente(self):
+        self.config(escenas={"7": {"pose": "saluda"}, "3": "x"})
+        self.assertIn('La escena 3 de config.json debe ser un objeto',
+                      self.assertFalla())
+        self.config(escenas={"7": {"pose": "saluda"}, "3": {"pose": 1}})
+        self.assertIn("La pose de la escena 3", self.assertFalla())
+
+    def test_pose_con_control_se_muestra_escapada(self):
+        self.config(escenas={"3": {"pose": "a\nb"}})
+        err = self.assertFalla()
+        self.assertEqual(
+            err,
+            "La escena 3 pide la pose 'a\\nb', que no existe en el personaje"
+            " luna. Poses: frente, saluda\n")
+
     def test_claves_extra_se_ignoran(self):
         self.config(escenas={"3": {"pose": "saluda", "otra": 1}})
         self.assertEqual(self.armar()[0], 0)
