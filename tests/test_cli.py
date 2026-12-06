@@ -172,6 +172,27 @@ class PersonajeCliTest(unittest.TestCase):
                        "vectorizar", "estilo", "generar"):
             self.assertRegex(flat, rf"<comando> .*\b{nombre} [A-Z]")
 
+    def test_variante_is_known_and_listed(self):
+        code, out, err = run(["personaje", "variante", "--help"])
+        self.assertEqual((code, err), (0, ""))
+        self.assertNotIn("Comando desconocido", out)
+        code, out, err = run(["personaje", "variante"])
+        self.assertEqual(code, 2)
+        self.assertIn("faltan la carpeta del personaje", err)
+        self.assertNotIn("the following", err)
+
+    def test_group_help_keeps_existing_commands_with_variante(self):
+        code, out, err = run(["personaje", "--help"])
+        flat = " ".join(out.split())
+        for nombre in ("crear", "listar", "validar", "hoja", "bocas",
+                       "vectorizar", "estilo", "generar", "variante"):
+            self.assertRegex(flat, rf"<comando> .*\b{nombre} [A-Z]")
+
+    def test_unknown_personaje_subcommand_still_unknown(self):
+        code, out, err = run(["personaje", "girar"])
+        self.assertEqual((code, out), (2, ""))
+        self.assertEqual(err, "Comando desconocido: girar\n")
+
     def test_validar_extra_argument_in_spanish(self):
         code, out, err = run(["personaje", "validar", "a", "b"])
         self.assertEqual(code, 2)

@@ -371,6 +371,29 @@ de límites solo se hace si se puede leer el tamaño de la pose.
 `personaje hoja` añade, si alguna pose tiene `reposo`, una columna `reposo`
 con la celda `triste · reposo`; las poses sin `reposo` la dejan vacía.
 
+## Crear una variante de una pose
+
+```
+atta-video personaje variante personajes/ana frente frente-2 \
+  --zona "2385,1720 2600,1720 3180,1130 3180,690" --pivote 2452,1650 --grados -10
+```
+
+Crea `poses/frente-2.svg`: la pose `frente` con lo que está dentro del polígono
+`--zona` girado `--grados` (de -90 a 90; negativo es antihorario) alrededor de
+`--pivote`, y el resto sin cambios. Después agrega la pose a `personaje.json`
+con los mismos campos que la base (`boca`, `ojos`, `caja`…), así que
+`personaje validar` la acepta. Imprime
+`Pose frente-2 creada desde frente (zona girada -10°)`.
+
+- Sirve con poses SVG y PNG. Una base SVG se incluye dentro del SVG nuevo; una
+  base PNG se referencia con `<image>` y no se copia.
+- La zona lleva de 3 a 100 puntos `x,y` (decimales permitidos). Solo gira: no
+  mueve ni escala, y no suaviza la unión.
+- El contorno de la zona girada queda dibujado con un trazo rojo (marca
+  visible en el borde).
+- Si algo falla (pose inexistente, nombre repetido, menos de 3 puntos, grados
+  fuera de rango…) sale con código 1 y no escribe nada.
+
 ## Ordenar la hoja
 
 ```

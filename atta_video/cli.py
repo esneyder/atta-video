@@ -16,6 +16,7 @@ from atta_video.estilo import EstiloError, crear_estilo, mostrar_id
 from atta_video.generar import GenerarError, generar_parte, mensaje_exito
 from atta_video.hoja import generar_hoja
 from atta_video.personaje import validar_personaje
+from atta_video.variante import VarianteError, crear_variante
 from atta_video.vectorizar import vectorizar
 from atta_video.video_nuevo import EJEMPLO as VIDEO_EJEMPLO
 from atta_video.video_nuevo import _mostrar, video_nuevo
@@ -133,6 +134,15 @@ class _SpanishParser(argparse.ArgumentParser):
                     "falta el valor de --asignar LISTA."
                     f" Escribe: {self.prog} <personaje>"
                     " --asignar A=bocas-1:3,..."
+                )
+        if self.prog.endswith("personaje variante") and message.startswith(REQUIRED):
+            faltan = message[len(REQUIRED):].split(", ")
+            if any(not f.startswith("--") for f in faltan):
+                return (
+                    "faltan la carpeta del personaje, la pose base y el nombre"
+                    f" nuevo. Escribe: {self.prog} <personaje> <pose-base>"
+                    " <nombre-nuevo> --zona \"x,y x,y x,y\" --pivote x,y"
+                    " --grados N"
                 )
         if self.prog.endswith("personaje generar"):
             translated = self._translate_generar(message)
@@ -294,6 +304,45 @@ def _build_parser():
             "Dibuja una cruz en el punto de la boca y otra en el de los"
             " ojos de cada celda."
         ),
+    )
+    variante_help = (
+        "Crea una pose nueva a partir de otra girando una zona poligonal"
+        " alrededor de un pivote."
+    )
+    variante = commands.add_parser(
+        "variante",
+        help=variante_help,
+        description=(
+            variante_help + " Escribe poses/<nombre-nuevo>.svg, con el"
+            " contorno de la zona girada dibujado como marca, y la agrega a"
+            " personaje.json con los mismos campos que la pose base."
+        ),
+        prog="atta-video personaje variante",
+    )
+    variante.add_argument("personaje", help="Carpeta del personaje.")
+    variante.add_argument(
+        "pose_base", metavar="pose-base", help="Pose de la que se parte."
+    )
+    variante.add_argument(
+        "nombre_nuevo", metavar="nombre-nuevo", help="Nombre de la pose nueva."
+    )
+    variante.add_argument(
+        "--zona",
+        required=True,
+        metavar="PUNTOS",
+        help='Polígono "x,y x,y x,y ..." (de 3 a 100 puntos) que se gira.',
+    )
+    variante.add_argument(
+        "--pivote",
+        required=True,
+        metavar="X,Y",
+        help="Punto alrededor del que se gira la zona.",
+    )
+    variante.add_argument(
+        "--grados",
+        required=True,
+        metavar="N",
+        help="Giro de -90 a 90; negativo gira en sentido antihorario.",
     )
     vectorizar_help = (
         "Traza un dibujo PNG o JPG con potrace en un SVG con una capa por color."
@@ -565,6 +614,19 @@ def _generar(tipo, personaje, cantidad=1):
     return 0
 
 
+def _variante(args):
+    try:
+        mensaje = crear_variante(
+            args.personaje, args.pose_base, args.nombre_nuevo,
+            args.zona, args.pivote, args.grados,
+        )
+    except VarianteError as exc:
+        sys.stderr.write(f"{exc}\n")
+        return 1
+    sys.stdout.write(mensaje + "\n")
+    return 0
+
+
 def _hoja(ruta, pose, marcas=False):
     result = generar_hoja(ruta, pose, marcas)
     if result.errores:
@@ -629,7 +691,7 @@ def main(argv=None):
             words[0] == "personaje"
             and words[1:2] in (
                 ["validar"], ["hoja"], ["crear"], ["listar"], ["bocas"],
-                ["vectorizar"], ["estilo"], ["generar"],
+                ["vectorizar"], ["estilo"], ["generar"], ["variante"],
             )
         ) or (words[0] == "video" and words[1:2] in (["nuevo"], ["voz"], ["bocas"], ["armar"], ["render"]))
         if len(words) > 1 and not known:
@@ -656,6 +718,8 @@ def main(argv=None):
         return _estilo(args.personaje, args.imagenes, args.reemplazar)
     elif args.group == "personaje" and getattr(args, "command", None) == "generar":
         return _generar(args.tipo, args.personaje, args.cantidad)
+    elif args.group == "personaje" and getattr(args, "command", None) == "variante":
+        return _variante(args)
     elif getattr(args, "command", None) == "validar":
         return _validar(args.ruta)
     elif getattr(args, "command", None) == "hoja":
