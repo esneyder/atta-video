@@ -285,18 +285,20 @@ hasta el fin de su última palabra más 0,5 s.
 atta-video video render videos/demo
 ```
 
-Deja `videos/demo/out/demo.mp4` con el audio normalizado, en 1080×1920
+Deja `videos/demo/out/demo.mp4` con el audio en AAC a 48 kHz y unos 192 kbps,
+con el volumen normalizado en dos pasadas (`loudnorm`: primero se mide y
+luego se aplica lo medido), en 1080×1920
 (o `demo-horizontal.mp4` en 1920×1080 o `demo-cuadrado.mp4` en 1080×1080
 según el campo `formato` de `config.json`; los mp4 de otros formatos no se
 tocan)
-(`loudnorm`, el video se copia sin recodificar). Hay que ejecutar antes
+(el video se copia sin recodificar). Hay que ejecutar antes
 `video armar`. Pasos, en este orden, y se detiene en el primero que falle:
 
 1. `hyperframes check`.
 2. `hyperframes snapshot`.
 3. `hyperframes render` a un archivo temporal en `out/`; la resolución
    la fija la composición que arma `video armar` según el formato.
-4. `ffmpeg` normaliza el audio.
+4. `ffmpeg` mide el volumen y después lo normaliza y exporta el audio en AAC.
 5. `ffprobe` comprueba que mide lo que pide el formato (1080×1920,
    1920×1080 o 1080×1080) y lee la duración. Si no coincide, el error nombra
    el formato de `config.json` y pide repetir `video armar` y `video render`.
@@ -305,6 +307,11 @@ tocan)
    termina con código 1 antes de ejecutar nada.
 
 - Éxito: `Video listo: videos/demo/out/demo.mp4 (12.4 s)`.
+- `reducir_ruido` (opcional en `config.json`, apagado por defecto): con
+  `true` limpia el ruido de fondo antes de medir y normalizar; con `false` o
+  sin la clave no se aplica. Cualquier otro valor es un error: `video render`
+  muestra `reducir_ruido de config.json debe ser true o false`, termina con
+  código 1 y no escribe el mp4. No modifica los mp3 de `voz/`.
 - Si el video no está armado (no hay `index.html`) muestra `Falta armar el
   video. Ejecuta: atta-video video armar videos/demo` y termina con código 1.
 - Si falta `hyperframes`, `ffmpeg` o `ffprobe`, indica cómo instalarlo.

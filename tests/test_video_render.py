@@ -3,6 +3,7 @@ import errno
 import io
 import json
 import os
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -33,10 +34,24 @@ def probe_json(ancho=1080, alto=1920, duracion="12.43"):
     )
 
 
+def medicion_json(**cambios):
+    datos = {
+        "input_i": "-23.54", "input_tp": "-4.10", "input_lra": "7.30",
+        "input_thresh": "-34.20", "output_i": "-16.10", "output_tp": "-1.50",
+        "output_lra": "6.00", "output_thresh": "-26.60",
+        "normalization_type": "dynamic", "target_offset": "0.10",
+    }
+    datos.update(cambios)
+    return "[Parsed_loudnorm_0 @ 0x1]\n" + json.dumps(datos, indent=4) + "\n"
+
+
 class Simulado:
     """Stand-in for subprocess.run: records calls, writes output files."""
 
-    def __init__(self, falla=None, probe=None, excepcion=None, detalle=None):
+    def __init__(
+        self, falla=None, probe=None, excepcion=None, detalle=None, medicion=None
+    ):
+        self.medicion = medicion_json() if medicion is None else medicion
         self.llamadas = []
         self.falla = falla
         self.detalle = ("salida rota", "") if detalle is None else detalle
@@ -64,6 +79,10 @@ class Simulado:
             destino = argv[argv.index(video_render.OPCION_SALIDA) + 1]
             with open(destino, "wb") as f:
                 f.write(b"bruto")
+        elif etapa == "ffmpeg" and argv[-1] == "-":
+            assert "-vn" in argv
+            assert any("print_format=json" in a for a in argv)
+            return subprocess.CompletedProcess(argv, 0, "", self.medicion)
         elif etapa == "ffmpeg":
             with open(argv[-1], "wb") as f:
                 f.write(b"final")
@@ -168,12 +187,12 @@ class Exito(Base):
         )
         self.assertEqual(
             sim.etapas(),
-            ["check", "snapshot", "render", "ffmpeg", "ffprobe"],
+            ["check", "snapshot", "render", "ffmpeg", "ffmpeg", "ffprobe"],
         )
         with open("videos/demo/out/demo.mp4", "rb") as f:
             self.assertEqual(f.read(), b"final")
         self.assertEqual(self.residuos(), [])
-        ffmpeg = sim.llamadas[3]
+        ffmpeg = sim.llamadas[4]
         self.assertTrue(any("loudnorm" in a for a in ffmpeg))
         self.assertEqual(ffmpeg[ffmpeg.index("-c:v") + 1], "copy")
 
@@ -212,6 +231,210 @@ class Exito(Base):
         self.assertEqual(code, 0)
         with open("videos/demo/out/demo.mp4", "rb") as f:
             self.assertEqual(f.read(), b"final")
+
+
+class DosPasadas(Base):
+    def config(self, texto):
+        with open("videos/demo/config.json", "w") as f:
+            f.write(texto)
+
+    def hay_afftdn(self, sim):
+        return any("afftdn" in a for argv in sim.llamadas for a in argv)
+
+    def test_primera_pasada(self):
+        self.armar()
+        sim = Simulado()
+        self.assertEqual(self.correr(sim)[0], 0)
+        medir = sim.llamadas[3]
+        self.assertEqual(
+            medir,
+            [
+                "ffmpeg", "-y", "-i", medir[3], "-vn", "-af",
+                "loudnorm=I=-16:TP=-1.5:LRA=11:print_format=json",
+                "-f", "null", "-",
+            ],
+        )
+        self.assertFalse(os.path.exists("-"))
+
+    def test_segunda_pasada_usa_lo_medido(self):
+        self.armar()
+        sim = Simulado()
+        self.assertEqual(self.correr(sim)[0], 0)
+        aplicar = sim.llamadas[4]
+        for clave, esperado in (
+            ("-c:v", "copy"), ("-c:a", "aac"), ("-ar", "48000"), ("-b:a", "192k"),
+        ):
+            self.assertEqual(aplicar[aplicar.index(clave) + 1], esperado)
+        self.assertEqual(
+            aplicar[aplicar.index("-af") + 1],
+            "loudnorm=I=-16:TP=-1.5:LRA=11:measured_I=-23.54:measured_TP=-4.1"
+            ":measured_LRA=7.3:measured_thresh=-34.2",
+        )
+
+    def test_false_ausente_o_ilegible_no_reduce(self):
+        self.armar()
+        for texto in ('{"reducir_ruido": false}', "{}", "no es json", "[1]", None):
+            with self.subTest(texto=texto):
+                if texto is not None:
+                    self.config(texto)
+                sim = Simulado()
+                code, out, err = self.correr(sim)
+                self.assertEqual((code, err), (0, ""))
+                self.assertFalse(self.hay_afftdn(sim))
+
+    def test_true_reduce_en_ambas_pasadas_antes_de_loudnorm(self):
+        self.armar()
+        self.config('{"reducir_ruido": true}')
+        sim = Simulado()
+        self.assertEqual(self.correr(sim)[0], 0)
+        for argv in sim.llamadas[3:5]:
+            filtro = argv[argv.index("-af") + 1]
+            self.assertTrue(filtro.startswith(video_render.FILTRO_RUIDO + ","))
+            self.assertLess(filtro.index("afftdn"), filtro.index("loudnorm"))
+        for argv in sim.llamadas[:3] + sim.llamadas[5:]:
+            self.assertFalse(any("afftdn" in a for a in argv))
+
+    def test_valor_invalido(self):
+        self.armar()
+        os.makedirs("videos/demo/out")
+        with open("videos/demo/out/demo.mp4", "wb") as f:
+            f.write(b"viejo")
+        for valor in ('"si"', "1", "0", "null", "[]", '"true"'):
+            with self.subTest(valor=valor):
+                self.config('{"reducir_ruido": %s}' % valor)
+                sim = Simulado()
+                code, out, err = self.correr(sim)
+                self.assertEqual(
+                    (code, out, err),
+                    (1, "", "reducir_ruido de config.json debe ser true o false\n"),
+                )
+                self.assertEqual(sim.llamadas, [])
+                with open("videos/demo/out/demo.mp4", "rb") as f:
+                    self.assertEqual(f.read(), b"viejo")
+                self.assertEqual(self.residuos(), [])
+
+    def test_valor_invalido_sin_mp4_previo(self):
+        self.armar()
+        self.config('{"reducir_ruido": "si"}')
+        self.assertEqual(self.correr(Simulado())[0], 1)
+        self.assertFalse(os.path.exists("videos/demo/out/demo.mp4"))
+
+    def test_validacion_despues_de_carpeta_index_y_herramientas(self):
+        self.config('{"reducir_ruido": "si"}')
+        code, out, err = self.correr(Simulado())
+        self.assertEqual(err, FALTA)
+        self.armar()
+        code, out, err = self.correr(Simulado(), which=lambda n: None)
+        self.assertNotIn("reducir_ruido", err)
+
+    def test_medicion_ilegible(self):
+        self.armar()
+        base = json.loads(medicion_json().split("\n", 1)[1])
+        casos = [
+            "",
+            "sin json",
+            "{no es json}",
+            "[1]",
+            json.dumps({k.replace("input_", "measured_"): v for k, v in base.items()}),
+            medicion_json(input_i="-inf"),
+            medicion_json(input_tp="nan"),
+            medicion_json(input_lra="abc"),
+            medicion_json(input_thresh=None),
+            medicion_json(input_i=["1"]),
+        ]
+        for medicion in casos:
+            with self.subTest(medicion=medicion):
+                os.makedirs("videos/demo/out", exist_ok=True)
+                with open("videos/demo/out/demo.mp4", "wb") as f:
+                    f.write(b"viejo")
+                sim = Simulado(medicion=medicion)
+                code, out, err = self.correr(sim)
+                self.assertEqual((code, out), (1, ""))
+                self.assertIn("ffmpeg no devolvió la medición del volumen", err)
+                self.assertNotIn("Traceback", err)
+                self.assertEqual(sim.etapas().count("ffmpeg"), 1)
+                self.assertNotIn("ffprobe", sim.etapas())
+                with open("videos/demo/out/demo.mp4", "rb") as f:
+                    self.assertEqual(f.read(), b"viejo")
+                self.assertEqual(self.residuos(), [])
+
+    def test_falla_la_segunda_pasada(self):
+        self.armar()
+        os.makedirs("videos/demo/out")
+        with open("videos/demo/out/demo.mp4", "wb") as f:
+            f.write(b"viejo")
+
+        class Segunda(Simulado):
+            def __call__(self, argv, **kw):
+                if argv[0] == "ffmpeg" and argv[-1] != "-":
+                    self.llamadas.append(list(argv))
+                    return subprocess.CompletedProcess(argv, 3, "", "roto")
+                return super().__call__(argv, **kw)
+
+        sim = Segunda()
+        code, out, err = self.correr(sim)
+        self.assertEqual((code, out), (1, ""))
+        self.assertIn("código 3", err)
+        self.assertNotIn("ffprobe", sim.etapas())
+        with open("videos/demo/out/demo.mp4", "rb") as f:
+            self.assertEqual(f.read(), b"viejo")
+        self.assertEqual(self.residuos(), [])
+
+
+@unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "sin ffmpeg")
+class ConFfmpegReal(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+
+    def ejecutar(self, *argv):
+        return subprocess.run(
+            ["ffmpeg", "-hide_banner", "-nostats", "-y", *argv],
+            capture_output=True, text=True, check=True,
+        )
+
+    def sintetico(self):
+        """Tone ("voice") in 0-2 s and 4-6 s, low white noise all along."""
+        ruta = os.path.join(self.tmp.name, "voz.wav")
+        self.ejecutar(
+            "-f", "lavfi", "-i", "sine=f=440:d=6:r=48000",
+            "-f", "lavfi", "-i", "anoisesrc=d=6:c=white:a=0.02:r=48000",
+            "-filter_complex",
+            "[0]volume=0:enable='between(t,2,4)'[v];"
+            "[v][1]amix=inputs=2:duration=first:normalize=0",
+            ruta,
+        )
+        return ruta
+
+    def nivel_en_pausa(self, entrada, filtro=None):
+        cadena = "atrim=2.5:3.5,volumedetect"
+        if filtro:
+            cadena = f"{filtro},{cadena}"
+        res = self.ejecutar("-i", entrada, "-af", cadena, "-f", "null", "-")
+        for linea in res.stderr.splitlines():
+            if "mean_volume:" in linea:
+                return float(linea.split("mean_volume:")[1].split("dB")[0])
+        self.fail(res.stderr)
+
+    def test_reduccion_de_al_menos_6_db_en_las_pausas(self):
+        ruta = self.sintetico()
+        sin = self.nivel_en_pausa(ruta)
+        con = self.nivel_en_pausa(ruta, video_render.FILTRO_RUIDO)
+        self.assertGreaterEqual(sin - con, 6.0, (sin, con))
+
+    def test_audio_aac_48k_192k(self):
+        ruta = self.sintetico()
+        salida = os.path.join(self.tmp.name, "a.mp4")
+        self.ejecutar("-i", ruta, "-c:a", "aac", "-ar", "48000", "-b:a", "192k", salida)
+        res = subprocess.run(
+            ["ffprobe", "-v", "error", "-select_streams", "a:0", "-show_entries",
+             "stream=codec_name,sample_rate,bit_rate", "-of", "json", salida],
+            capture_output=True, text=True, check=True,
+        )
+        flujo = json.loads(res.stdout)["streams"][0]
+        self.assertEqual(flujo["codec_name"], "aac")
+        self.assertEqual(flujo["sample_rate"], "48000")
+        self.assertAlmostEqual(int(flujo["bit_rate"]), 192000, delta=20000)
 
 
 class Fallos(Base):
