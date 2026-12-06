@@ -382,6 +382,8 @@ class PersonajeTest(unittest.TestCase):
              " debe estar entre -45 y 45 grados"),
             ("escala_x", -1, "La escala_x de la boca de la pose inclinada"
              " debe ser un número mayor que 0"),
+            ("escala_x", 1, "La escala_x de la boca de la pose inclinada"
+             " debe ser un número mayor que 0"),
         )
         for campo, signo, mensaje in casos:
             errores = []
@@ -389,6 +391,38 @@ class PersonajeTest(unittest.TestCase):
             _check_pose(self.base, {"nombre": "inclinada", "boca": boca,
                                     "ojos": {"x": 1, "y": 1}}, errores)
             self.assertIn(mensaje, errores)
+
+    def test_escala_x_entera_que_no_cabe_en_float_se_rechaza(self):
+        # 10 ** 308 still converts to a finite float; 10 ** 309 overflows.
+        self._boca_con("escala_x", 10 ** 308)
+        code, out, err = self.validar()
+        self.assertEqual((code, err), (0, ""))
+        for enorme in (10 ** 309, 10 ** 400):
+            with self.subTest(digitos=len(str(enorme))):
+                self._boca_con("escala_x", enorme)
+                self.assertEqual(self.errores(), [
+                    "La escala_x de la boca de la pose inclinada debe ser un"
+                    " número mayor que 0"
+                ])
+
+    def test_mensajes_nuevos_usan_el_nombre_como_el_error_de_escala(self):
+        from atta_video.personaje import _check_pose
+        for nombre in ("a\x1b[31m\n", "p" * 5000):
+            with self.subTest(largo=len(nombre)):
+                errores = []
+                boca = {"x": 7, "y": 9, "escala": 0, "rotacion": 46,
+                        "escala_x": 0}
+                _check_pose(self.base, {"nombre": nombre, "boca": boca,
+                                        "ojos": {"x": 1, "y": 1}}, errores)
+                self.assertIn(
+                    f"La escala de la boca de la pose {nombre} debe ser un"
+                    " número mayor que 0", errores)
+                self.assertIn(
+                    f"La rotación de la boca de la pose {nombre} debe estar"
+                    " entre -45 y 45 grados", errores)
+                self.assertIn(
+                    f"La escala_x de la boca de la pose {nombre} debe ser un"
+                    " número mayor que 0", errores)
 
     def test_rotacion_y_escala_x_validas_pasan(self):
         for rot in (-45, 45, 0, -8, 44.9999):

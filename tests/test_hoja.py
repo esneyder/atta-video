@@ -513,6 +513,16 @@ class HojaTest(unittest.TestCase):
         self.assertNotIn("rotate", html.split("</style>")[-1])
         self.assertIn('style="left:3px;top:4px"', html)
 
+    def test_escala_x_entera_enorme_falla_sin_traceback(self):
+        self._pose(boca={"x": 100, "y": 200, "escala_x": 10 ** 400})
+        code, out, err = self.hoja()
+        self.assertEqual((code, out), (1, ""))
+        self.assertEqual(err.splitlines(), [
+            "La escala_x de la boca de la pose saluda debe ser un número"
+            " mayor que 0"
+        ])
+        self.assertFalse(os.path.exists(os.path.join(self.base, "hoja.html")))
+
     def test_forma_valida_rechaza_rotacion_y_escala_x(self):
         from atta_video.hoja import _forma_valida
         data = self._pose()
@@ -520,7 +530,8 @@ class HojaTest(unittest.TestCase):
             ("boca", "rotacion", (46, -45.0001, "8", True, None,
                                   float("nan"), float("inf"), 10 ** 5000)),
             ("boca", "escala_x", (0, -1, "0.9", True, None, float("nan"),
-                                  float("inf"), -(10 ** 5000))),
+                                  float("inf"), -(10 ** 5000), 10 ** 5000,
+                                  10 ** 309)),
             ("ojos", "rotacion", (46, -45.0001, "8", True, None,
                                   float("nan"), float("inf"), 10 ** 5000)),
         )

@@ -452,6 +452,12 @@ class Feliz(Base):
                 "transform:translate(-50%,-50%) scale(2.000)",
             )
 
+    def test_escala_x_entera_enorme_falla_con_siguiente_paso(self):
+        self.pj["poses"][0]["boca"] = {"x": 100, "y": 200, "escala_x": 10 ** 400}
+        self.guardar_personaje()
+        err = self.assertFalla("personajes/luna/personaje.json")
+        self.assertIn("atta-video personaje validar personajes/luna", err)
+
     def test_rotacion_cero_y_escala_x_uno_no_cambian_el_estilo(self):
         self._pose_vertical_con(
             boca={"x": 100, "y": 200, "rotacion": 0, "escala_x": 1},

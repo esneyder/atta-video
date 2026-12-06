@@ -282,7 +282,7 @@ class CamposNuevosTest(unittest.TestCase):
             "rotacion": (46, -45.0001, 45.0001, "8", True, None,
                          float("nan"), float("inf"), 10 ** 5000),
             "escala_x": (0, -1, "0.9", True, None, float("nan"),
-                         float("inf"), -(10 ** 5000)),
+                         float("inf"), -(10 ** 5000), 10 ** 5000, 10 ** 309),
         }
         for parte, campo, texto in casos:
             for i, malo in enumerate(malos[campo]):
