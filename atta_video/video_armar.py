@@ -25,6 +25,7 @@ import shutil
 import struct
 import subprocess
 import tempfile
+from collections import namedtuple
 from urllib.parse import quote
 
 from atta_video.animacion import (
@@ -71,15 +72,12 @@ PREFIJO = IMAGENES + "/"
 DIGITOS_ESCENA = 6
 APOYO = "_apoyo"
 EXTENSIONES_APOYO = (".png", ".jpg", ".jpeg", ".svg")
-# Subtitles: anchored to the bottom, up to two lines (chunks of at most
-# LIMITE_TROZO characters wrap at most once).
+# Subtitles of the vertical format: anchored to the bottom, up to two lines
+# (chunks of at most LIMITE_TROZO characters wrap at most once).
 SUBTITULO_ABAJO = 200
 SUBTITULO_LETRA = 84
 SUBTITULO_INTERLINEA = 1.2
 SUBTITULO_LINEAS = 2
-SUBTITULO_ARRIBA = (
-    ALTO - SUBTITULO_ABAJO - SUBTITULO_LINEAS * SUBTITULO_LETRA * SUBTITULO_INTERLINEA
-)
 # Scene with a support image: the picture is drawn large from the top of the
 # frame, centred; the character is scaled to fit between it and the subtitles.
 PISTA_APOYO = 6
@@ -87,6 +85,57 @@ APOYO_ARRIBA = 60
 APOYO_ALTO_MAX = 1056
 APOYO_ANCHO_MAX = 972
 SEPARACION = 40
+# Output formats: size, mp4 suffix and layout limits. The vertical row keeps
+# the constants above; `lado` puts the character in the left half and the
+# support image in the right one, `siempre` places the character even in a
+# scene without a support image (the vertical one fills the frame).
+# `separacion_subtitulo` is the gap kept between the character and the
+# subtitles; `holgura` sizes the character so its body movement (sway,
+# breathing and bounce) stays inside its zone, `separacion` from the sides.
+# `subtitulo_lineas` is the height of the subtitle band in lines and
+# `trozo_max` the longest chunk allowed (None: no limit). A chunk of
+# LIMITE_TROZO characters takes at most three lines in horizontal and square
+# even with 1 em glyphs and one line lost to word wrapping; a longer one (a
+# long correction or word) is rejected there instead of covering the
+# character. The vertical format keeps its two lines and no limit.
+Formato = namedtuple(
+    "Formato",
+    "nombre ancho alto sufijo subtitulo_abajo subtitulo_letra"
+    " subtitulo_lineas trozo_max apoyo_arriba"
+    " apoyo_alto_max apoyo_ancho_max separacion lado siempre"
+    " separacion_subtitulo holgura",
+)
+FORMATOS = {
+    "vertical": Formato(
+        nombre="vertical", ancho=ANCHO, alto=ALTO, sufijo="",
+        subtitulo_abajo=SUBTITULO_ABAJO, subtitulo_letra=SUBTITULO_LETRA,
+        subtitulo_lineas=SUBTITULO_LINEAS, trozo_max=None,
+        apoyo_arriba=APOYO_ARRIBA, apoyo_alto_max=APOYO_ALTO_MAX,
+        apoyo_ancho_max=APOYO_ANCHO_MAX, separacion=SEPARACION,
+        lado=False, siempre=False, separacion_subtitulo=0, holgura=False,
+    ),
+    "horizontal": Formato(
+        nombre="horizontal", ancho=1920, alto=1080, sufijo="-horizontal",
+        subtitulo_abajo=40, subtitulo_letra=72,
+        subtitulo_lineas=3, trozo_max=LIMITE_TROZO,
+        apoyo_arriba=40, apoyo_alto_max=740, apoyo_ancho_max=880,
+        separacion=40,
+        lado=True, siempre=True, separacion_subtitulo=40, holgura=True,
+    ),
+    "cuadrado": Formato(
+        nombre="cuadrado", ancho=1080, alto=1080, sufijo="-cuadrado",
+        subtitulo_abajo=40, subtitulo_letra=64,
+        subtitulo_lineas=3, trozo_max=LIMITE_TROZO,
+        apoyo_arriba=30, apoyo_alto_max=360, apoyo_ancho_max=960,
+        separacion=30,
+        lado=False, siempre=True, separacion_subtitulo=30, holgura=True,
+    ),
+}
+VERTICAL = FORMATOS["vertical"]
+AUSENTE = object()
+MENSAJE_FORMATO = (
+    'formato de config.json debe ser "vertical", "horizontal" o "cuadrado"'
+)
 # Body movement, a function of the time alone: the height grows RESPIRACION
 # (a fraction) over RESPIRACION_PERIODO seconds, the body sways BALANCEO
 # degrees each way over BALANCEO_PERIODO seconds, and every subtitle chunk
@@ -127,6 +176,46 @@ BOCAS_FIJAS = ("mbp", "silencio", "r")
 
 class _Error(Exception):
     """A user-facing problem; the message is already the final text."""
+
+
+class FormatoInvalido(_Error):
+    """The `formato` of config.json is not one of the three names."""
+
+
+def validar_formato(valor=AUSENTE):
+    """The format name for the `formato` value of config.json (or its absence).
+
+    Absent means `vertical`; anything but the three exact strings raises
+    FormatoInvalido with MENSAJE_FORMATO.
+    """
+    if valor is AUSENTE:
+        return "vertical"
+    if isinstance(valor, str) and valor in FORMATOS:
+        return valor
+    raise FormatoInvalido(MENSAJE_FORMATO)
+
+
+def _subtitulo_arriba(fmt):
+    return (
+        fmt.alto - fmt.subtitulo_abajo
+        - fmt.subtitulo_lineas * fmt.subtitulo_letra * SUBTITULO_INTERLINEA
+    )
+
+
+def _libre_abajo(fmt):
+    """Bottom of the band the character may use, `separacion_subtitulo`
+    above the subtitles."""
+    return _subtitulo_arriba(fmt) - fmt.separacion_subtitulo
+
+
+def _centro_x(fmt):
+    """Centre x of the character zone: the left half in horizontal."""
+    return fmt.ancho // 4 if fmt.lado else fmt.ancho / 2
+
+
+def _centro_apoyo(fmt):
+    """Centre x of the support image: the right half in horizontal."""
+    return fmt.ancho * 3 // 4 if fmt.lado else fmt.ancho // 2
 
 
 def _n(valor):
@@ -725,7 +814,7 @@ def _tramos(valores, fin):
     return salida
 
 
-def _encaje(nombre, archivo, tamanos):
+def _encaje(nombre, archivo, tamanos, fmt=VERTICAL):
     """(scale, dx, dy) that `object-fit: contain` applies to a pose image.
 
     Anchors in personaje.json are pixels of the pose image; the frame draws
@@ -736,8 +825,11 @@ def _encaje(nombre, archivo, tamanos):
     if not tamano:
         return None
     ancho, alto = tamano
-    factor = min(ANCHO / ancho, ALTO / alto)
-    return factor, (ANCHO - ancho * factor) / 2, (ALTO - alto * factor) / 2
+    factor = min(fmt.ancho / ancho, fmt.alto / alto)
+    return (
+        factor, (fmt.ancho - ancho * factor) / 2,
+        (fmt.alto - alto * factor) / 2,
+    )
 
 
 def _al_cuadro(encaje, x, y):
@@ -747,26 +839,27 @@ def _al_cuadro(encaje, x, y):
     return dx + x * factor, dy + y * factor, factor
 
 
-def _apoyo(origen):
+def _apoyo(origen, fmt=VERTICAL):
     """(style, height) of the support image of a scene.
 
     The picture is as large as the limits allow, whole and undistorted,
-    centred, from APOYO_ARRIBA. An unreadable size (JPG, bare SVG) gets the
+    centred (in the right half for the horizontal format), from the format's
+    `apoyo_arriba`. An unreadable size (JPG, bare SVG) gets the
     maximum box and `object-fit: contain` does the fitting.
     """
     tamano = _tamano(os.path.dirname(origen), os.path.basename(origen), {})
     if tamano:
         ancho, alto = tamano
-        factor = min(APOYO_ANCHO_MAX / ancho, APOYO_ALTO_MAX / alto)
+        factor = min(fmt.apoyo_ancho_max / ancho, fmt.apoyo_alto_max / alto)
         ancho, alto = ancho * factor, alto * factor
-        izquierda = _n((ANCHO - ancho) / 2)
+        izquierda = _n((2 * _centro_apoyo(fmt) - ancho) / 2)
         medidas = f"width:{_n(ancho)}px;height:{_n(alto)}px"
-        arriba = _n(APOYO_ARRIBA)
+        arriba = _n(fmt.apoyo_arriba)
     else:
-        ancho, alto = APOYO_ANCHO_MAX, APOYO_ALTO_MAX
-        izquierda = (ANCHO - ancho) // 2
+        ancho, alto = fmt.apoyo_ancho_max, fmt.apoyo_alto_max
+        izquierda = (2 * _centro_apoyo(fmt) - ancho) // 2
         medidas = f"width:{ancho}px;height:{alto}px"
-        arriba = APOYO_ARRIBA
+        arriba = fmt.apoyo_arriba
     estilo = (
         f"position:absolute;left:{izquierda}px;top:{arriba}px;{medidas};"
         "object-fit:contain"
@@ -789,16 +882,47 @@ def _caja_de(personaje, nombre_pose):
     return None
 
 
-def _colocar(region, libre):
+def _colocar(region, libre, fmt=VERTICAL):
     """(scale, cx, cy, yc): `region` = (cx, cy, width, height) in pose pixels.
 
     The region is scaled to fit the free band `libre` = (top, bottom), at
-    full frame width, and its centre lands on the middle of that band.
+    the width of the character zone, and its centre lands on the middle of
+    that band. With `fmt.holgura` the region is sized so the body movement
+    keeps it inside the band and `fmt.separacion` from the zone sides.
     """
     cx, cy, ancho, alto = region
     arriba, abajo = libre
-    factor = min(ANCHO / ancho, (abajo - arriba) / alto)
-    return factor, cx, cy, (arriba + abajo) / 2
+    zona = fmt.ancho / 2 if fmt.lado else fmt.ancho
+    if not fmt.holgura:
+        factor = min(zona / ancho, (abajo - arriba) / alto)
+        return factor, cx, cy, (arriba + abajo) / 2
+    return _colocar_con_holgura(cx, cy, ancho, alto, arriba, abajo,
+                                zona, fmt.separacion)
+
+
+def _colocar_con_holgura(cx, cy, ancho, alto, arriba, abajo, zona, margen):
+    """`_colocar` for a body that moves around the bottom centre of its region.
+
+    At the extremes (sway ±BALANCEO, scale 1 + RESPIRACION, bounce REBOTE)
+    a region of `ancho` x `alto` scaled by `factor` reaches
+    escala * factor * (ancho/2 cos a + alto sin a) to each side, its bottom
+    corners dip escala * factor * ancho/2 sin a and its top rises
+    escala * factor * (alto cos a + ancho/2 sin a) + REBOTE. The factor is the
+    largest that keeps that envelope inside the zone and the band, and the
+    envelope is centred vertically in the band.
+    """
+    a = math.radians(BALANCEO)
+    escala = 1 + RESPIRACION
+    lado = escala * (ancho / 2 * math.cos(a) + alto * math.sin(a))
+    hondo = escala * ancho / 2 * math.sin(a)
+    alzado = escala * (alto * math.cos(a) + ancho / 2 * math.sin(a))
+    factor = min(
+        (zona / 2 - margen) / lado,
+        (abajo - arriba - REBOTE) / (alzado + hondo),
+    )
+    sobra = abajo - arriba - REBOTE - factor * (alzado + hondo)
+    base = abajo - factor * hondo - sobra / 2
+    return factor, cx, cy, base - factor * alto / 2
 
 
 def _cuadros_de_movimiento(numero, inicio, vd, inicios):
@@ -829,7 +953,7 @@ def _cuadros_de_movimiento(numero, inicio, vd, inicios):
     )
 
 
-def _zona_de_pose(encaje, caja, reducida):
+def _zona_de_pose(encaje, caja, reducida, fmt=VERTICAL):
     """(centre x, bottom y) of the pose zone in the frame.
 
     `caja` is the pose box (or None for the whole image); `reducida` is the
@@ -838,19 +962,19 @@ def _zona_de_pose(encaje, caja, reducida):
     """
     if reducida is not None:
         factor, yc, alto = reducida
-        return ANCHO / 2, yc + alto * factor / 2
+        return _centro_x(fmt), yc + alto * factor / 2
     if encaje is None:
         # No readable size: the pose fills the frame, so its `caja` (already
         # validated by the caller) cannot be placed and the frame is the zone.
-        return ANCHO / 2, ALTO
+        return _centro_x(fmt), fmt.alto
     if caja is None:
-        return ANCHO / 2, ALTO - encaje[2]
+        return _centro_x(fmt), fmt.alto - encaje[2]
     x, y, _ = _al_cuadro(encaje, caja["x"] + caja["ancho"] / 2, caja["y"] + caja["alto"])
     return x, y
 
 
 def _colocacion_de_pose(nombre, personaje, pose_img, nombre_pose, tamanos,
-                        alto_apoyo):
+                        alto_apoyo, fmt=VERTICAL):
     """(region, placement) of a pose beside a support image.
 
     The region is the `caja` of the pose (the whole image without one);
@@ -858,7 +982,7 @@ def _colocacion_de_pose(nombre, personaje, pose_img, nombre_pose, tamanos,
     size the pose is taken as the full frame.
     """
     tam = _tamano(os.path.join(PERSONAJES, nombre),
-                  pose_img["archivo"], tamanos) or (ANCHO, ALTO)
+                  pose_img["archivo"], tamanos) or (fmt.ancho, fmt.alto)
     caja = _caja_de(personaje, nombre_pose)
     if caja is None:
         region = (tam[0] / 2, tam[1] / 2, tam[0], tam[1])
@@ -868,12 +992,16 @@ def _colocacion_de_pose(nombre, personaje, pose_img, nombre_pose, tamanos,
             caja["y"] + caja["alto"] / 2,
             caja["ancho"], caja["alto"],
         )
-    libre = (APOYO_ARRIBA + alto_apoyo + SEPARACION, SUBTITULO_ARRIBA)
-    return tam, caja, region, _colocar(region, libre)
+    if alto_apoyo is None or fmt.lado:
+        arriba = fmt.apoyo_arriba
+    else:
+        arriba = fmt.apoyo_arriba + alto_apoyo + fmt.separacion
+    libre = (arriba, _libre_abajo(fmt))
+    return tam, caja, region, _colocar(region, libre, fmt)
 
 
 def _capa_personaje(nombre, personaje, pose, escenas, usadas, mapa, apoyos,
-                    gestos=None, estilos=None, volumenes=None):
+                    gestos=None, estilos=None, volumenes=None, fmt=VERTICAL):
     """The character layer. With a list in `estilos` the body moves.
 
     `volumenes` maps a scene number to its opening factors; without it every
@@ -931,26 +1059,29 @@ def _capa_personaje(nombre, personaje, pose, escenas, usadas, mapa, apoyos,
                 datos["pose"] = extra
                 imagenes[extra] = cuadro(personaje, datos, inicio)["pose"]
         primera = gesto[0] if gesto else fija
-        reducido = int(esc["n"]) in apoyos
+        con_apoyo = int(esc["n"]) in apoyos
+        reducido = con_apoyo or fmt.siempre
         encajes = {
-            n: _encaje(nombre, img["archivo"], tamanos)
+            n: _encaje(nombre, img["archivo"], tamanos, fmt)
             for n, img in imagenes.items()
         }
         cajas = {}
         colocaciones = {}
         if reducido:
-            clave, origen = apoyos[int(esc["n"])]
-            estilo_apoyo, alto_apoyo = _apoyo(origen)
-            lineas.append(
-                _etiqueta_img(
-                    f'class="apoyo" src="{_e(PREFIJO + clave)}" alt=""'
-                    f' style="{estilo_apoyo}"',
-                    inicio, fin, PISTA_APOYO,
+            alto_apoyo = None
+            if con_apoyo:
+                clave, origen = apoyos[int(esc["n"])]
+                estilo_apoyo, alto_apoyo = _apoyo(origen, fmt)
+                lineas.append(
+                    _etiqueta_img(
+                        f'class="apoyo" src="{_e(PREFIJO + clave)}" alt=""'
+                        f' style="{estilo_apoyo}"',
+                        inicio, fin, PISTA_APOYO,
+                    )
                 )
-            )
             for n, img in imagenes.items():
                 colocaciones[n] = _colocacion_de_pose(
-                    nombre, personaje, img, n, tamanos, alto_apoyo
+                    nombre, personaje, img, n, tamanos, alto_apoyo, fmt
                 )
                 cajas[n] = colocaciones[n][1]
         elif estilos is not None:
@@ -962,7 +1093,7 @@ def _capa_personaje(nombre, personaje, pose, escenas, usadas, mapa, apoyos,
                 factor_p, _, _, yc = colocaciones[primera][3]
                 reducida = (factor_p, yc, colocaciones[primera][2][3])
             x, y = _zona_de_pose(
-                encajes[primera], cajas.get(primera), reducida
+                encajes[primera], cajas.get(primera), reducida, fmt
             )
             estilos.append(_cuadros_de_movimiento(numero, inicio, vd, inicios))
             lineas.append(
@@ -978,7 +1109,7 @@ def _capa_personaje(nombre, personaje, pose, escenas, usadas, mapa, apoyos,
             if reducido:
                 tam, _, _, (factor_p, cx, cy, yc) = colocaciones[visible]
                 atributos += (
-                    f' style="left:{_n(ANCHO / 2 - cx * factor_p)}px;'
+                    f' style="left:{_n(_centro_x(fmt) - cx * factor_p)}px;'
                     f"top:{_n(yc - cy * factor_p)}px;"
                     f"width:{_n(tam[0] * factor_p)}px;"
                     f'height:{_n(tam[1] * factor_p)}px;object-fit:contain"'
@@ -990,7 +1121,7 @@ def _capa_personaje(nombre, personaje, pose, escenas, usadas, mapa, apoyos,
             encaje = encajes[visible]
             if reducido:
                 factor_p, cx, cy, yc = colocaciones[visible][3]
-                x = ANCHO / 2 + (x - cx) * factor_p
+                x = _centro_x(fmt) + (x - cx) * factor_p
                 y = yc + (y - cy) * factor_p
                 factor = factor_p
             else:
@@ -1013,7 +1144,7 @@ def _capa_personaje(nombre, personaje, pose, escenas, usadas, mapa, apoyos,
             encaje = encajes[visible]
             if reducido:
                 factor_p, cx, cy, yc = colocaciones[visible][3]
-                x = ANCHO / 2 + (x - cx) * factor_p
+                x = _centro_x(fmt) + (x - cx) * factor_p
                 y = yc + (y - cy) * factor_p
                 factor = factor_p
             else:
@@ -1113,6 +1244,23 @@ def _trozos_de_escena(esc):
     ]
     palabras = _normalizar(validas, base, _ms(base + esc["vd"]))
     return _trozos(palabras)
+
+
+def _comprobar_trozos(escenas, fmt):
+    """Reject a chunk longer than the format allows (see `trozo_max`)."""
+    if fmt.trozo_max is None:
+        return
+    for esc in escenas:
+        for trozo in _trozos_de_escena(esc):
+            texto = " ".join(p["palabra"] for p in trozo)
+            if len(texto) > fmt.trozo_max:
+                raise _Error(
+                    f"La escena {int(esc['n'])} tiene un subtítulo de"
+                    f" {len(texto)} caracteres ({_corto(texto, 60)}) y en"
+                    f" formato {fmt.nombre} caben como mucho {fmt.trozo_max}:"
+                    " acórtalo con las correcciones de config.json o usa"
+                    ' "formato": "vertical"'
+                )
 
 
 def _inicio_de_trozo(trozo):
@@ -1225,14 +1373,15 @@ def _capa_musica(carpeta, escenas, total):
     return salida
 
 
-ESTILO = f"""    html, body {{ margin: 0; background: #000; }}
-    #root {{ position: relative; width: {ANCHO}px; height: {ALTO}px;
+def _estilo(fmt):
+    return f"""    html, body {{ margin: 0; background: #000; }}
+    #root {{ position: relative; width: {fmt.ancho}px; height: {fmt.alto}px;
       overflow: hidden; background: #1a1a1a; color: #FFFFFF; }}
     .pose {{ position: absolute; left: 0; top: 0; width: 100%; height: 100%;
       object-fit: contain; }}
     .boca, .ojos {{ position: absolute; }}
-    .subtitulo {{ position: absolute; left: 0; right: 0; bottom: {SUBTITULO_ABAJO}px;
-      text-align: center; font: 700 {SUBTITULO_LETRA}px/{SUBTITULO_INTERLINEA} sans-serif;
+    .subtitulo {{ position: absolute; left: 0; right: 0; bottom: {fmt.subtitulo_abajo}px;
+      text-align: center; font: 700 {fmt.subtitulo_letra}px/{SUBTITULO_INTERLINEA} sans-serif;
       padding: 0 70px; overflow-wrap: anywhere;
       text-shadow: 0 0 8px #000, 0 0 3px #000; }}"""
 
@@ -1240,7 +1389,7 @@ ESTILO = f"""    html, body {{ margin: 0; background: #000; }}
 ESTILO_CUERPO = """    .cuerpo { position: absolute; left: 0; top: 0; width: 100%; height: 100%; }"""
 
 
-def _documento(acento, total, capas, estilos_movimiento=None):
+def _documento(acento, total, capas, estilos_movimiento=None, fmt=VERTICAL):
     # Every timed element needs a unique id: HyperFrames only renders media
     # it can find by id. Ids follow document order, so output stays stable.
     cuerpo = "\n".join(
@@ -1248,10 +1397,11 @@ def _documento(acento, total, capas, estilos_movimiento=None):
     )
     # The movement rules are added only when the body moves: None means
     # `"movimiento": false`, a list (even empty) holds the scenes' keyframes.
+    base = _estilo(fmt)
     if estilos_movimiento is None:
-        estilo = ESTILO
+        estilo = base
     else:
-        estilo = "\n".join([ESTILO, ESTILO_CUERPO, *estilos_movimiento])
+        estilo = "\n".join([base, ESTILO_CUERPO, *estilos_movimiento])
     return (
         "<!doctype html>\n"
         '<html lang="es">\n'
@@ -1264,7 +1414,7 @@ def _documento(acento, total, capas, estilos_movimiento=None):
         # Clips are timed by data-start alone: no script timeline to wait for.
         '  <div id="root" data-composition-id="video" data-no-timeline'
         ' data-start="0"'
-        f' data-width="{ANCHO}" data-height="{ALTO}"'
+        f' data-width="{fmt.ancho}" data-height="{fmt.alto}"'
         f' data-duration="{_n(total)}">\n'
         f"{cuerpo}\n"
         "  </div>\n"
@@ -1389,12 +1539,14 @@ def video_armar(carpeta):
         )
     try:
         config = _leer_config(carpeta)
+        fmt = FORMATOS[validar_formato(config.get("formato", AUSENTE))]
         acento = _acento(config)
         reemplazos = _correcciones(config)
         movimiento = _movimiento_activo(config)
         apertura = _apertura_activa(config)
         escenas, total = _reunir(carpeta, base)
         _corregir(escenas, reemplazos)
+        _comprobar_trozos(escenas, fmt)
         nombre = config["personaje"]
         personaje, pose = _personaje(nombre)
         mapa, apoyos, gestos = _poses_por_escena(
@@ -1423,7 +1575,7 @@ def video_armar(carpeta):
             capas = (
                 _capa_personaje(
                     nombre, personaje, pose, escenas, usadas, mapa, apoyos,
-                    gestos, estilos, volumenes
+                    gestos, estilos, volumenes, fmt
                 )
                 + _capa_subtitulos(escenas, acento)
                 + _capa_voz(escenas)
@@ -1441,7 +1593,7 @@ def video_armar(carpeta):
     except _Error as exc:
         return _err(str(exc))
     error = _escribir(
-        carpeta, _ruta(base), _documento(acento, total, capas, estilos), usadas
+        carpeta, _ruta(base), _documento(acento, total, capas, estilos, fmt), usadas
     )
     if error:
         return _err(error)
