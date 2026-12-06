@@ -28,7 +28,7 @@ SAY_OK = (
 )
 SAY_SIN_VOZ = "Alex                en_US    # Most people recognize me.\n"
 
-TODOS = ("node", "ffmpeg", "whisper-cli", "hyperframes", "say")
+TODOS = ("node", "ffmpeg", "whisper-cli", "hyperframes", "say", "rhubarb")
 SECRETO = "sk-secreto-123"
 CURL = (
     '  Instalar: mkdir -p "$HOME/.cache/atta-video" && curl -fL -o'
@@ -97,7 +97,7 @@ class DoctorOutputTest(unittest.TestCase):
         self.assertEqual(
             out,
             "✓ node\n✓ ffmpeg\n✓ whisper\n✓ hyperframes\n✓ voz local\n"
-            "✓ ELEVENLABS_API_KEY\nTodo listo.\n",
+            "✓ ELEVENLABS_API_KEY\n✓ rhubarb\nTodo listo.\n",
         )
         self.assertNotIn("Instalar:", out)
 
@@ -116,8 +116,43 @@ class DoctorOutputTest(unittest.TestCase):
             " > Contenido hablado > Voz del sistema\n"
             "✗ ELEVENLABS_API_KEY\n"
             "  Instalar: export ELEVENLABS_API_KEY=<tu clave>\n"
+            "✗ rhubarb\n  Instalar: " + doctor_mod.INSTALAR_RHUBARB + "\n"
             "Faltan dependencias obligatorias: 5.\n",
         )
+
+    def test_rhubarb_missing_is_optional(self):
+        present = tuple(n for n in TODOS if n != "rhubarb")
+        code, out, err = check(present=present)
+        self.assertEqual(code, 0)
+        self.assertEqual(err, "")
+        self.assertIn(
+            "✗ rhubarb\n  Instalar: " + doctor_mod.INSTALAR_RHUBARB + "\n", out
+        )
+        self.assertTrue(out.endswith("Todo listo.\n"))
+        self.assertIn("https://github.com/DanielSWolf/rhubarb-lip-sync/releases", doctor_mod.INSTALAR_RHUBARB)
+        self.assertIn("1.14.0", doctor_mod.INSTALAR_RHUBARB)
+        self.assertIn("ATTA_RHUBARB", doctor_mod.INSTALAR_RHUBARB)
+        self.assertNotIn("brew", doctor_mod.INSTALAR_RHUBARB)
+        self.assertNotIn("\n", doctor_mod.INSTALAR_RHUBARB)
+
+    def test_rhubarb_from_env_counts_as_present(self):
+        present = tuple(n for n in TODOS if n != "rhubarb")
+        with mock.patch("atta_video.video_bocas.os.access", return_value=True):
+            code, out, err = check(
+                present=present,
+                env={"ELEVENLABS_API_KEY": SECRETO, "ATTA_RHUBARB": "/x/rhubarb"},
+                files=(modelo_predeterminado(), "/x/rhubarb"),
+            )
+        self.assertEqual(code, 0)
+        self.assertIn("✓ rhubarb\n", out)
+
+    def test_help_mentions_rhubarb(self):
+        for columns in ("40", "80"):
+            with mock.patch.dict(os.environ, {"COLUMNS": columns}):
+                code, out, err = run_cli(["doctor", "--help"])
+            self.assertIn("rhubarb", out)
+            for line in out.splitlines():
+                self.assertLessEqual(len(line), int(columns))
 
     def test_only_key_missing_is_ok(self):
         code, out, err = check(env={})
