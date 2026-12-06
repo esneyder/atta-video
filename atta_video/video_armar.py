@@ -29,8 +29,15 @@ from atta_video.animacion import (
 from atta_video.ejemplo import PERSONAJES
 from atta_video.hoja import _tamano
 from atta_video.video_bocas import Invalida, _numero, _validar, descubrir
-from atta_video.video_nuevo import _consejo, _err, _motivo, _mostrar
-from atta_video.video_voz import Fallo, _isdir, _isfile, _leer_config, _ruta
+from atta_video.video_nuevo import _consejo, _corto, _err, _motivo, _mostrar
+from atta_video.video_voz import (
+    Fallo,
+    _isdir,
+    _isfile,
+    _leer_config,
+    _leer_escenas,
+    _ruta,
+)
 
 ACENTO_DEFECTO = "#FFD400"
 ACENTO_RE = re.compile(r"#(?:[0-9A-Fa-f]{3}|[0-9A-Fa-f]{6})", re.ASCII)
@@ -44,6 +51,7 @@ VOLUMEN_BAJO = 0.15
 ANCHO, ALTO = 1080, 1920
 IMAGENES = "personaje"
 PREFIJO = IMAGENES + "/"
+DIGITOS_ESCENA = 6
 
 
 class _Error(Exception):
@@ -147,6 +155,67 @@ def _dentro(raiz, ruta):
     return os.path.realpath(ruta).startswith(raiz + os.sep)
 
 
+def _poses_por_escena(carpeta, config, nombre, personaje):
+    """Validate `escenas` of config.json; return {scene number: pose name}."""
+    if "escenas" not in config:
+        return {}
+    crudo = config["escenas"]
+    if not isinstance(crudo, dict):
+        raise _Error(
+            'El "escenas" de config.json debe ser un objeto con el número de'
+            " escena como clave; corrígelo o quita la clave"
+        )
+    if not crudo:
+        return {}
+    mapa = {}
+    for clave, entrada in crudo.items():
+        # The length cap keeps int() below Python's digit limit.
+        if (
+            len(clave) > DIGITOS_ESCENA
+            or re.fullmatch(r"[1-9][0-9]*", clave) is None
+        ):
+            raise _Error(
+                f"La clave de escenas {_corto(clave)} no es un número de"
+                ' escena; usa "1", "2", …'
+            )
+        mapa[int(clave)] = entrada
+    poses = {}
+    for numero in sorted(mapa):
+        entrada = mapa[numero]
+        if not isinstance(entrada, dict) or "pose" not in entrada:
+            raise _Error(
+                f"La escena {numero} de config.json debe ser un objeto con"
+                ' "pose"; corrígelo'
+            )
+        pose = entrada["pose"]
+        if not isinstance(pose, str) or not pose or "\0" in pose:
+            raise _Error(
+                f"La pose de la escena {numero} debe ser un texto no vacío;"
+                " corrígelo en config.json"
+            )
+        poses[numero] = pose
+    total = len(_leer_escenas(carpeta))
+    for numero in sorted(poses):
+        if numero > total:
+            raise _Error(
+                f"config.json menciona la escena {numero}, pero guion.md"
+                f" tiene {total} escenas"
+            )
+    nombres = [
+        p["nombre"]
+        for p in personaje["poses"]
+        if isinstance(p, dict) and isinstance(p.get("nombre"), str)
+    ]
+    for numero in sorted(poses):
+        if poses[numero] not in nombres:
+            lista = ", ".join(_mostrar(n) for n in nombres)
+            raise _Error(
+                f"La escena {numero} pide la pose {_mostrar(poses[numero])},"
+                f" que no existe en el personaje {nombre}. Poses: {lista}"
+            )
+    return poses
+
+
 def _imagen(nombre, ruta, usadas):
     """Validate an image of the character and record it for the copy.
 
@@ -222,14 +291,14 @@ def _al_cuadro(encaje, x, y):
     return dx + x * factor, dy + y * factor, factor
 
 
-def _capa_personaje(nombre, personaje, pose, escenas, usadas):
+def _capa_personaje(nombre, personaje, pose, escenas, usadas, mapa):
     lineas = []
     tamanos = {}
     for esc in escenas:
         inicio, vd = esc["inicio"], esc["vd"]
         fin = inicio + vd
         datos = {
-            "pose": pose,
+            "pose": mapa.get(int(esc["n"]), pose),
             "voz_inicio": inicio,
             "voz_duracion": vd,
             "duracion": vd,
@@ -534,6 +603,7 @@ def video_armar(carpeta):
         escenas, total = _reunir(carpeta, base)
         nombre = config["personaje"]
         personaje, pose = _personaje(nombre)
+        mapa = _poses_por_escena(carpeta, config, nombre, personaje)
         claves = personaje.get("bocas")
         for esc in escenas:
             for _, boca in esc["linea"]:
@@ -546,7 +616,7 @@ def video_armar(carpeta):
         usadas = {}
         try:
             capas = (
-                _capa_personaje(nombre, personaje, pose, escenas, usadas)
+                _capa_personaje(nombre, personaje, pose, escenas, usadas, mapa)
                 + _capa_subtitulos(escenas, acento)
                 + _capa_voz(escenas)
                 + _capa_musica(carpeta, escenas, total)

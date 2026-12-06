@@ -555,6 +555,129 @@ class Feliz(Base):
         self.assertEqual(r.returncode, 0, salida[-4000:])
 
 
+class PosesPorEscena(Base):
+    def setUp(self):
+        super().setUp()
+        self.pj["poses"][1]["nombre"] = "saluda"
+        self.pj["poses"][1]["archivo"] = "poses/saluda.svg"
+        self.guardar_personaje()
+        escribir("personajes/luna/poses/saluda.svg")
+        for n in range(1, 6):
+            self.escena(n)
+        self.guion(5)
+
+    def guion(self, cuantas):
+        escribir("videos/demo/guion.md", "".join(
+            f"## Escena {n}\nTexto {n}\n\n" for n in range(1, cuantas + 1)))
+
+    def poses_html(self):
+        return re.findall(r'<img id="[^"]*" class="clip pose" src="([^"]*)"', self.html())
+
+    def test_pose_elegida_solo_en_su_escena(self):
+        self.config(escenas={"3": {"pose": "saluda"}})
+        code, out, err = self.armar()
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(self.poses_html(), [
+            "personaje/poses/frente.svg", "personaje/poses/frente.svg",
+            "personaje/poses/saluda.svg", "personaje/poses/frente.svg",
+            "personaje/poses/frente.svg"])
+
+    def test_pose_inexistente(self):
+        self.config(escenas={"3": {"pose": "baila"}})
+        err = self.assertFalla()
+        self.assertEqual(
+            err,
+            "La escena 3 pide la pose baila, que no existe en el personaje"
+            " luna. Poses: frente, saluda\n")
+        for ingles in ENGLISH_ARGPARSE:
+            self.assertNotIn(ingles, err)
+
+    def test_escena_inexistente(self):
+        self.config(escenas={"7": {"pose": "saluda"}})
+        err = self.assertFalla()
+        self.assertEqual(
+            err, "config.json menciona la escena 7, pero guion.md tiene 5"
+            " escenas\n")
+
+    def test_vacio_equivale_a_sin_clave_y_no_lee_guion(self):
+        os.remove("videos/demo/guion.md")
+        self.assertEqual(self.armar()[0], 0)
+        sin = self.html()
+        self.config(escenas={})
+        self.assertEqual(self.armar()[0], 0)
+        self.assertEqual(self.html(), sin)
+
+    def test_guion_ausente_con_escenas(self):
+        os.remove("videos/demo/guion.md")
+        self.config(escenas={"1": {"pose": "saluda"}})
+        self.assertFalla("Falta guion.md")
+
+    def test_orden_escena_antes_que_pose(self):
+        self.config(escenas={"7": {"pose": "saluda"}, "3": {"pose": "baila"}})
+        err = self.assertFalla()
+        self.assertIn("menciona la escena 7", err)
+
+    def test_orden_numerico(self):
+        for n in range(6, 11):
+            self.escena(n)
+        self.guion(10)
+        self.config(escenas={"12": {"pose": "saluda"},
+                             "11": {"pose": "saluda"}})
+        self.assertIn("menciona la escena 11", self.assertFalla())
+        self.config(escenas={"10": {"pose": "baila"}, "9": {"pose": "baila"}})
+        self.assertIn("La escena 9 pide", self.assertFalla())
+
+    def test_formas_invalidas(self):
+        obj = 'El "escenas" de config.json debe ser un objeto'
+        casos = [([], obj), ("x", obj), (3, obj), (None, obj)]
+        for clave in ("x", "", "0", "-1", "03", " 3", "3\u0000"):
+            casos.append(({clave: {"pose": "saluda"}},
+                          "no es un número de escena"))
+        for entrada in ([], "saluda", {}, {"otra": 1}):
+            casos.append(({"3": entrada},
+                          'La escena 3 de config.json debe ser un objeto con'
+                          ' "pose"; corrígelo'))
+        for pose in (1, "", "a\u0000b", None):
+            casos.append(({"3": {"pose": pose}},
+                          "La pose de la escena 3 debe ser un texto no vacío;"
+                          " corrígelo en config.json"))
+        for escenas, texto in casos:
+            with self.subTest(escenas=escenas):
+                self.config(escenas=escenas)
+                self.assertFalla(texto)
+
+    def test_clave_larga_sin_traceback(self):
+        for clave in ("9" * 5000, "1" * 7):
+            with self.subTest(digitos=len(clave)):
+                self.config(escenas={clave: {"pose": "saluda"}})
+                err = self.assertFalla("no es un número de escena")
+                self.assertNotIn("Traceback", err)
+                self.assertLess(len(err), 200)
+
+    def test_clave_en_el_limite_es_numero_de_escena(self):
+        self.config(escenas={"999999": {"pose": "saluda"}})
+        self.assertIn("menciona la escena 999999", self.assertFalla())
+
+    def test_forma_antes_que_escena_inexistente(self):
+        self.config(escenas={"7": {"pose": "saluda"}, "3": "x"})
+        self.assertIn('La escena 3 de config.json debe ser un objeto',
+                      self.assertFalla())
+        self.config(escenas={"7": {"pose": "saluda"}, "3": {"pose": 1}})
+        self.assertIn("La pose de la escena 3", self.assertFalla())
+
+    def test_pose_con_control_se_muestra_escapada(self):
+        self.config(escenas={"3": {"pose": "a\nb"}})
+        err = self.assertFalla()
+        self.assertEqual(
+            err,
+            "La escena 3 pide la pose 'a\\nb', que no existe en el personaje"
+            " luna. Poses: frente, saluda\n")
+
+    def test_claves_extra_se_ignoran(self):
+        self.config(escenas={"3": {"pose": "saluda", "otra": 1}})
+        self.assertEqual(self.armar()[0], 0)
+
+
 class Hostiles(Base):
     def prueba(self, texto_json, nombre="escena-1.json"):
         self.escena(1)
