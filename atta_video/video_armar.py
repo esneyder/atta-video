@@ -7,6 +7,10 @@ Joins three layers into `videos/<nombre>/index.html`:
 - subtitles: phrase chunks of up to 28 characters, with the spoken word in the
   accent colour (`color_acento` in `config.json`, `#RGB` or `#RRGGBB`,
   default `#FFD400`);
+- background: `fondo` in `config.json` (`#RGB` or `#RRGGBB`, default `#1a1a1a`)
+  paints the frame behind the character;
+- subtitle text colour: optional `color_subtitulos` in `config.json`
+  (`#RGB` or `#RRGGBB`, default white, with a halo that contrasts with it);
 - music: `musica.*` of the video folder, lowered while the voice speaks.
 
 The character body breathes, sways and bounces at the start of every
@@ -56,6 +60,7 @@ CIERRES = ".?!:"
 # one and is highlighted at least this long, when the scene has room for it.
 MIN_SUBTITULO = 0.04
 ACENTO_DEFECTO = "#FFD400"
+FONDO_DEFECTO = "#1a1a1a"
 ACENTO_RE = re.compile(r"#(?:[0-9A-Fa-f]{3}|[0-9A-Fa-f]{6})", re.ASCII)
 COLA = 0.5
 MAXIMO = 86400.0
@@ -267,6 +272,43 @@ def _acento(config):
             ' #RGB o #RRGGBB, por ejemplo "#FFD400", o quita la clave'
         )
     return valor
+
+
+def _fondo(config):
+    if "fondo" not in config:
+        return FONDO_DEFECTO
+    valor = config["fondo"]
+    if not isinstance(valor, str) or ACENTO_RE.fullmatch(valor) is None:
+        raise _Error(
+            'El "fondo" de config.json no es válido. Usa un color'
+            ' #RGB o #RRGGBB, por ejemplo "#1a1a1a", o quita la clave'
+        )
+    return valor
+
+
+def _color_subtitulos(config):
+    """The validated `color_subtitulos` of config.json, or None when absent."""
+    if "color_subtitulos" not in config:
+        return None
+    valor = config["color_subtitulos"]
+    if not isinstance(valor, str) or ACENTO_RE.fullmatch(valor) is None:
+        raise _Error(
+            'El "color_subtitulos" de config.json no es válido. Usa un color'
+            ' #RGB o #RRGGBB, por ejemplo "#1a1a1a", o quita la clave'
+        )
+    return valor
+
+
+def _luminancia(color):
+    """WCAG relative luminance (0 black .. 1 white) of #RGB or #RRGGBB."""
+    hexa = color[1:]
+    if len(hexa) == 3:
+        hexa = "".join(c * 2 for c in hexa)
+    canales = []
+    for i in (0, 2, 4):
+        c = int(hexa[i:i + 2], 16) / 255
+        canales.append(c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4)
+    return 0.2126 * canales[0] + 0.7152 * canales[1] + 0.0722 * canales[2]
 
 
 def _movimiento_activo(config):
@@ -1376,7 +1418,7 @@ def _capa_musica(carpeta, escenas, total):
 def _estilo(fmt):
     return f"""    html, body {{ margin: 0; background: #000; }}
     #root {{ position: relative; width: {fmt.ancho}px; height: {fmt.alto}px;
-      overflow: hidden; background: #1a1a1a; color: #FFFFFF; }}
+      overflow: hidden; background: {FONDO_DEFECTO}; color: #FFFFFF; }}
     .pose {{ position: absolute; left: 0; top: 0; width: 100%; height: 100%;
       object-fit: contain; }}
     .boca, .ojos {{ position: absolute; }}
@@ -1389,7 +1431,8 @@ def _estilo(fmt):
 ESTILO_CUERPO = """    .cuerpo { position: absolute; left: 0; top: 0; width: 100%; height: 100%; }"""
 
 
-def _documento(acento, total, capas, estilos_movimiento=None, fmt=VERTICAL):
+def _documento(acento, total, capas, estilos_movimiento=None, fmt=VERTICAL,
+               fondo=FONDO_DEFECTO, color_subtitulos=None):
     # Every timed element needs a unique id: HyperFrames only renders media
     # it can find by id. Ids follow document order, so output stays stable.
     cuerpo = "\n".join(
@@ -1402,6 +1445,20 @@ def _documento(acento, total, capas, estilos_movimiento=None, fmt=VERTICAL):
         estilo = base
     else:
         estilo = "\n".join([base, ESTILO_CUERPO, *estilos_movimiento])
+    if fondo != FONDO_DEFECTO:
+        estilo = estilo.replace(
+            f"background: {FONDO_DEFECTO};", f"background: {fondo};", 1
+        )
+    if color_subtitulos is not None:
+        # Dark text gets a light halo; the default halo is dark, for light text.
+        halo = "#fff" if _luminancia(color_subtitulos) < 0.5 else "#000"
+        estilo = estilo.replace(
+            "padding: 0 70px; overflow-wrap: anywhere;\n"
+            "      text-shadow: 0 0 8px #000, 0 0 3px #000;",
+            f"padding: 0 70px; overflow-wrap: anywhere; color: {color_subtitulos};\n"
+            f"      text-shadow: 0 0 8px {halo}, 0 0 3px {halo};",
+            1,
+        )
     return (
         "<!doctype html>\n"
         '<html lang="es">\n'
@@ -1541,6 +1598,8 @@ def video_armar(carpeta):
         config = _leer_config(carpeta)
         fmt = FORMATOS[validar_formato(config.get("formato", AUSENTE))]
         acento = _acento(config)
+        fondo = _fondo(config)
+        color_subtitulos = _color_subtitulos(config)
         reemplazos = _correcciones(config)
         movimiento = _movimiento_activo(config)
         apertura = _apertura_activa(config)
@@ -1593,7 +1652,10 @@ def video_armar(carpeta):
     except _Error as exc:
         return _err(str(exc))
     error = _escribir(
-        carpeta, _ruta(base), _documento(acento, total, capas, estilos, fmt), usadas
+        carpeta, _ruta(base), _documento(
+            acento, total, capas, estilos, fmt, fondo, color_subtitulos
+        ),
+        usadas
     )
     if error:
         return _err(error)

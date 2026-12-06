@@ -604,6 +604,73 @@ class Feliz(Base):
             err = self.assertFalla("color_acento")
             self.assertIn("#RRGGBB", err)
 
+    def test_fondo_rrggbb_y_rgb(self):
+        for valor in ("#223344", "#0af"):
+            self.config(fondo=valor)
+            code, _, _ = self.armar()
+            self.assertEqual(code, 0)
+            html = self.html()
+            self.assertIn(f"overflow: hidden; background: {valor}; color", html)
+            self.assertNotIn("#1a1a1a", html)
+
+    def test_fondo_ausente_deja_1a1a1a(self):
+        self.armar()
+        self.assertIn("overflow: hidden; background: #1a1a1a; color", self.html())
+
+    def test_fondo_invalido(self):
+        for valor in ("", "red", "#12", "#GGGGGG", "#fff\n", 5, None, ["#fff"]):
+            self.config(fondo=valor)
+            err = self.assertFalla("fondo")
+            self.assertIn(
+                'El "fondo" de config.json no es válido. Usa un color'
+                ' #RGB o #RRGGBB, por ejemplo "#1a1a1a", o quita la clave',
+                err,
+            )
+
+    def estilo_subtitulo(self):
+        return re.search(r"\.subtitulo \{[^}]*\}", self.html()).group(0)
+
+    def test_color_subtitulos_aplicado(self):
+        for valor in ("#223344", "#0af"):
+            self.config(color_subtitulos=valor)
+            code, _, _ = self.armar()
+            self.assertEqual(code, 0)
+            self.assertIn(f"color: {valor};", self.estilo_subtitulo())
+
+    def test_color_subtitulos_oscuro_usa_halo_claro(self):
+        for valor in ("#223344", "#000"):
+            self.config(color_subtitulos=valor)
+            self.armar()
+            estilo = self.estilo_subtitulo()
+            self.assertIn("text-shadow: 0 0 8px #fff, 0 0 3px #fff;", estilo)
+            self.assertNotIn("#000,", estilo)
+
+    def test_color_subtitulos_claro_conserva_halo_oscuro(self):
+        for valor in ("#ffffff", "#f7f1e6", "#ff0"):
+            self.config(color_subtitulos=valor)
+            self.armar()
+            self.assertIn(
+                "text-shadow: 0 0 8px #000, 0 0 3px #000;", self.estilo_subtitulo()
+            )
+
+    def test_color_subtitulos_ausente_html_igual(self):
+        self.armar()
+        html = self.html()
+        self.assertNotIn("color_subtitulos", html)
+        self.assertNotIn("color: #", self.estilo_subtitulo())
+        self.assertIn("text-shadow: 0 0 8px #000, 0 0 3px #000;", html)
+        self.assertIn("overflow: hidden; background: #1a1a1a; color: #FFFFFF;", html)
+
+    def test_color_subtitulos_invalido(self):
+        for valor in ("", "red", "#12", "#GGGGGG", "#fff\n", 5, None, ["#fff"]):
+            self.config(color_subtitulos=valor)
+            err = self.assertFalla("color_subtitulos")
+            self.assertIn(
+                'El "color_subtitulos" de config.json no es válido. Usa un color'
+                ' #RGB o #RRGGBB, por ejemplo "#1a1a1a", o quita la clave',
+                err,
+            )
+
     def subs(self):
         return [
             (float(i), float(d), c)

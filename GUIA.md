@@ -97,6 +97,8 @@ Lo normal es combinar: la pose sale de A o B, y las bocas de C o D.
 
 1. Pide o exporta la pose **sin boca**, en SVG. Si el video es vertical, lo
    ideal es un lienzo de 1080×1920 con el personaje ya ubicado y su fondo.
+   Mejor aún: deja la pose con fondo transparente y pon el color en `"fondo"`
+   de `config.json`; así, al moverse el personaje, no se ven esquinas.
 2. Cópiala a `personajes/luna/poses/` (por ejemplo `frente.svg`).
 3. Abre `personajes/luna/personaje.json` con un editor de texto y, en la pose,
    cambia `"archivo"` por la ruta de tu imagen (`"poses/frente.svg"`).
@@ -250,6 +252,8 @@ Consejos: frases cortas, 3 a 6 escenas, unos 10 segundos por escena.
 | `color_acento` | El color con que se resalta la palabra que se está diciendo |
 | `velocidad` | Opcional. El ritmo de la voz de ElevenLabs en este video: un número entre `0.7` (más lenta) y `1.2` (más rápida); `1` es la normal. La voz local la ignora. Si la cambias, repite `voz`, `bocas`, `armar` y `render` |
 | `formato` | Opcional. El tamaño del video: `"vertical"` (por defecto, 1080×1920, sale como `out/<nombre>.mp4`), `"horizontal"` (1920×1080, el personaje a la izquierda, la imagen de apoyo a la derecha y los subtítulos abajo, sale como `out/<nombre>-horizontal.mp4`) o `"cuadrado"` (1080×1080, sale como `out/<nombre>-cuadrado.mp4`). Cualquier otro valor es un error: `formato de config.json debe ser "vertical", "horizontal" o "cuadrado"`. En horizontal y cuadrado cada trozo de subtítulo admite como mucho 28 caracteres: una corrección más larga hace fallar `armar` con un error que nombra la escena. Después de cambiarlo, repite `armar` y `render` |
+| `fondo` | Opcional. El color del cuadro detrás del personaje (`#RGB` o `#RRGGBB`); si falta, `#1a1a1a`. Úsalo con una pose transparente. Un valor no válido es un error |
+| `color_subtitulos` | Opcional. El color del texto de los subtítulos (`#RGB` o `#RRGGBB`); si falta, blanco. Con un color oscuro el contorno pasa a blanco; con uno claro sigue oscuro. Úsalo con un `fondo` claro. Un valor no válido es un error |
 | `movimiento` | Opcional. `true` (por defecto) hace que el personaje respire, se balancee y rebote al empezar cada trozo de subtítulo; `false` lo deja quieto, como antes. Cualquier otro valor es un error: usa `true` o `false`, o quita la clave |
 | `bocas` | Opcional. `"texto"` (por defecto) deduce las bocas del texto; `"audio"` las calcula del audio con Rhubarb (`rhubarb` opcional: en el PATH o en `ATTA_RHUBARB`, versión 1.14.0 desde https://github.com/DanielSWolf/rhubarb-lip-sync/releases; necesita también `ffmpeg`). Sin `rhubarb` verás `Falta rhubarb: …`; cualquier otro valor da `bocas de config.json debe ser "texto" o "audio"`. Si la cambias, repite `bocas`, `armar` y `render` |
 | `apertura_por_volumen` | Opcional. `true` (por defecto) abre la boca más o menos según el volumen de la voz de cada escena (entre el 85 % y el 115 % de alto; no afecta a `mbp`, `silencio`, `r` ni al reposo de la pose); `false` deja las bocas como antes. Cualquier otro valor es un error: usa `true` o `false`, o quita la clave |
