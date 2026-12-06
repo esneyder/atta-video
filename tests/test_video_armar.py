@@ -2442,6 +2442,22 @@ class Correcciones(Base):
         textos = self.armado("Yata.", correcciones={"Yata": "Atta"})
         self.assertEqual(textos, {"Atta."})
 
+    def test_dos_coincidencias_en_la_misma_palabra(self):
+        textos = self.armado("Yata.Yata", correcciones={"Yata": "Atta"})
+        self.assertEqual(textos, {"Atta.Atta"})
+
+    def test_dos_coincidencias_con_signos_entre_ambas(self):
+        textos = self.armado("Eres?¿Eres", correcciones={"Eres": "¿Eres?"})
+        self.assertEqual(textos, {"¿Eres?¿Eres?"})
+
+    def test_no_duplica_el_signo_inicial_tras_otro_signo(self):
+        textos = self.armado("(¿Eres", correcciones={"Eres": "¿Eres"})
+        self.assertEqual(textos, {"(¿Eres"})
+
+    def test_no_duplica_el_signo_final_antes_de_otro_signo(self):
+        textos = self.armado("Eres?!", correcciones={"Eres": "Eres?"})
+        self.assertEqual(textos, {"Eres?!"})
+
     def test_solo_palabras_completas(self):
         textos = self.armado("Yatagán", "Yata", correcciones={"Yata": "Atta"})
         self.assertIn("Yatagán Atta", textos)
