@@ -259,24 +259,40 @@ def _factores_de_volumen(ruta):
     ]
 
 
-def _volumen_de_boca(personaje, pose, imagen, linea, factores, local, vd):
-    """Opening factor of the mouth drawn at `local` seconds into a scene.
+def _ventana_de_volumen(inicio, t):
+    """Index of the VOLUMEN_VENTANA window visible at `t` in a scene at `inicio`.
+
+    Window changes sit at `inicio + i * VOLUMEN_VENTANA` (see `_cambios`); the
+    index is settled against those same sums so a change time never reads as
+    the window before it.
+    """
+    i = int((t - inicio) / VOLUMEN_VENTANA)
+    while inicio + (i + 1) * VOLUMEN_VENTANA <= t:
+        i += 1
+    while i > 0 and inicio + i * VOLUMEN_VENTANA > t:
+        i -= 1
+    return i
+
+
+def _volumen_de_boca(personaje, pose, imagen, linea, factores, inicio, t, vd):
+    """Opening factor of the mouth drawn at `t` in a scene that starts at `inicio`.
 
     1.0 for mbp, silencio, r, the pose's reposo and anything outside the voice
     or past the measured audio.
     """
+    local = t - inicio
     if not factores or not 0 <= local < vd:
         return 1.0
     clave = None
-    for inicio, nombre in linea:
-        if inicio > local:
+    for desde, nombre in linea:
+        if desde > local:
             break
         clave = nombre
     if clave is None or clave in BOCAS_FIJAS:
         return 1.0
     if imagen == _reposo(_pose_cruda(personaje, pose)):
         return 1.0
-    i = int(local / VOLUMEN_VENTANA)
+    i = _ventana_de_volumen(inicio, t)
     return factores[i] if i < len(factores) else 1.0
 
 
@@ -871,7 +887,7 @@ def _capa_personaje(nombre, personaje, pose, escenas, usadas, mapa, apoyos,
                 c["rotacion"], c["escala_x"],
                 _volumen_de_boca(
                     personaje, visible, c["boca"], esc["linea"], factores,
-                    t - inicio, vd,
+                    inicio, t, vd,
                 ),
             )))
             ojos.append((t, (
