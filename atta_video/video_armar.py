@@ -29,7 +29,7 @@ from atta_video.animacion import (
 from atta_video.ejemplo import PERSONAJES
 from atta_video.hoja import _tamano
 from atta_video.video_bocas import Invalida, _numero, _validar, descubrir
-from atta_video.video_nuevo import _consejo, _err, _motivo, _mostrar
+from atta_video.video_nuevo import _consejo, _corto, _err, _motivo, _mostrar
 from atta_video.video_voz import (
     Fallo,
     _isdir,
@@ -51,6 +51,7 @@ VOLUMEN_BAJO = 0.15
 ANCHO, ALTO = 1080, 1920
 IMAGENES = "personaje"
 PREFIJO = IMAGENES + "/"
+DIGITOS_ESCENA = 6
 
 
 class _Error(Exception):
@@ -168,19 +169,16 @@ def _poses_por_escena(carpeta, config, nombre, personaje):
         return {}
     mapa = {}
     for clave, entrada in crudo.items():
-        if re.fullmatch(r"[1-9][0-9]*", clave) is None:
+        # The length cap keeps int() below Python's digit limit.
+        if (
+            len(clave) > DIGITOS_ESCENA
+            or re.fullmatch(r"[1-9][0-9]*", clave) is None
+        ):
             raise _Error(
-                f"La clave de escenas {_mostrar(clave)} no es un número de"
+                f"La clave de escenas {_corto(clave)} no es un número de"
                 ' escena; usa "1", "2", …'
             )
         mapa[int(clave)] = entrada
-    total = len(_leer_escenas(carpeta))
-    for numero in sorted(mapa):
-        if numero > total:
-            raise _Error(
-                f"config.json menciona la escena {numero}, pero guion.md"
-                f" tiene {total} escenas"
-            )
     poses = {}
     for numero in sorted(mapa):
         entrada = mapa[numero]
@@ -196,6 +194,13 @@ def _poses_por_escena(carpeta, config, nombre, personaje):
                 " corrígelo en config.json"
             )
         poses[numero] = pose
+    total = len(_leer_escenas(carpeta))
+    for numero in sorted(poses):
+        if numero > total:
+            raise _Error(
+                f"config.json menciona la escena {numero}, pero guion.md"
+                f" tiene {total} escenas"
+            )
     nombres = [
         p["nombre"]
         for p in personaje["poses"]
@@ -203,9 +208,10 @@ def _poses_por_escena(carpeta, config, nombre, personaje):
     ]
     for numero in sorted(poses):
         if poses[numero] not in nombres:
+            lista = ", ".join(_mostrar(n) for n in nombres)
             raise _Error(
-                f"La escena {numero} pide la pose {poses[numero]}, que no"
-                f" existe en el personaje {nombre}. Poses: {', '.join(nombres)}"
+                f"La escena {numero} pide la pose {_mostrar(poses[numero])},"
+                f" que no existe en el personaje {nombre}. Poses: {lista}"
             )
     return poses
 
@@ -285,8 +291,7 @@ def _al_cuadro(encaje, x, y):
     return dx + x * factor, dy + y * factor, factor
 
 
-def _capa_personaje(nombre, personaje, pose, escenas, usadas, mapa=None):
-    mapa = mapa or {}
+def _capa_personaje(nombre, personaje, pose, escenas, usadas, mapa):
     lineas = []
     tamanos = {}
     for esc in escenas:
