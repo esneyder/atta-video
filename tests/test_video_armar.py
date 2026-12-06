@@ -2888,3 +2888,176 @@ class AperturaPorVolumen(Base):
                 audio("videos/demo/voz/escena-1.mp3", partes)
                 apagada = self.apagada()
                 self.assertEqual(self.armado(), apagada)
+
+
+MENSAJE_FORMATO = (
+    'formato de config.json debe ser "vertical", "horizontal" o "cuadrado"\n'
+)
+
+
+def _estilo(texto):
+    return {
+        k: float(v) for k, v in re.findall(
+            r"(left|top|width|height):(-?[\d.]+)px", texto)
+    }
+
+
+def _cruzan(a, b):
+    ax, ay, aw, ah = a
+    bx, by, bw, bh = b
+    return ax < bx + bw and bx < ax + aw and ay < by + bh and by < ay + ah
+
+
+class Formato(Base):
+    APOYO = "apoyo/bandeja.png"
+
+    def setUp(self):
+        super().setUp()
+        for n in (1, 2):
+            self.escena(n)
+        escribir("videos/demo/guion.md", "".join(
+            f"## Escena {n}\nTexto {n}\n\n" for n in (1, 2)))
+        escribir_bytes("videos/demo/apoyo/bandeja.png", png(1200, 800))
+
+    def armado(self, **extra):
+        self.config(escenas={"2": {"imagen": self.APOYO}}, **extra)
+        code, out, err = self.armar()
+        self.assertEqual((code, err), (0, ""))
+        return self.html()
+
+    def escena_cajas(self, doc, inicio):
+        poses = re.findall(
+            r'class="clip pose" src="[^"]*" alt="" style="([^"]*)"'
+            r' data-start="([^"]*)"', doc)
+        apoyos = re.findall(
+            r'class="clip apoyo" src="[^"]*" alt="" style="([^"]*)"'
+            r' data-start="([^"]*)"', doc)
+        pose = [_estilo(s) for s, t in poses if abs(float(t) - inicio) < 1e-6]
+        apoyo = [_estilo(s) for s, t in apoyos if abs(float(t) - inicio) < 1e-6]
+        return pose, apoyo
+
+    def banda(self, doc, alto):
+        m = re.search(r"font: 700 (\d+)px/([\d.]+)", doc)
+        abajo = float(re.search(r"bottom: (\d+)px", doc).group(1))
+        altura = 2 * float(m.group(1)) * float(m.group(2))
+        return alto - abajo - altura, altura
+
+    def tiempos(self, doc):
+        return sorted({
+            float(t) for t in re.findall(
+                r'class="clip pose"[^>]*data-start="([^"]*)"', doc)
+        })
+
+    def verificar(self, doc, ancho, alto, izquierda=False):
+        self.assertIn(f'data-width="{ancho}" data-height="{alto}"', doc)
+        self.assertIn(f"width: {ancho}px; height: {alto}px;", doc)
+        sub_arriba, sub_alto = self.banda(doc, alto)
+        sub = (0, sub_arriba, ancho, sub_alto)
+        inicios = self.tiempos(doc)
+        self.assertEqual(len(inicios), 2)
+        for k, inicio in enumerate(inicios):
+            poses, apoyos = self.escena_cajas(doc, inicio)
+            self.assertEqual(len(poses), 1)
+            p = poses[0]
+            pc = (p["left"], p["top"], p["width"], p["height"])
+            self.assertGreaterEqual(pc[0], -0.001)
+            self.assertLessEqual(pc[0] + pc[2], ancho + 0.001)
+            self.assertGreaterEqual(pc[1], -0.001)
+            self.assertFalse(_cruzan(pc, sub), (k, pc, sub))
+            if izquierda:
+                self.assertLessEqual(pc[0] + pc[2], ancho / 2 + 0.001)
+            if apoyos:
+                a = apoyos[0]
+                ac = (a["left"], a["top"], a["width"], a["height"])
+                self.assertFalse(_cruzan(pc, ac), (pc, ac))
+                self.assertFalse(_cruzan(ac, sub), (ac, sub))
+                self.assertGreaterEqual(ac[0], -0.001)
+                self.assertLessEqual(ac[0] + ac[2], ancho + 0.001)
+                if izquierda:
+                    self.assertGreaterEqual(ac[0], ancho / 2 - 0.001)
+            else:
+                self.assertEqual(k, 0)
+
+    def puntos_dentro(self, doc, ancho, alto):
+        puntos = re.findall(
+            r'class="clip (?:boca|ojos)"[^>]*style="left:(-?[\d.]+)px;'
+            r'top:(-?[\d.]+)px', doc)
+        self.assertTrue(puntos)
+        for x, y in puntos:
+            self.assertTrue(0 <= float(x) <= ancho and 0 <= float(y) <= alto)
+
+    def test_ausente_y_vertical_dan_el_mismo_html(self):
+        sin = self.armado()
+        self.assertIn('data-width="1080" data-height="1920"', sin)
+        self.assertEqual(self.armado(formato="vertical"), sin)
+
+    def test_horizontal(self):
+        doc = self.armado(formato="horizontal")
+        self.verificar(doc, 1920, 1080, izquierda=True)
+        self.puntos_dentro(doc, 1920, 1080)
+
+    def test_horizontal_sin_apoyo_deja_al_personaje_a_la_izquierda(self):
+        self.config(formato="horizontal")
+        self.assertEqual(self.armar()[0], 0)
+        doc = self.html()
+        for inicio in self.tiempos(doc):
+            poses, apoyos = self.escena_cajas(doc, inicio)
+            self.assertEqual(apoyos, [])
+            self.assertLessEqual(poses[0]["left"] + poses[0]["width"], 960.001)
+
+    def test_horizontal_con_pose_legible_y_apoyo_ilegible(self):
+        escribir("personajes/luna/poses/frente.svg",
+                 '<svg xmlns="http://www.w3.org/2000/svg" width="1080"'
+                 ' height="1920"/>')
+        escribir("videos/demo/apoyo/bandeja.png", "PNGDATA")
+        doc = self.armado(formato="horizontal")
+        self.verificar(doc, 1920, 1080, izquierda=True)
+
+    def test_cuadrado(self):
+        doc = self.armado(formato="cuadrado")
+        self.verificar(doc, 1080, 1080)
+        self.puntos_dentro(doc, 1080, 1080)
+
+    def test_cuadrado_con_pose_legible_y_apoyo_ilegible(self):
+        escribir("personajes/luna/poses/frente.svg",
+                 '<svg xmlns="http://www.w3.org/2000/svg" width="1080"'
+                 ' height="1920"/>')
+        escribir("videos/demo/apoyo/bandeja.png", "PNGDATA")
+        doc = self.armado(formato="cuadrado")
+        self.verificar(doc, 1080, 1080)
+
+    def test_movimiento_usa_el_ancho_del_formato(self):
+        self.config(formato="horizontal", movimiento=True)
+        self.assertEqual(self.armar()[0], 0)
+        origen = re.search(r"transform-origin:([\d.]+)px", self.html())
+        self.assertLess(float(origen.group(1)), 960)
+
+    def test_valor_invalido_falla_sin_escribir(self):
+        for valor in ("panorámico", None, 5, "Horizontal", "", [], True):
+            with self.subTest(valor=valor):
+                self.config(formato=valor)
+                code, out, err = self.armar()
+                self.assertEqual((code, out, err), (1, "", MENSAJE_FORMATO))
+                self.assertFalse(os.path.exists("videos/demo/index.html"))
+
+    def test_valor_invalido_no_toca_un_index_existente(self):
+        self.config()
+        self.assertEqual(self.armar()[0], 0)
+        antes = self.html()
+        self.config(formato="panorámico")
+        self.assertEqual(self.armar()[0], 1)
+        self.assertEqual(self.html(), antes)
+
+    def test_validar_formato(self):
+        f = video_armar.validar_formato
+        self.assertEqual(f(), "vertical")
+        for nombre in ("vertical", "horizontal", "cuadrado"):
+            self.assertEqual(f(nombre), nombre)
+        with self.assertRaises(video_armar._Error):
+            f(None)
+        self.assertEqual(
+            [(v.ancho, v.alto, v.sufijo) for v in (
+                video_armar.FORMATOS[k] for k in
+                ("vertical", "horizontal", "cuadrado"))],
+            [(1080, 1920, ""), (1920, 1080, "-horizontal"),
+             (1080, 1080, "-cuadrado")])
