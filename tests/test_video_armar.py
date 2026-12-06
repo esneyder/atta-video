@@ -4,6 +4,7 @@ import json
 import os
 import re
 import shutil
+import struct
 import subprocess
 import tempfile
 import unittest
@@ -31,6 +32,21 @@ def escribir(ruta, texto="x"):
     os.makedirs(os.path.dirname(ruta) or ".", exist_ok=True)
     with open(ruta, "w", encoding="utf-8") as f:
         f.write(texto)
+
+
+def escribir_bytes(ruta, datos):
+    os.makedirs(os.path.dirname(ruta) or ".", exist_ok=True)
+    with open(ruta, "wb") as f:
+        f.write(datos)
+
+
+def png(ancho, alto):
+    """A PNG header (signature + IHDR) with the given size."""
+    return (
+        b"\x89PNG\r\n\x1a\n" + struct.pack(">I", 13) + b"IHDR"
+        + struct.pack(">II", ancho, alto) + b"\x08\x02\x00\x00\x00"
+        + b"\x00\x00\x00\x00"
+    )
 
 
 PALABRAS = [
@@ -973,8 +989,13 @@ class PosesPorEscena(Base):
 
 
 class ImagenPorEscena(Base):
-    EST = ("position:absolute;left:40px;top:40px;width:1000px;height:560px;"
+    # support image of unreadable size: 972x1056 box at left 54, top 60
+    EST = ("position:absolute;left:54px;top:60px;width:972px;height:1056px;"
            "object-fit:contain")
+    # PNG 780x1688: 487.962 x 1056 at left 296.019; free space 1156..SUB
+    EST_PNG = ("position:absolute;left:296.019px;top:60.000px;"
+               "width:487.962px;height:1056.000px;object-fit:contain")
+    SUB = 1518.4
 
     def setUp(self):
         super().setUp()
@@ -1014,20 +1035,17 @@ class ImagenPorEscena(Base):
         self.assertEqual(
             (src, estilo, ini, d),
             ("personaje/_apoyo/escena-2.png", self.EST, inicio, dur))
-        self.assertIn(
-            'class="clip pose" src="personaje/poses/frente.svg" alt=""'
-            ' style="left:270px;top:620px;width:540px;height:960px;'
-            f'object-fit:contain" data-start="{inicio}"'
-            f' data-duration="{dur}" data-track-index="0">', doc)
-        bocas = lambda t: re.findall(
-            r'class="clip boca" src="[^"]*" alt="" style="left:([\d.]+)px;'
-            r'top:([\d.]+)px;transform:translate\(-50%,-50%\) scale\(([\d.]+)\)"'
-            rf' data-start="{inicio}"', t)
-        x, y, e = bocas(sin)[0]
-        self.assertEqual(
-            bocas(doc)[0],
-            (format(270 + float(x) * 0.5, ".3f"),
-             format(620 + float(y) * 0.5, ".3f"), format(float(e) * 0.5, ".3f")))
+        # pose of unreadable size = 1080x1920; the image is assumed 1056 high
+        y0 = 60 + 1056 + 40
+        f = (self.SUB - y0) / 1920
+        yc = (y0 + self.SUB) / 2
+        self.assertPose(doc, inicio, dur,
+                        (540 - 540 * f, yc - 960 * f, 1080 * f, 1920 * f))
+        x, y, e = self.bocas(sin, inicio)[0]
+        bx, by, be = self.bocas(doc, inicio)[0]
+        self.assertAlmostEqual(bx, 540 + (x - 540) * f, delta=0.001)
+        self.assertAlmostEqual(by, yc + (y - 960) * f, delta=0.001)
+        self.assertAlmostEqual(be, e * f, delta=0.001)
         # the other scenes and the rest of the clips do not change
         def en_escena(l):
             m = re.search(r'<img .*data-start="([^"]*)"', l)
@@ -1052,10 +1070,166 @@ class ImagenPorEscena(Base):
         busca = lambda t: re.findall(
             r'class="clip ojos" src="[^"]*" alt="" style="([^"]*)"', t)
         normal = "left:30.000px;top:40.000px;transform:translate(-50%,-50%)"
-        reducido = ("left:285.000px;top:640.000px;"
-                    "transform:translate(-50%,-50%) scale(0.500)")
         self.assertEqual(busca(sin), [normal])
-        self.assertEqual(busca(doc), [reducido])
+        f = (self.SUB - 1156) / 1920
+        yc = (1156 + self.SUB) / 2
+        (estilo,) = busca(doc)
+        m = re.fullmatch(
+            r"left:([\d.]+)px;top:([\d.]+)px;"
+            r"transform:translate\(-50%,-50%\) scale\(([\d.]+)\)", estilo)
+        self.assertIsNotNone(m, estilo)
+        esperado = (540 + (30 - 540) * f, yc + (40 - 960) * f, f)
+        for obtenido, valor in zip(map(float, m.groups()), esperado):
+            self.assertAlmostEqual(obtenido, valor, delta=0.001)
+
+    # helpers for the layout tests below
+    def bocas(self, doc, inicio):
+        return [tuple(float(v) for v in m) for m in re.findall(
+            r'class="clip boca" src="[^"]*" alt="" style="left:([-\d.]+)px;'
+            r'top:([-\d.]+)px;transform:translate\(-50%,-50%\) scale\(([\d.]+)\)"'
+            rf' data-start="{inicio}"', doc)]
+
+    def assertPose(self, doc, inicio, dur, esperado):
+        m = re.search(
+            r'class="clip pose" src="personaje/poses/frente.svg" alt=""'
+            r' style="left:([-\d.]+)px;top:([-\d.]+)px;width:([\d.]+)px;'
+            r'height:([\d.]+)px;object-fit:contain"'
+            rf' data-start="{inicio}" data-duration="{dur}"'
+            r' data-track-index="0">', doc)
+        self.assertIsNotNone(m)
+        for obtenido, valor in zip(map(float, m.groups()), esperado):
+            self.assertAlmostEqual(obtenido, valor, delta=0.001)
+
+    def png_apoyo(self, ancho, alto, nombre="bandeja.png"):
+        escribir_bytes(f"videos/demo/apoyo/{nombre}", png(ancho, alto))
+
+    def pose_legible(self, caja=None):
+        escribir("personajes/luna/poses/frente.svg",
+                 '<svg xmlns="http://www.w3.org/2000/svg" width="1080"'
+                 ' height="1920"/>')
+        if caja is not None:
+            self.pj["poses"][0]["caja"] = caja
+            self.guardar_personaje()
+
+    def test_imagen_vertical_se_dibuja_grande(self):
+        self.png_apoyo(780, 1688)
+        doc = self.ok(**{"2": {"imagen": "apoyo/bandeja.png"}})
+        self.assertEqual(self.apoyos(doc)[0][2], self.EST_PNG)
+
+    def test_imagen_ancha_queda_centrada(self):
+        self.png_apoyo(2000, 500)
+        doc = self.ok(**{"2": {"imagen": "apoyo/bandeja.png"}})
+        self.assertEqual(
+            self.apoyos(doc)[0][2],
+            "position:absolute;left:54.000px;top:60.000px;width:972.000px;"
+            "height:243.000px;object-fit:contain")
+        # the character gets the larger free space: 60+243+40 .. SUB
+        self.pose_legible()
+        sin = self.ok()
+        inicio, dur = self.inicio2(sin)
+        doc = self.ok(**{"2": {"imagen": "apoyo/bandeja.png"}})
+        y0 = 343
+        f = min(1080 / 1080, (self.SUB - y0) / 1920)
+        yc = (y0 + self.SUB) / 2
+        self.assertPose(doc, inicio, dur,
+                        (540 - 540 * f, yc - 960 * f, 1080 * f, 1920 * f))
+
+    def test_sin_caja_usa_el_lienzo_completo(self):
+        self.png_apoyo(780, 1688)
+        self.pose_legible()
+        sin = self.ok()
+        inicio, dur = self.inicio2(sin)
+        doc = self.ok(**{"2": {"imagen": "apoyo/bandeja.png"}})
+        f = (self.SUB - 1156) / 1920
+        yc = (1156 + self.SUB) / 2
+        self.assertPose(doc, inicio, dur,
+                        (540 - 540 * f, yc - 960 * f, 1080 * f, 1920 * f))
+
+    def test_con_caja_se_escala_la_caja(self):
+        self.png_apoyo(780, 1688)
+        self.pose_legible({"x": 300, "y": 400, "ancho": 520, "alto": 860})
+        sin = self.ok()
+        inicio, dur = self.inicio2(sin)
+        doc = self.ok(**{"2": {"imagen": "apoyo/bandeja.png"}})
+        h = self.SUB - 1156
+        f = min(1080 / 520, h / 860)
+        self.assertAlmostEqual(f, 0.4214, delta=0.0001)
+        cx, cy, yc = 560, 830, (1156 + self.SUB) / 2
+        self.assertPose(doc, inicio, dur,
+                        (540 - cx * f, yc - cy * f, 1080 * f, 1920 * f))
+        x, y, e = self.bocas(sin, inicio)[0]
+        bx, by, be = self.bocas(doc, inicio)[0]
+        self.assertAlmostEqual(bx, 540 + (x - cx) * f, delta=0.001)
+        self.assertAlmostEqual(by, yc + (y - cy) * f, delta=0.001)
+        self.assertAlmostEqual(be, e * f, delta=0.001)
+        # the box fills the free height: it sits 40 px under the image
+        self.assertAlmostEqual(yc - 860 * f / 2, 1156, delta=0.001)
+
+    def test_ojos_con_caja(self):
+        self.escena(1, palabras=[{"palabra": "Hola", "inicio": 0.1,
+                                  "fin": 0.5}])
+        self.png_apoyo(780, 1688)
+        self.pose_legible({"x": 300, "y": 400, "ancho": 520, "alto": 860})
+        doc = self.ok(**{"2": {"imagen": "apoyo/bandeja.png"}})
+        (estilo,) = re.findall(
+            r'class="clip ojos" src="[^"]*" alt="" style="([^"]*)"', doc)
+        f = (self.SUB - 1156) / 860
+        yc = (1156 + self.SUB) / 2
+        m = re.fullmatch(
+            r"left:([-\d.]+)px;top:([-\d.]+)px;"
+            r"transform:translate\(-50%,-50%\) scale\(([\d.]+)\)", estilo)
+        self.assertIsNotNone(m, estilo)
+        esperado = (540 + (30 - 560) * f, yc + (40 - 830) * f, f)
+        for obtenido, valor in zip(map(float, m.groups()), esperado):
+            self.assertAlmostEqual(obtenido, valor, delta=0.001)
+
+    def test_caja_ancha_limita_por_el_ancho(self):
+        self.png_apoyo(780, 1688)
+        self.pose_legible({"x": 0, "y": 0, "ancho": 1080, "alto": 100})
+        sin = self.ok()
+        inicio, dur = self.inicio2(sin)
+        doc = self.ok(**{"2": {"imagen": "apoyo/bandeja.png"}})
+        f = min(1080 / 1080, (self.SUB - 1156) / 100)
+        self.assertEqual(f, 1.0)
+        yc = (1156 + self.SUB) / 2
+        self.assertPose(doc, inicio, dur,
+                        (0, yc - 50, 1080, 1920))
+
+    def test_caja_mal_formada_falla_sin_escribir(self):
+        self.pj["poses"][0]["caja"] = {"x": -1, "y": 0, "ancho": 5, "alto": 5}
+        self.guardar_personaje()
+        self.config(escenas={"2": {"imagen": "apoyo/bandeja.png"}})
+        err = self.assertFalla()
+        self.assertEqual(
+            err,
+            "La caja de la pose frente de personaje.json no es válida:"
+            " ejecuta atta-video personaje validar\n")
+
+    def test_caja_mal_formada_sin_imagen_se_ignora(self):
+        self.pj["poses"][0]["caja"] = {"x": -1, "y": 0, "ancho": 5, "alto": 5}
+        self.guardar_personaje()
+        con_caja = self.ok()
+        del self.pj["poses"][0]["caja"]
+        self.guardar_personaje()
+        self.assertEqual(con_caja, self.ok())
+
+    def test_nombre_de_pose_con_control_se_muestra_escapado(self):
+        self.pj["poses"][0]["nombre"] = "fr\nente"
+        self.pj["poses"][0]["caja"] = {"x": -1, "y": 0, "ancho": 5, "alto": 5}
+        self.guardar_personaje()
+        self.config(escenas={"2": {"imagen": "apoyo/bandeja.png"}})
+        err = self.assertFalla()
+        self.assertEqual(
+            err,
+            "La caja de la pose 'fr\\nente' de personaje.json no es válida:"
+            " ejecuta atta-video personaje validar\n")
+
+    def test_imagen_sin_tamano_usa_la_caja_por_defecto(self):
+        for nombre in ("a.jpg", "a.svg"):
+            with self.subTest(nombre=nombre):
+                escribir(f"videos/demo/apoyo/{nombre}", "x")
+                doc = self.ok(**{"2": {"imagen": f"apoyo/{nombre}"}})
+                self.assertEqual(self.apoyos(doc)[0][2], self.EST)
 
     def test_sin_imagen_no_deja_rastro(self):
         sin = self.ok()
@@ -1069,7 +1243,7 @@ class ImagenPorEscena(Base):
     def test_pose_mas_imagen(self):
         doc = self.ok(**{"3": {"pose": "saluda", "imagen": "apoyo/bandeja.png"}})
         self.assertIn('src="personaje/poses/saluda.svg" alt=""'
-                      ' style="left:270px;', doc)
+                      ' style="left:', doc)
         self.assertEqual(len(self.apoyos(doc)), 1)
         self.assertIn("personaje/_apoyo/escena-3.png", doc)
 

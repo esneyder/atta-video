@@ -245,8 +245,11 @@ Por ejemplo, para que la escena 3 use la pose `saluda`:
 
 Para enseñar una imagen en una escena, añade `imagen`. La ruta es relativa a la
 carpeta del video y el formato puede ser PNG, JPG o SVG. `video armar` la copia
-al video, la muestra arriba y centrada, y pone al personaje a la mitad de su
-tamaño debajo. Se puede combinar con `pose` en la misma escena:
+al video y la dibuja grande, centrada y completa desde 60 px del borde superior
+(hasta 972×1056 px). El personaje se reduce para caber entre la imagen y los
+subtítulos. Si la pose tiene una `caja` en `personaje.json` (la zona de la pose
+donde está el personaje), solo se ajusta esa zona. Se puede combinar con `pose`
+en la misma escena:
 
 ```json
 { "personaje": "luna", "escenas": { "2": { "imagen": "apoyo/bandeja.png" } } }
