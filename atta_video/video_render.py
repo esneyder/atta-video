@@ -6,7 +6,10 @@ Pipeline, stopping at the first stage that fails:
 2. `hyperframes snapshot`
 3. `hyperframes render` to a temporary file inside `out/`; the resolution comes
    from the composition (`data-width`/`data-height`), never from CLI flags
-4. `ffmpeg` with `loudnorm` (video copied, not re-encoded) to a second temporary
+4. `ffmpeg` in two passes: measure with `loudnorm` (`print_format=json`), then
+   apply it with the measured values, AAC 48 kHz 192 kbps (video copied, not
+   re-encoded) to a second temporary; `"reducir_ruido": true` in config.json
+   puts a noise filter before `loudnorm` in both passes (off by default)
 5. `ffprobe` verifies 1080x1920 and reads the duration
 6. `os.replace` moves the result to `out/<nombre>.mp4`
 
@@ -33,6 +36,15 @@ HYPERFRAMES_SNAPSHOT = ("hyperframes", "snapshot")
 HYPERFRAMES_RENDER = ("hyperframes", "render")
 OPCION_SALIDA = "--output"
 FILTRO_AUDIO = "loudnorm=I=-16:TP=-1.5:LRA=11"
+FILTRO_MEDIR = FILTRO_AUDIO + ":print_format=json"
+FILTRO_RUIDO = "afftdn=nr=20:nf=-35"
+# ffmpeg prints `input_*`; the second pass takes them as `measured_*`.
+MEDIDAS = (
+    ("input_i", "measured_I"),
+    ("input_tp", "measured_TP"),
+    ("input_lra", "measured_LRA"),
+    ("input_thresh", "measured_thresh"),
+)
 TIMEOUT_ETAPA = 1800
 TIMEOUT_PROBE = 60
 # How much of a failing tool's output reaches stderr.
@@ -56,7 +68,8 @@ class Fallo(Exception):
     """A user-facing error message; the command exits with code 1."""
 
 
-def _ejecutar(argv, nombre, timeout, salida=None):
+def _ejecutar(argv, nombre, timeout, salida=None, con_stderr=False):
+    """Run a tool; return its stdout, or (stdout, stderr) with `con_stderr`."""
     try:
         res = subprocess.run(
             argv, capture_output=True, text=True, errors="replace", timeout=timeout
@@ -77,7 +90,51 @@ def _ejecutar(argv, nombre, timeout, salida=None):
             " revisa la instalación y vuelve a ejecutar"
             + _detalle((res.stdout or "") + "\n" + (res.stderr or ""))
         )
+    if con_stderr:
+        return res.stdout or "", res.stderr or ""
     return res.stdout or ""
+
+
+def _leer_medicion(texto):
+    """Map the last `{...}` block of loudnorm's stderr to the second-pass options."""
+    malo = Fallo(
+        "ffmpeg no devolvió la medición del volumen; comprueba que el audio"
+        " del video no esté en silencio y vuelve a ejecutar"
+    )
+    fin = texto.rfind("}")
+    inicio = texto.rfind("{", 0, fin)
+    if fin < 0 or inicio < 0:
+        raise malo
+    try:
+        datos = json.loads(texto[inicio : fin + 1])
+        medidas = []
+        for clave, opcion in MEDIDAS:
+            valor = float(datos[clave])
+            if not math.isfinite(valor):
+                raise ValueError(clave)
+            medidas.append(f"{opcion}={valor:g}")
+    except (ValueError, KeyError, TypeError, RecursionError, AttributeError):
+        raise malo from None
+    return ":".join(medidas)
+
+
+def _reducir_ruido(carpeta):
+    """True only when config.json says `"reducir_ruido": true`.
+
+    A missing or unreadable config.json means no noise reduction; any other
+    value than true/false is an error.
+    """
+    try:
+        with open(os.path.join(carpeta, "config.json"), encoding="utf-8") as f:
+            config = json.load(f)
+    except (OSError, ValueError, RecursionError):
+        return False
+    if not isinstance(config, dict) or "reducir_ruido" not in config:
+        return False
+    valor = config["reducir_ruido"]
+    if not isinstance(valor, bool):
+        raise Fallo("reducir_ruido de config.json debe ser true o false")
+    return valor
 
 
 def _detalle(texto):
@@ -135,7 +192,7 @@ def _quitar(*rutas):
             pass
 
 
-def _exportar(carpeta, nombre, mostrada):
+def _exportar(carpeta, nombre, mostrada, reducir=False):
     salida = os.path.join(carpeta, "out")
     try:
         os.makedirs(salida, exist_ok=True)
@@ -157,10 +214,20 @@ def _exportar(carpeta, nombre, mostrada):
             [*HYPERFRAMES_RENDER, carpeta, OPCION_SALIDA, bruto],
             "hyperframes render", TIMEOUT_ETAPA, bruto,
         )
+        previo = FILTRO_RUIDO + "," if reducir else ""
+        _, informe = _ejecutar(
+            [
+                "ffmpeg", "-y", "-i", bruto, "-vn",
+                "-af", previo + FILTRO_MEDIR, "-f", "null", "-",
+            ],
+            "ffmpeg", TIMEOUT_ETAPA, con_stderr=True,
+        )
+        medido = _leer_medicion(informe)
         _ejecutar(
             [
                 "ffmpeg", "-y", "-i", bruto, "-c:v", "copy",
-                "-af", FILTRO_AUDIO, "-c:a", "aac", final,
+                "-c:a", "aac", "-ar", "48000", "-b:a", "192k",
+                "-af", f"{previo}{FILTRO_AUDIO}:{medido}", final,
             ],
             "ffmpeg", TIMEOUT_ETAPA, final,
         )
@@ -198,7 +265,8 @@ def video_render(carpeta):
         return _err("\n".join(faltan))
     nombre = os.path.basename(base)
     try:
-        duracion = _exportar(carpeta, nombre, mostrada)
+        reducir = _reducir_ruido(carpeta)
+        duracion = _exportar(carpeta, nombre, mostrada, reducir)
     except Fallo as exc:
         return _err(str(exc))
     ruta = "/".join([mostrada, "out", f"{_mostrar(nombre)}.mp4"])
