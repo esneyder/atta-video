@@ -3280,6 +3280,64 @@ class Formato(Base):
                 self.assertEqual((code, out, err), (1, "", MENSAJE_FORMATO))
                 self.assertFalse(os.path.exists("videos/demo/index.html"))
 
+    def test_apoyo_ancho_agranda_la_imagen_y_encoge_al_personaje(self):
+        base = self.armado(formato="horizontal")
+        doc = self.armado(formato="horizontal", apoyo_ancho=1100)
+        self.verificar(doc, 1920, 1080, izquierda=False)
+        inicio = self.tiempos(doc)[1]
+        poses0, apoyos0 = self.escena_cajas(base, inicio)
+        poses, apoyos = self.escena_cajas(doc, inicio)
+        # 1200x800 image: 1100 wide, 733.333 high (under the 740 cap),
+        # against the right margin (40 px) and clear of the subtitles.
+        self.assertAlmostEqual(apoyos[0]["width"], 1100, places=2)
+        self.assertAlmostEqual(apoyos[0]["height"], 733.333, places=2)
+        self.assertAlmostEqual(apoyos[0]["left"], 780, places=2)
+        self.assertAlmostEqual(apoyos[0]["left"] + apoyos[0]["width"], 1880,
+                               places=2)
+        self.assertGreater(apoyos[0]["width"], apoyos0[0]["width"])
+        # Character zone: 1920 - 1100 - 80 = 740 wide.
+        self.assertLessEqual(poses[0]["left"] + poses[0]["width"], 740.001)
+        self.assertLess(poses[0]["width"], poses0[0]["width"])
+        self.puntos_dentro(doc, 1920, 1080)
+
+    def test_apoyo_ancho_alto_no_pasa_de_la_banda_de_subtitulos(self):
+        escribir_bytes("videos/demo/apoyo/bandeja.png", png(1600, 800))
+        doc = self.armado(formato="horizontal", apoyo_ancho=1200)
+        self.verificar(doc, 1920, 1080, izquierda=False)
+        _, apoyos = self.escena_cajas(doc, self.tiempos(doc)[1])
+        self.assertAlmostEqual(apoyos[0]["width"], 1200, places=2)
+        self.assertAlmostEqual(apoyos[0]["height"], 600, places=2)
+
+    def test_apoyo_ancho_minimo_equivale_a_no_ponerlo(self):
+        sin = self.armado(formato="horizontal")
+        self.assertEqual(self.armado(formato="horizontal", apoyo_ancho=880),
+                         sin)
+
+    def test_apoyo_ancho_ausente_no_cambia_vertical_ni_cuadrado(self):
+        for formato in ("vertical", "cuadrado"):
+            with self.subTest(formato=formato):
+                doc = self.armado(formato=formato)
+                self.assertNotIn("apoyo_ancho", doc)
+
+    def test_apoyo_ancho_invalido_falla_sin_escribir(self):
+        mensaje = (
+            'apoyo_ancho de config.json debe ser un número entero entre'
+            ' 880 y 1200 (solo con "formato": "horizontal")\n')
+        casos = [("horizontal", v) for v in
+                 (879, 1201, 900.5, "1000", None, True, [], 0)]
+        casos += [("vertical", 1000), ("cuadrado", 1000)]
+        for formato, valor in casos:
+            with self.subTest(formato=formato, valor=valor):
+                self.config(formato=formato, apoyo_ancho=valor)
+                code, out, err = self.armar()
+                self.assertEqual((code, out, err), (1, "", mensaje))
+                self.assertFalse(os.path.exists("videos/demo/index.html"))
+
+    def test_apoyo_ancho_sin_formato_falla(self):
+        self.config(apoyo_ancho=1000)
+        self.assertEqual(self.armar()[0], 1)
+        self.assertFalse(os.path.exists("videos/demo/index.html"))
+
     def test_valor_invalido_no_toca_un_index_existente(self):
         self.config()
         self.assertEqual(self.armar()[0], 0)

@@ -211,6 +211,16 @@ hasta el fin de su última palabra más 0,5 s.
   `"derecha"`, que pone la imagen de apoyo en la mitad izquierda. Solo afecta
   a `horizontal`; en vertical y cuadrado se ignora. Otro valor es un error:
   `lado_personaje de config.json debe ser "izquierda" o "derecha"`.
+- Imagen de apoyo más grande: `"apoyo_ancho"` en `config.json` (opcional) es
+  el ancho en píxeles, un entero entre 880 y 1200, que sustituye al ancho
+  máximo de la imagen de apoyo (880) en las escenas con `"imagen"`. Solo vale
+  con `"formato": "horizontal"`, donde la imagen va junto al personaje: la
+  imagen pegada al margen derecho crece sin deformarse (su alto sigue sin
+  pasar de 740 px, para no tocar los subtítulos, así que una captura 16:10
+  deja de crecer hacia los 1184 px) y el personaje se dibuja más pequeño en lo
+  que queda a la izquierda. Sin la clave todo sale igual. Fuera de rango, no
+  entero o con otro formato es un error:
+  `apoyo_ancho de config.json debe ser un número entero entre 880 y 1200 (solo con "formato": "horizontal")`.
 - Color de los subtítulos: el texto base de los subtítulos (blanco por
   defecto) usa `"color_subtitulos"` de `config.json` (`#RGB` o `#RRGGBB`). Con
   un color oscuro (luminancia relativa menor que 0,5) el contorno pasa a
