@@ -165,6 +165,12 @@ hasta el fin de su última palabra más 0,5 s.
   trozo de subtítulo. La pose, la boca y los ojos se mueven juntos. Está
   activo por defecto; `"movimiento": false` en `config.json` lo apaga y deja
   el video como antes. Cualquier otro valor es un error.
+- Apertura por volumen: la altura de las bocas de habla varía entre el 85 % y
+  el 115 % según el volumen de la voz de cada escena (medido con `ffmpeg`;
+  el 10 % más suave es 85 % y el 10 % más fuerte, 115 %). No afecta a `mbp`,
+  `silencio`, `r` ni al `reposo` de la pose. Está activo por defecto;
+  `"apertura_por_volumen": false` en `config.json` lo apaga. Cualquier otro
+  valor es un error. Si `ffmpeg` falla, las bocas se ven como siempre.
 - Gestos: en `"escenas"` de `config.json`, `"gesto"` es una lista de al menos
   2 poses que alternan en orden durante la escena (la última vuelve a la
   primera), por ejemplo `{"1": {"gesto": ["saluda", "saluda-2"], "cada": 0.4}}`.
