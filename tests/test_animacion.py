@@ -245,6 +245,55 @@ class CamposNuevosTest(unittest.TestCase):
                     "mayor que 0; corrige personaje.json",
                 )
 
+    def test_rotacion_y_escala_x_por_defecto(self):
+        c = cuadro(personaje(), escena(), 0.1)
+        self.assertEqual(
+            (c["rotacion"], c["escala_x"], c["ojos_rotacion"]), (0, 1, 0)
+        )
+
+    def test_rotacion_y_escala_x_de_la_pose(self):
+        p = self.con(
+            boca={"x": 5, "y": 6, "rotacion": -8, "escala_x": 0.9},
+            ojos={"x": 7, "y": 8, "rotacion": -8},
+        )
+        c = cuadro(p, escena(), 0.1)
+        self.assertEqual(
+            (c["rotacion"], c["escala_x"], c["ojos_rotacion"]), (-8, 0.9, -8)
+        )
+        self.assertEqual(c["escala"], 1)
+
+    def test_rotacion_limites_validos(self):
+        for rot in (-45, 45, 0, 44.9999):
+            with self.subTest(rot=rot):
+                p = self.con(
+                    boca={"x": 5, "y": 6, "rotacion": rot},
+                    ojos={"x": 7, "y": 8, "rotacion": rot},
+                )
+                c = cuadro(p, escena(), 0.1)
+                self.assertEqual((c["rotacion"], c["ojos_rotacion"]), (rot, rot))
+
+    def test_rotacion_y_escala_x_invalidas(self):
+        casos = [
+            ("boca", "rotacion", "La rotación de la boca"),
+            ("boca", "escala_x", "La escala_x de la boca"),
+            ("ojos", "rotacion", "La rotación de los ojos"),
+        ]
+        malos = {
+            "rotacion": (46, -45.0001, 45.0001, "8", True, None,
+                         float("nan"), float("inf"), 10 ** 5000),
+            "escala_x": (0, -1, "0.9", True, None, float("nan"),
+                         float("inf"), -(10 ** 5000)),
+        }
+        for parte, campo, texto in casos:
+            for i, malo in enumerate(malos[campo]):
+                with self.subTest(parte=parte, campo=campo, i=i):
+                    p = self.con(**{parte: {"x": 5, "y": 6, campo: malo}})
+                    with self.assertRaises(ValueError) as cm:
+                        cuadro(p, escena(), 0.1)
+                    msg = str(cm.exception)
+                    self.assertIn(texto + " de la pose lado", msg)
+                    self.assertIn("corrige personaje.json", msg)
+
     def test_reposo_reemplaza_silencio_y_r(self):
         p = self.con(reposo="bocas/triste-quieta.svg")
         self.assertEqual(cuadro(p, escena(), 0.1)["boca"], "bocas/A.svg")

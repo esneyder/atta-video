@@ -367,6 +367,45 @@ class PersonajeTest(unittest.TestCase):
                     "La escala de la boca de la pose piensa debe ser un número mayor que 0"
                 ])
 
+    def test_rotacion_y_escala_x_validas_pasan(self):
+        for rot in (-45, 45, 0, -8, 44.9999):
+            with self.subTest(rot=rot):
+                self._con_pose(
+                    boca={"x": 7, "y": 9, "rotacion": rot, "escala_x": 0.9}
+                )
+                code, out, err = self.validar()
+                self.assertEqual((code, err), (0, ""))
+        self._con_pose(boca={"x": 7, "y": 9, "rotacion": 0, "escala_x": 1})
+        self.assertEqual(self.validar()[0], 0)
+
+    def test_rotacion_invalida_mensaje_y_codigo_1(self):
+        malos = (-45.0001, 45.0001, 46, "8", True, None,
+                 float("nan"), float("inf"), 10 ** 5000)
+        for i, malo in enumerate(malos):
+            with self.subTest(i=i):
+                data = datos([pose("inclinada")])
+                data["poses"][0]["boca"] = {"x": 7, "y": 9, "rotacion": malo}
+                crear(self.base, data)
+                self.assertEqual(self.errores(), [
+                    "La rotación de la boca de la pose inclinada debe estar"
+                    " entre -45 y 45 grados"
+                ])
+                self.assertEqual(self.validar()[0], 1)
+
+    def test_escala_x_invalida_mensaje_y_codigo_1(self):
+        malos = (0, -1, "0.9", True, None, float("nan"), float("inf"),
+                 -(10 ** 5000))
+        for i, malo in enumerate(malos):
+            with self.subTest(i=i):
+                data = datos([pose("inclinada")])
+                data["poses"][0]["boca"] = {"x": 7, "y": 9, "escala_x": malo}
+                crear(self.base, data)
+                self.assertEqual(self.errores(), [
+                    "La escala_x de la boca de la pose inclinada debe ser un"
+                    " número mayor que 0"
+                ])
+                self.assertEqual(self.validar()[0], 1)
+
     def test_reposo_existente_pasa(self):
         self._con_pose(reposo="bocas/triste-quieta.svg")
         touch(self.base, "bocas/triste-quieta.svg")
