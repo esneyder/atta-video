@@ -211,6 +211,16 @@ hasta el fin de su última palabra más 0,5 s.
   `"derecha"`, que pone la imagen de apoyo en la mitad izquierda. Solo afecta
   a `horizontal`; en vertical y cuadrado se ignora. Otro valor es un error:
   `lado_personaje de config.json debe ser "izquierda" o "derecha"`.
+- Color de los subtítulos: el texto base de los subtítulos (blanco por
+  defecto) usa `"color_subtitulos"` de `config.json` (`#RGB` o `#RRGGBB`). Con
+  un color oscuro (luminancia relativa menor que 0,5) el contorno pasa a
+  blanco para que se lea sobre un fondo claro; con uno claro se queda oscuro.
+  Si falta, el video sale igual que antes. Un valor no válido es un error.
+- Fondo: el color del cuadro detrás del personaje es `"fondo"` de
+  `config.json` (`#RGB` o `#RRGGBB`); si falta, `#1a1a1a`. Un valor no válido
+  es un error. Con el movimiento activo la pose debe ser transparente (sin
+  fondo propio) y el fondo va en `"fondo"`; si la pose trae su propio fondo,
+  al moverse se ven esquinas del color por defecto.
 - Movimiento: el personaje respira (su alto varía hasta un 1,5 % cada 3 s),
   se balancea (±1,5° cada 4 s) y rebota 12 px hacia arriba al empezar cada
   trozo de subtítulo. La pose, la boca y los ojos se mueven juntos. Está
