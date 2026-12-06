@@ -2987,6 +2987,26 @@ class Formato(Base):
         self.assertEqual((code, err), (0, ""))
         self.assertIn("A" * 60, self.html())
 
+    def test_docs_distinguen_corte_en_vertical_y_error_en_otros(self):
+        raiz = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        for nombre in ("README.md", "GUIA.md"):
+            with self.subTest(doc=nombre):
+                with open(os.path.join(raiz, nombre), encoding="utf-8") as f:
+                    texto = " ".join(f.read().split())
+                posiciones = [
+                    m.start() for m in re.finditer("puede salir cortada", texto)
+                ]
+                self.assertTrue(posiciones)
+                for pos in posiciones:
+                    antes = texto[max(0, texto.rfind(". ", 0, pos)):pos]
+                    despues = texto[pos:pos + 220]
+                    self.assertIn("En vertical", antes)
+                    self.assertIn("en horizontal y cuadrado", despues)
+                    self.assertIn("falla con un error", despues)
+                    self.assertIn(
+                        "acortando la corrección o el guion", despues)
+                    self.assertIn('"formato": "vertical"', despues)
+
     def tiempos(self, doc):
         return sorted({
             float(t) for t in re.findall(
