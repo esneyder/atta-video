@@ -334,6 +334,15 @@ Cada pose de `personaje.json` puede traer estos campos opcionales:
 }
 ```
 
+```json
+{
+  "nombre": "inclinada",
+  "archivo": "poses/inclinada.svg",
+  "boca": {"x": 430, "y": 780, "rotacion": -8, "escala_x": 0.9},
+  "ojos": {"x": 420, "y": 620, "rotacion": -8}
+}
+```
+
 - `escala` (dentro de `boca`, por defecto `1`): número mayor que 0 que
   multiplica el tamaño de la boca. `cuadro` lo devuelve como `escala`.
 - `rotacion` (dentro de `boca`, por defecto `0`): grados entre -45 y 45 que
@@ -345,17 +354,6 @@ Cada pose de `personaje.json` puede traer estos campos opcionales:
   ancho y al 50 % de alto.
 - `rotacion` (dentro de `ojos`, por defecto `0`): grados entre -45 y 45 que
   giran la imagen de ojos cerrados de la pose alrededor de su centro.
-
-Sin estos tres campos la boca y los ojos se dibujan rectos, igual que antes.
-
-```json
-{
-  "nombre": "inclinada",
-  "archivo": "poses/inclinada.svg",
-  "boca": {"x": 430, "y": 780, "rotacion": -8, "escala_x": 0.9},
-  "ojos": {"x": 420, "y": 620, "rotacion": -8}
-}
-```
 - `reposo`: imagen SVG o PNG que se muestra en lugar de las bocas `silencio` y
   `r` de esa pose. Las demás bocas no cambian.
 - `parpadea` (por defecto `true`): con `false` la pose nunca muestra ojos
@@ -376,6 +374,9 @@ Sin estos tres campos la boca y los ojos se dibujan rectos, igual que antes.
 }
 ```
 
+Sin `rotacion` ni `escala_x` la boca y los ojos se dibujan rectos, igual que
+antes.
+
 **Anclaje de la boca:** el centro de la imagen de la boca se dibuja en el punto
 `boca` de la pose, multiplicada por su `escala` y girada y estrechada según
 `rotacion` y `escala_x`. Los ojos cerrados siguen usando el punto `ojos` sin
@@ -394,7 +395,8 @@ usa los puntos tal cual, como píxeles del cuadro.
 - `La escala de la boca de la pose triste debe ser un número mayor que 0`
 - `La rotación de la boca de la pose inclinada debe estar entre -45 y 45 grados`
 - `La escala_x de la boca de la pose inclinada debe ser un número mayor que 0`
-  (también si es un número tan grande que no se puede dibujar)
+  (también si ella, o ella multiplicada por `escala`, es un número tan grande
+  que no se puede dibujar)
 - `La boca de reposo de la pose triste apunta a bocas/triste-quieta.svg, que no existe`
 - `La boca de reposo de la pose triste debe ser la ruta de una imagen`
 - `El parpadeo de la pose triste debe ser true o false`
