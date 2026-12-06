@@ -3063,7 +3063,7 @@ class Formato(Base):
                 r'class="clip pose"[^>]*data-start="([^"]*)"', doc)
         })
 
-    def verificar(self, doc, ancho, alto, izquierda=False):
+    def verificar(self, doc, ancho, alto, izquierda=False, derecha=False):
         self.assertIn(f'data-width="{ancho}" data-height="{alto}"', doc)
         self.assertIn(f"width: {ancho}px; height: {alto}px;", doc)
         sub_arriba, sub_alto = self.banda(doc, alto)
@@ -3081,6 +3081,8 @@ class Formato(Base):
             self.assertFalse(_cruzan(pc, sub), (k, pc, sub))
             if izquierda:
                 self.assertLessEqual(pc[0] + pc[2], ancho / 2 + 0.001)
+            if derecha:
+                self.assertGreaterEqual(pc[0], ancho / 2 - 0.001)
             if apoyos:
                 a = apoyos[0]
                 ac = (a["left"], a["top"], a["width"], a["height"])
@@ -3090,6 +3092,8 @@ class Formato(Base):
                 self.assertLessEqual(ac[0] + ac[2], ancho + 0.001)
                 if izquierda:
                     self.assertGreaterEqual(ac[0], ancho / 2 - 0.001)
+                if derecha:
+                    self.assertLessEqual(ac[0] + ac[2], ancho / 2 + 0.001)
             else:
                 self.assertEqual(k, 0)
 
@@ -3171,8 +3175,9 @@ class Formato(Base):
                                   + dy * math.cos(a))
         return min(xs), min(ys), max(xs) - min(xs), max(ys) - min(ys)
 
-    def verificar_movimiento(self, formato, ancho, alto, izquierda=False):
-        doc = self.armado(formato=formato, movimiento=True)
+    def verificar_movimiento(self, formato, ancho, alto, izquierda=False,
+                             derecha=False, **extra):
+        doc = self.armado(formato=formato, movimiento=True, **extra)
         sub_arriba, sub_alto = self.banda(doc, alto)
         sub = (0, sub_arriba, ancho, sub_alto)
         inicios = self.tiempos(doc)
@@ -3188,6 +3193,8 @@ class Formato(Base):
             self.assertFalse(_cruzan(e, sub), (inicio, e, sub))
             if izquierda:
                 self.assertLessEqual(e[0] + e[2], ancho / 2, (inicio, e))
+            if derecha:
+                self.assertGreaterEqual(e[0], ancho / 2, (inicio, e))
             for a in apoyos:
                 ac = (a["left"], a["top"], a["width"], a["height"])
                 self.assertFalse(_cruzan(e, ac), (inicio, e, ac))
@@ -3227,3 +3234,117 @@ class Formato(Base):
                 ("vertical", "horizontal", "cuadrado"))],
             [(1080, 1920, ""), (1920, 1080, "-horizontal"),
              (1080, 1080, "-cuadrado")])
+
+    # lado_personaje
+
+    MENSAJE_LADO = (
+        'lado_personaje de config.json debe ser "izquierda" o "derecha"'
+    )
+
+    def test_horizontal_derecha_invierte_personaje_y_apoyo(self):
+        doc = self.armado(formato="horizontal", lado_personaje="derecha")
+        self.verificar(doc, 1920, 1080, derecha=True)
+        self.puntos_dentro(doc, 1920, 1080)
+        self.verificar_movimiento(
+            "horizontal", 1920, 1080, derecha=True,
+            lado_personaje="derecha")
+        origen = re.search(r"transform-origin:([\d.]+)px", self.html())
+        self.assertGreater(float(origen.group(1)), 960)
+
+    def test_horizontal_derecha_sin_apoyo_deja_al_personaje_a_la_derecha(self):
+        self.config(formato="horizontal", lado_personaje="derecha")
+        self.assertEqual(self.armar()[0], 0)
+        doc = self.html()
+        for inicio in self.tiempos(doc):
+            poses, apoyos = self.escena_cajas(doc, inicio)
+            self.assertEqual(apoyos, [])
+            self.assertGreaterEqual(poses[0]["left"], 960 - 0.001)
+            self.assertLessEqual(
+                poses[0]["left"] + poses[0]["width"], 1920.001)
+
+    def test_horizontal_derecha_conserva_dimensiones_banda_y_tiempos(self):
+        izq = self.armado(formato="horizontal")
+        der = self.armado(formato="horizontal", lado_personaje="derecha")
+        self.assertNotEqual(izq, der)
+        self.assertIn('data-width="1920" data-height="1080"', der)
+        self.assertIn("width: 1920px; height: 1080px;", der)
+        self.assertEqual(self.banda(izq, 1080), self.banda(der, 1080))
+        self.assertEqual(self.tiempos(izq), self.tiempos(der))
+        self.assertEqual(
+            re.findall(r'data-start="[^"]*" data-duration="[^"]*"', izq),
+            re.findall(r'data-start="[^"]*" data-duration="[^"]*"', der))
+
+    def test_horizontal_izquierda_o_ausente_da_el_mismo_html(self):
+        sin = self.armado(formato="horizontal")
+        self.assertEqual(
+            self.armado(formato="horizontal", lado_personaje="izquierda"),
+            sin)
+
+    def test_lado_no_valido_falla_en_horizontal(self):
+        for valor in ("arriba", "", "Derecha", None, 5, [], True):
+            with self.subTest(valor=valor):
+                self.config(formato="horizontal", lado_personaje=valor)
+                code, out, err = self.armar()
+                self.assertEqual(
+                    (code, out, err), (1, "", self.MENSAJE_LADO + "\n"))
+                self.assertFalse(os.path.exists("videos/demo/index.html"))
+
+    def test_formato_no_valido_gana_al_lado(self):
+        self.config(formato="panorámico", lado_personaje="arriba")
+        self.assertEqual(self.armar(), (1, "", MENSAJE_FORMATO))
+
+    def test_lado_se_ignora_en_vertical_y_cuadrado(self):
+        for formato in ("vertical", "cuadrado"):
+            sin = self.armado(formato=formato)
+            for valor in ("derecha", "arriba"):
+                with self.subTest(formato=formato, valor=valor):
+                    self.assertEqual(
+                        self.armado(formato=formato, lado_personaje=valor),
+                        sin)
+        sin = self.armado()
+        self.assertEqual(self.armado(lado_personaje="arriba"), sin)
+
+    def test_horizontal_derecha_con_pose_legible_y_apoyo_ilegible(self):
+        escribir("personajes/luna/poses/frente.svg",
+                 '<svg xmlns="http://www.w3.org/2000/svg" width="1080"'
+                 ' height="1920"/>')
+        escribir("videos/demo/apoyo/bandeja.png", "PNGDATA")
+        doc = self.armado(formato="horizontal", lado_personaje="derecha")
+        self.verificar(doc, 1920, 1080, derecha=True)
+
+    def test_horizontal_derecha_trozo_de_28_cabe_con_movimiento(self):
+        self.escena(1, [{"palabra": "Yata", "inicio": 0.1, "fin": 0.6}])
+        self.verificar_movimiento(
+            "horizontal", 1920, 1080, derecha=True,
+            lado_personaje="derecha", correcciones={"Yata": "A" * 28})
+
+    def test_horizontal_derecha_trozo_de_29_falla(self):
+        self.escena(1, [{"palabra": "Yata", "inicio": 0.1, "fin": 0.6}])
+        correccion = "Atta" + "a" * 25
+        self.config(formato="horizontal", lado_personaje="derecha",
+                    correcciones={"Yata": correccion})
+        code, out, err = self.armar()
+        self.assertEqual((code, out), (1, ""))
+        self.assertIn("tiene un subtítulo de 29 caracteres", err)
+        self.assertFalse(os.path.exists("videos/demo/index.html"))
+
+    def test_validar_lado(self):
+        f = video_armar.validar_lado
+        self.assertEqual(f(), "izquierda")
+        for nombre in ("izquierda", "derecha"):
+            self.assertEqual(f(nombre), nombre)
+        for malo in ("arriba", "", "Derecha", None, 5, [], True):
+            with self.subTest(valor=malo):
+                with self.assertRaises(video_armar._Error) as c:
+                    f(malo)
+                self.assertEqual(str(c.exception), self.MENSAJE_LADO)
+        self.assertEqual(video_armar.MENSAJE_LADO, self.MENSAJE_LADO)
+
+    def test_docs_documentan_lado_personaje(self):
+        raiz = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        for nombre in ("README.md", "GUIA.md"):
+            with self.subTest(doc=nombre):
+                with open(os.path.join(raiz, nombre), encoding="utf-8") as f:
+                    texto = " ".join(f.read().split())
+                self.assertIn("lado_personaje", texto)
+                self.assertIn(self.MENSAJE_LADO, texto)
