@@ -818,7 +818,7 @@ class EspejoTest(unittest.TestCase):
         self.assertEqual((code, out), (1, ""))
         self.assertIn("a" * 20 + "…", err)
         self.assertNotIn("a" * 21, err)
-        self.assertIn("revisa", err)
+        self.assertIn("Revisa el espacio en disco o los permisos", err)
         self.assertNotIn("Traceback", err)
         self.assertEqual(self.instantanea(), antes)
         self.assertEqual(
@@ -866,14 +866,13 @@ class EspejoTest(unittest.TestCase):
                     code, out, err = self.espejo()
                 self.assertEqual((code, out), (1, ""))
                 self.assertIn("No space left on device", err)
-                self.assertIn("revisa el espacio en disco", err)
+                self.assertIn("Revisa el espacio en disco y vuelve a ejecutar", err)
                 self.assertNotIn("Traceback", err)
                 self.assertEqual(self.instantanea(), antes)
-                self.assertEqual(
-                    sorted(os.listdir(self.base)),
-                    sorted(os.path.basename(k) for k in antes if "/" not in k)
-                    + ["poses"],
-                )
+                for carpeta in (self.base, os.path.join(self.base, "poses")):
+                    self.assertEqual(
+                        [n for n in os.listdir(carpeta) if n.endswith(".tmp")], []
+                    )
 
     def test_argumentos_faltantes(self):
         for argv in (["personaje", "espejo"], ["personaje", "espejo", "ana", "frente"]):

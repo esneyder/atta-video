@@ -1,8 +1,13 @@
 """Validation of the character folder format (personaje.json + parts)."""
 
+import copy
+import errno
+import html
 import json
 import math
 import os
+import stat
+import tempfile
 from dataclasses import dataclass, field
 
 BOCAS = ("r", "A", "E", "I", "O", "U", "mbp", "FV", "L", "S")
@@ -262,3 +267,161 @@ def validar_personaje(ruta):
     if "voz" in data and (not isinstance(data["voz"], str) or not data["voz"]):
         errores.append("La voz debe ser un id de ElevenLabs (texto no vacío)")
     return res
+
+
+class EspejoError(Exception):
+    """A mirrored pose could not be created; the text is the message."""
+
+
+def _motivo(exc):
+    return exc.strerror or str(exc)
+
+
+def _consejo(exc):
+    if exc.errno == errno.ENOSPC:
+        return "revisa el espacio en disco"
+    if exc.errno in (errno.EACCES, errno.EPERM, errno.EROFS):
+        return "revisa los permisos"
+    return "revisa el espacio en disco o los permisos"
+
+
+def _escribir(destino, contenido, modo=None):
+    """Write `contenido` to `destino` through a temp file and os.replace."""
+    tmp = None
+    try:
+        fd, tmp = tempfile.mkstemp(
+            dir=os.path.dirname(destino), prefix=".atta-", suffix=".tmp"
+        )
+        with os.fdopen(fd, "wb") as f:
+            f.write(contenido.encode("utf-8"))
+        if modo is not None:
+            os.chmod(tmp, modo)
+        os.replace(tmp, destino)
+        tmp = None
+    finally:
+        if tmp is not None:
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+
+
+def _num_svg(valor):
+    return repr(valor) if isinstance(valor, float) else str(valor)
+
+
+def _entero(valor):
+    return int(valor) if float(valor).is_integer() else valor
+
+
+def _svg_espejo(ancho, alto, href):
+    ancho, alto = _num_svg(ancho), _num_svg(alto)
+    return (
+        '<svg xmlns="http://www.w3.org/2000/svg"'
+        f' width="{ancho}" height="{alto}" viewBox="0 0 {ancho} {alto}">\n'
+        f'  <g transform="translate({ancho} 0) scale(-1 1)">\n'
+        f'    <image href="{html.escape(href, quote=True)}"'
+        f' width="{ancho}" height="{alto}"/>\n'
+        "  </g>\n"
+        "</svg>\n"
+    )
+
+
+def espejar_pose(ruta, origen, nueva):
+    """Create pose `nueva` as the horizontal mirror of pose `origen`."""
+    # video_nuevo imports ejemplo, which imports this module: import late.
+    from atta_video.ejemplo import nombre_valido
+    from atta_video.hoja import _tamano
+    from atta_video.video_nuevo import _corto
+
+    data, error = _load(ruta)
+    if error:
+        if ruta:
+            error = error.replace(ruta, _corto(ruta))
+        raise EspejoError(error)
+    nombre = data.get("nombre")
+    if not isinstance(nombre, str):
+        nombre = os.path.basename(ruta.rstrip("/\\")) or ruta
+    nombre = _corto(nombre)
+    poses = data.get("poses")
+    if not isinstance(poses, list):
+        raise EspejoError(f"El personaje {nombre} no tiene poses: {FIX}")
+    base = next(
+        (p for p in poses if isinstance(p, dict) and p.get("nombre") == origen),
+        None,
+    )
+    if base is None:
+        raise EspejoError(f"No existe la pose {_corto(origen)} en {nombre}")
+    if not nombre_valido(nueva):
+        raise EspejoError(
+            f"Nombre de pose no válido: {_corto(nueva)}."
+            " Usa letras, números, guiones o guiones bajos."
+        )
+    destino = os.path.join(ruta, "poses", f"{nueva}.svg")
+    if any(isinstance(p, dict) and p.get("nombre") == nueva for p in poses) or (
+        os.path.lexists(destino)
+    ):
+        raise EspejoError(f"Ya existe la pose {_corto(nueva)} en {nombre}")
+
+    pose = _corto(origen)
+    archivo = base.get("archivo")
+    tamano = None
+    if isinstance(archivo, str) and not _check_file(ruta, archivo, ""):
+        tamano = _tamano(ruta, archivo, {})
+    if not tamano:
+        raise EspejoError(
+            f"No se pudo medir la imagen de la pose {pose} en {nombre}: revisa"
+            " que su SVG tenga width/height o viewBox y vuelve a ejecutar"
+        )
+    ancho, alto = (_entero(v) for v in tamano)
+
+    malo = EspejoError(
+        f"La pose {pose} de {nombre} tiene boca, ojos o caja mal formados:"
+        " corrígelos (mira personaje validar) y vuelve a ejecutar"
+    )
+    nuevo = copy.deepcopy(base)
+    for clave in ("boca", "ojos"):
+        punto = nuevo.get(clave)
+        if not _is_point(punto) or not _is_finite(punto["x"]):
+            raise malo
+        punto["x"] = ancho - punto["x"]
+    if "caja" in nuevo:
+        caja = nuevo["caja"]
+        if not caja_valida(caja):
+            raise malo
+        caja["x"] = ancho - caja["x"] - caja["ancho"]
+    nuevo["nombre"] = nueva
+    nuevo["archivo"] = f"poses/{nueva}.svg"
+    nuevo_json = dict(data)
+    nuevo_json["poses"] = poses + [nuevo]
+
+    href = os.path.relpath(
+        os.path.join(ruta, archivo), os.path.join(ruta, "poses")
+    ).replace(os.sep, "/")
+    svg = _svg_espejo(ancho, alto, href)
+    texto = json.dumps(nuevo_json, indent=2, ensure_ascii=False) + "\n"
+
+    carpeta = os.path.join(ruta, "poses")
+    creada = not os.path.isdir(carpeta)
+    escrito = False
+    try:
+        os.makedirs(carpeta, exist_ok=True)
+        _escribir(destino, svg)
+        escrito = True
+        final = os.path.join(ruta, "personaje.json")
+        _escribir(final, texto, stat.S_IMODE(os.stat(final).st_mode))
+    except OSError as exc:
+        if escrito:
+            try:
+                os.remove(destino)
+            except OSError:
+                pass
+        if creada:
+            try:
+                os.rmdir(carpeta)
+            except OSError:
+                pass
+        raise EspejoError(
+            f"No se pudo crear la pose {_corto(nueva)} en {nombre}:"
+            f" {_motivo(exc)}. {_consejo(exc).capitalize()} y vuelve a ejecutar"
+        ) from None

@@ -397,6 +397,22 @@ de límites solo se hace si se puede leer el tamaño de la pose.
 `personaje hoja` añade, si alguna pose tiene `reposo`, una columna `reposo`
 con la celda `triste · reposo`; las poses sin `reposo` la dejan vacía.
 
+## Crear la pose espejada
+
+```
+atta-video personaje espejo personajes/luna frente frente-izq
+```
+
+Crea `poses/frente-izq.svg`, la pose `frente` invertida en horizontal, la añade
+al final de `poses` en `personaje.json` e imprime `Pose frente-izq creada como
+espejo de frente`. En la pose nueva, `boca.x`, `ojos.x` y `caja.x` se
+recalculan como espejo sobre el ancho de la imagen (en una imagen de 1080 px,
+`boca.x` 400 pasa a 680) y los demás campos se copian; el resultado pasa
+`personaje validar`. El SVG nuevo referencia la imagen de origen (SVG o PNG), no
+la convierte. Las bocas y los ojos cerrados se copian sin invertir. Si la pose
+origen no existe (`No existe la pose frente en ana`) o la nueva ya existe
+(`Ya existe la pose frente-izq en ana`), termina con código 1 y no cambia nada.
+
 ## Ordenar la hoja
 
 ```

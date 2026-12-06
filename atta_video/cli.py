@@ -15,7 +15,7 @@ from atta_video.ejemplo import (
 from atta_video.estilo import EstiloError, crear_estilo, mostrar_id
 from atta_video.generar import GenerarError, generar_parte, mensaje_exito
 from atta_video.hoja import generar_hoja
-from atta_video.personaje import validar_personaje
+from atta_video.personaje import EspejoError, espejar_pose, validar_personaje
 from atta_video.vectorizar import vectorizar
 from atta_video.video_nuevo import EJEMPLO as VIDEO_EJEMPLO
 from atta_video.video_nuevo import _mostrar, video_nuevo
@@ -138,6 +138,12 @@ class _SpanishParser(argparse.ArgumentParser):
             translated = self._translate_generar(message)
             if translated:
                 return translated
+        if self.prog.endswith("personaje espejo") and message.startswith(REQUIRED):
+            return (
+                "faltan datos de la pose."
+                " Escribe: atta-video personaje espejo <personaje>"
+                " <pose-origen> <pose-nueva>"
+            )
         if self.prog.endswith("personaje estilo") and message == REQUIRED + "personaje":
             return (
                 "falta la carpeta del personaje."
@@ -295,6 +301,19 @@ def _build_parser():
             " ojos de cada celda."
         ),
     )
+    espejo_help = (
+        "Crea una pose nueva como espejo horizontal de otra, con boca, ojos y"
+        " caja recalculados."
+    )
+    espejo = commands.add_parser(
+        "espejo",
+        help=espejo_help,
+        description=espejo_help,
+        prog="atta-video personaje espejo",
+    )
+    espejo.add_argument("personaje", help="Carpeta del personaje.")
+    espejo.add_argument("origen", help="Nombre de la pose que se invierte.")
+    espejo.add_argument("nueva", help="Nombre de la pose nueva.")
     vectorizar_help = (
         "Traza un dibujo PNG o JPG con potrace en un SVG con una capa por color."
     )
@@ -532,6 +551,16 @@ def _bocas(args):
     return 0
 
 
+def _espejo(personaje, origen, nueva):
+    try:
+        espejar_pose(personaje, origen, nueva)
+    except EspejoError as exc:
+        sys.stderr.write(f"{exc}\n")
+        return 1
+    sys.stdout.write(f"Pose {nueva} creada como espejo de {origen}\n")
+    return 0
+
+
 def _estilo(personaje, imagenes, reemplazar):
     try:
         ident, anterior = crear_estilo(personaje, imagenes, reemplazar)
@@ -629,7 +658,7 @@ def main(argv=None):
             words[0] == "personaje"
             and words[1:2] in (
                 ["validar"], ["hoja"], ["crear"], ["listar"], ["bocas"],
-                ["vectorizar"], ["estilo"], ["generar"],
+                ["vectorizar"], ["estilo"], ["generar"], ["espejo"],
             )
         ) or (words[0] == "video" and words[1:2] in (["nuevo"], ["voz"], ["bocas"], ["armar"], ["render"]))
         if len(words) > 1 and not known:
@@ -652,6 +681,8 @@ def main(argv=None):
         return video_render(args.carpeta)
     elif args.group == "personaje" and getattr(args, "command", None) == "bocas":
         return _bocas(args)
+    elif args.group == "personaje" and getattr(args, "command", None) == "espejo":
+        return _espejo(args.personaje, args.origen, args.nueva)
     elif args.group == "personaje" and getattr(args, "command", None) == "estilo":
         return _estilo(args.personaje, args.imagenes, args.reemplazar)
     elif args.group == "personaje" and getattr(args, "command", None) == "generar":
