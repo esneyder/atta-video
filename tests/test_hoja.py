@@ -651,6 +651,37 @@ class CuadriculaTest(unittest.TestCase):
         self.hoja()
         self.assertNotIn('class="marca', leer(self.base))
 
+    def test_marcas_dibujan_borde_de_caja_solo_con_caja(self):
+        caja = {"x": 3, "y": 4, "ancho": 50, "alto": 60}
+        self._pose(caja=caja, parpadea=False)
+        self.hoja("--marcas")
+        html = leer(self.base)
+        self.assertEqual(html.count('class="borde-caja"'), 10)
+        self.assertIn(
+            '<span class="borde-caja"'
+            ' style="left:3px;top:4px;width:50px;height:60px"></span>', html)
+        self.assertRegex(html, r"\.borde-caja\{[^}]*pointer-events:none")
+        for celda in celdas_html(html):
+            self.assertEqual(
+                celda.count('class="borde-caja"'), 1 if "<img" in celda else 0)
+
+    def test_borde_de_caja_no_aparece_sin_marcas_ni_sin_caja(self):
+        self._pose(caja={"x": 3, "y": 4, "ancho": 50, "alto": 60})
+        self.hoja()
+        self.assertNotIn('class="borde-caja"', leer(self.base))
+        self._pose()
+        self.hoja("--marcas")
+        self.assertNotIn('class="borde-caja"', leer(self.base))
+
+    def test_forma_valida_rechaza_caja_mal_formada(self):
+        from atta_video import hoja as modulo
+        data = datos([pose("saluda")])
+        data["bocas"] = {b: f"bocas/{b}.svg" for b in BOCAS}
+        data["poses"][0]["caja"] = {"x": -1, "y": 0, "ancho": 1, "alto": 1}
+        self.assertFalse(modulo._forma_valida(data))
+        data["poses"][0]["caja"] = {"x": 0, "y": 0, "ancho": 1, "alto": 1}
+        self.assertTrue(modulo._forma_valida(data))
+
     def test_marcas_enteros_enormes_y_pose_ajena_no_finita(self):
         data = datos()
         data["poses"][0]["boca"]["x"] = 10 ** 400
