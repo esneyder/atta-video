@@ -1470,6 +1470,334 @@ class PosesPorEscena(Base):
         self.assertEqual(self.armar()[0], 0)
 
 
+class GestosPorEscena(Base):
+    POSE = ('<svg xmlns="http://www.w3.org/2000/svg" width="{}"'
+            ' height="{}"/>')
+    CADA = ('"cada" del gesto de la escena 1 debe estar entre 0,1 y 2'
+            " segundos\n")
+
+    def setUp(self):
+        super().setUp()
+        self.pj["poses"][1]["nombre"] = "saluda"
+        self.pj["poses"][1]["archivo"] = "poses/saluda.svg"
+        self.pj["poses"].append(
+            {"nombre": "saluda-2", "archivo": "poses/saluda-2.svg",
+             "boca": {"x": 5, "y": 6, "escala": 1.5},
+             "ojos": {"x": 7, "y": 8}})
+        self.guardar_personaje()
+        escribir("personajes/luna/poses/saluda.svg")
+        escribir("personajes/luna/poses/saluda-2.svg")
+        for n in range(1, 6):
+            self.escena(n)
+        escribir("videos/demo/guion.md", "".join(
+            f"## Escena {n}\nTexto {n}\n\n" for n in range(1, 6)))
+        escribir("videos/demo/apoyo/bandeja.png", "PNGDATA")
+
+    def ok(self, gesto=None, **escena):
+        if gesto is not None:
+            escena["gesto"] = gesto
+        self.config(escenas={"1": escena})
+        code, out, err = self.armar()
+        self.assertEqual((code, err), (0, ""))
+        return self.html()
+
+    def poses(self, doc):
+        return re.findall(
+            r'<img id="[^"]*" class="clip pose" src="([^"]*)" alt=""'
+            r'(?: style="([^"]*)")? data-start="([^"]*)"'
+            r' data-duration="([^"]*)" data-track-index="0">', doc)
+
+    def fin_escena_1(self):
+        self.config(escenas={})
+        self.assertEqual(self.armar()[0], 0)
+        return float(self.poses(self.html())[1][2])
+
+    def de_escena_1(self, doc):
+        fin = self.fin_escena_1()
+        return [p for p in self.poses(doc) if float(p[2]) < fin - 0.0005]
+
+    def test_alterna_cada_04(self):
+        doc = self.ok(["saluda", "saluda-2"], cada=0.4)
+        tramos = self.de_escena_1(doc)
+        fin = self.fin_escena_1()
+        self.assertGreaterEqual(len(tramos), 4)
+        for k, (src, _, ini, dur) in enumerate(tramos):
+            self.assertEqual(
+                src, "personaje/poses/saluda.svg" if k % 2 == 0
+                else "personaje/poses/saluda-2.svg")
+            self.assertAlmostEqual(float(ini), 0.4 * k, delta=0.0011)
+            self.assertAlmostEqual(
+                float(dur), min(0.4, fin - 0.4 * k), delta=0.0011)
+
+    def test_cada_por_defecto_es_medio_segundo(self):
+        doc = self.ok(["saluda", "saluda-2"])
+        tramos = self.de_escena_1(doc)
+        for k, (_, _, ini, _) in enumerate(tramos):
+            self.assertAlmostEqual(float(ini), 0.5 * k, delta=0.0011)
+        self.assertEqual(tramos[0][3], "0.500")
+
+    def test_ciclo_de_tres_poses(self):
+        doc = self.ok(["saluda", "saluda-2", "frente"], cada=0.5)
+        nombres = [t[0].rsplit("/", 1)[1] for t in self.de_escena_1(doc)]
+        self.assertEqual(
+            nombres[:5], ["saluda.svg", "saluda-2.svg", "frente.svg",
+                          "saluda.svg", "saluda-2.svg"])
+
+    def test_tramos_contiguos_sin_solape(self):
+        doc = self.ok(["saluda", "saluda-2"], cada=0.4)
+        tramos = self.de_escena_1(doc)
+        fin = self.fin_escena_1()
+        for (_, _, i1, d1), (_, _, i2, _) in zip(tramos, tramos[1:]):
+            self.assertAlmostEqual(float(i1) + float(d1), float(i2),
+                                   delta=0.0011)
+        ultimo = tramos[-1]
+        self.assertAlmostEqual(float(ultimo[2]) + float(ultimo[3]), fin,
+                               delta=0.0011)
+
+    def test_errores_del_issue(self):
+        casos = [
+            ({"gesto": ["saluda", "baila"]},
+             "El gesto de la escena 1 usa la pose baila, que no existe en el"
+             " personaje luna. Poses: frente, saluda, saluda-2\n"),
+            ({"gesto": ["saluda"]},
+             "El gesto de la escena 1 necesita al menos 2 poses\n"),
+            ({"gesto": []},
+             "El gesto de la escena 1 necesita al menos 2 poses\n"),
+            ({"pose": "saluda", "gesto": ["saluda", "saluda-2"]},
+             'La escena 1 tiene "pose" y "gesto": usa solo uno\n'),
+            ({"pose": "saluda", "gesto": 5},
+             'La escena 1 tiene "pose" y "gesto": usa solo uno\n'),
+        ]
+        for entrada, mensaje in casos:
+            with self.subTest(entrada=entrada):
+                self.config(escenas={"1": entrada})
+                self.assertEqual(self.assertFalla(), mensaje)
+        for cada in (0.0999, 2.001, 0, -1, "0.5", True, False, None, [0.5],
+                     {}):
+            with self.subTest(cada=cada):
+                self.config(escenas={"1": {
+                    "gesto": ["saluda", "saluda-2"], "cada": cada}})
+                self.assertEqual(self.assertFalla(), self.CADA)
+
+    def test_cada_no_finito(self):
+        for texto in ("NaN", "Infinity", "-Infinity", "1e999"):
+            with self.subTest(texto=texto):
+                escribir("videos/demo/config.json",
+                         '{"personaje": "luna", "movimiento": false,'
+                         ' "escenas": {"1": {"gesto": ["saluda", "saluda-2"],'
+                         f' "cada": {texto}}}}}}}')
+                self.assertEqual(self.assertFalla(), self.CADA)
+
+    def test_limites_de_cada(self):
+        for cada in (0.1, 2, 2.0, 1):
+            with self.subTest(cada=cada):
+                self.ok(["saluda", "saluda-2"], cada=cada)
+
+    def test_gesto_mal_formado(self):
+        mensaje = ("El gesto de la escena 1 debe ser una lista de nombres de"
+                   " pose; corrígelo en config.json\n")
+        for gesto in ("saluda", 5, None, {}, ["saluda", 1], ["saluda", ""],
+                      ["saluda", "a\0b"], ["saluda", None]):
+            with self.subTest(gesto=gesto):
+                self.config(escenas={"1": {"gesto": gesto}})
+                self.assertEqual(self.assertFalla(), mensaje)
+
+    def test_cada_sin_gesto_se_ignora(self):
+        self.config(escenas={"1": {"pose": "saluda", "cada": "x"}})
+        self.assertEqual(self.armar()[0], 0)
+
+    def test_orden_de_las_comprobaciones(self):
+        self.config(escenas={"1": {"gesto": "x", "cada": 9}})
+        self.assertIn("lista de nombres de pose", self.assertFalla())
+        self.config(escenas={"1": {"gesto": ["saluda"], "cada": 9}})
+        self.assertIn("al menos 2 poses", self.assertFalla())
+        self.config(escenas={"1": {"gesto": ["saluda", "baila"],
+                                   "cada": 9}})
+        self.assertEqual(self.assertFalla(), self.CADA)
+        # shape errors of every scene come before existence errors
+        self.config(escenas={"1": {"gesto": ["saluda", "baila"]},
+                             "2": {"gesto": ["saluda"]}})
+        self.assertEqual(
+            self.assertFalla(),
+            "El gesto de la escena 2 necesita al menos 2 poses\n")
+
+    def test_escena_inexistente_antes_que_pose(self):
+        self.config(escenas={"7": {"gesto": ["saluda", "saluda-2"]},
+                             "1": {"gesto": ["saluda", "baila"]}})
+        self.assertEqual(
+            self.assertFalla(),
+            "config.json menciona la escena 7, pero guion.md tiene 5"
+            " escenas\n")
+
+    def test_solo_gesto_y_gesto_con_imagen_son_validos(self):
+        self.ok(["saluda", "saluda-2"])
+        self.ok(["saluda", "saluda-2"], imagen="apoyo/bandeja.png")
+
+    def test_entrada_sin_pose_imagen_ni_gesto(self):
+        self.config(escenas={"1": {"otra": 1}})
+        self.assertEqual(
+            self.assertFalla(),
+            'La escena 1 de config.json debe ser un objeto con "pose";'
+            " corrígelo\n")
+
+    def test_nombres_hostiles_en_el_mensaje(self):
+        self.config(escenas={"1": {"gesto": ["saluda", "a\nb"]}})
+        self.assertEqual(
+            self.assertFalla(),
+            "El gesto de la escena 1 usa la pose 'a\\nb', que no existe en el"
+            " personaje luna. Poses: frente, saluda, saluda-2\n")
+        self.config(escenas={"1": {"gesto": ["saluda", "x" * 5000]}})
+        err = self.assertFalla()
+        self.assertLess(len(err), 300)
+        self.assertEqual(err.count("\n"), 1)
+
+    def test_error_no_toca_el_index_previo(self):
+        self.ok(["saluda", "saluda-2"])
+        previo = self.html()
+        self.config(escenas={"1": {"gesto": ["saluda", "baila"]}})
+        code, out, err = self.armar()
+        self.assertEqual(code, 1)
+        self.assertEqual(out, "")
+        self.assertTrue(err.startswith("El gesto de la escena 1 usa"))
+        self.assertEqual(self.html(), previo)
+
+    def test_ojos_rotos_en_la_segunda_pose(self):
+        self.pj["poses"][2]["ojos"] = "roto"
+        self.guardar_personaje()
+        self.config(escenas={"1": {"gesto": ["saluda", "saluda-2"]}})
+        self.assertFalla("no sirve para animar al personaje")
+
+    def test_caja_invalida_en_cualquier_pose_del_gesto(self):
+        self.pj["poses"][2]["caja"] = {"x": -1, "y": 0, "ancho": 5, "alto": 5}
+        self.guardar_personaje()
+        self.config(escenas={"1": {"gesto": ["saluda", "saluda-2"]}})
+        self.assertEqual(self.armar()[0], 0)  # no movement, no image
+        self.config(escenas={"1": {"gesto": ["saluda", "saluda-2"],
+                                   "imagen": "apoyo/bandeja.png"}})
+        self.assertEqual(
+            self.assertFalla(),
+            "La caja de la pose saluda-2 de personaje.json no es válida:"
+            " ejecuta atta-video personaje validar\n")
+
+    def clips(self, doc, clase):
+        return [(e, float(i), float(d)) for e, i, d in re.findall(
+            rf'class="clip {clase}" src="[^"]*" alt="" style="([^"]*)"'
+            r' data-start="([^"]*)" data-duration="([^"]*)"', doc)]
+
+    def en(self, doc, clase, t):
+        (estilo,) = [e for e, i, d in self.clips(doc, clase)
+                     if i - 0.0006 <= t < i + d - 0.0006]
+        return estilo
+
+    def test_boca_y_ojos_siguen_la_pose_visible(self):
+        escribir("personajes/luna/poses/saluda.svg", self.POSE.format(540, 960))
+        escribir("personajes/luna/poses/saluda-2.svg",
+                 self.POSE.format(2160, 1920))
+        doc = self.ok(["saluda", "saluda-2"], cada=0.6)
+        solas = {p: self.ok(pose=p) for p in ("saluda", "saluda-2")}
+        # mouth: A at 0.1-0.5 (saluda), U at 0.7-1.2 (saluda-2 from 0.6)
+        self.assertEqual(self.en(doc, "boca", 0.2),
+                         self.en(solas["saluda"], "boca", 0.2))
+        self.assertEqual(self.en(doc, "boca", 0.8),
+                         self.en(solas["saluda-2"], "boca", 0.8))
+        self.assertNotEqual(self.en(doc, "boca", 0.2),
+                            self.en(doc, "boca", 0.8))
+        # eyes: the blink at 2.0 s falls in the pose that starts at 1.8 s
+        self.assertEqual(self.en(doc, "ojos", 2.05),
+                         self.en(solas["saluda-2"], "ojos", 2.05))
+        self.assertNotEqual(self.en(solas["saluda"], "ojos", 2.05),
+                            self.en(solas["saluda-2"], "ojos", 2.05))
+
+    def test_boca_se_parte_en_el_cambio_de_pose(self):
+        # the mouth key is silencio on both sides of 0.5 s: only the pose
+        # change (cada 0.5) may split the clip
+        doc = self.ok(["saluda", "saluda-2"], cada=0.5)
+        inicios = [i for _, i, _ in self.clips(doc, "boca")]
+        self.assertIn(0.5, [round(i, 3) for i in inicios])
+
+    def test_con_imagen_cada_pose_usa_su_caja(self):
+        for pose in ("saluda", "saluda-2"):
+            escribir(f"personajes/luna/poses/{pose}.svg",
+                     self.POSE.format(1080, 1920))
+        escribir_bytes("videos/demo/apoyo/bandeja.png", png(780, 1688))
+        self.pj["poses"][1]["caja"] = {"x": 300, "y": 400, "ancho": 520,
+                                       "alto": 860}
+        self.pj["poses"][2]["caja"] = {"x": 100, "y": 200, "ancho": 800,
+                                       "alto": 1400}
+        self.guardar_personaje()
+        doc = self.ok(["saluda", "saluda-2"], cada=0.4,
+                      imagen="apoyo/bandeja.png")
+        estilos = {}
+        for pose in ("saluda", "saluda-2"):
+            solo = self.ok(pose=pose, imagen="apoyo/bandeja.png")
+            estilos[pose] = re.search(
+                rf'class="clip pose" src="personaje/poses/{pose}.svg" alt=""'
+                r' style="([^"]*)"', solo).group(1)
+            self.assertIn(
+                f'src="personaje/poses/{pose}.svg" alt=""'
+                f' style="{estilos[pose]}"', doc)
+            self.assertEqual(
+                self.en(doc, "boca", 0.2 if pose == "saluda" else 0.8),
+                self.en(solo, "boca", 0.2 if pose == "saluda" else 0.8))
+        self.assertNotEqual(estilos["saluda"], estilos["saluda-2"])
+
+    def cuerpos(self, doc):
+        return re.findall(
+            r'<div id="[^"]*" class="clip cuerpo" style="transform-origin:'
+            r'([-\d.]+)px ([-\d.]+)px;animation:(cuerpo-\d+)', doc)
+
+    def test_movimiento_un_cuerpo_con_origen_de_la_primera_pose(self):
+        self.MOVIMIENTO = True
+        escribir("personajes/luna/poses/saluda.svg", self.POSE.format(1080, 1920))
+        escribir("personajes/luna/poses/saluda-2.svg",
+                 self.POSE.format(540, 960))
+        doc = self.ok(["saluda", "saluda-2"])
+        self.assertEqual(doc.count("@keyframes cuerpo-0 "), 1)
+        self.assertEqual(len(self.cuerpos(doc)), 1)
+        self.assertGreaterEqual(len(self.de_escena_1(doc)), 4)
+        origen = self.cuerpos(doc)[0]
+        self.assertEqual(
+            self.cuerpos(self.ok(pose="saluda"))[0], origen)
+        self.assertNotEqual(
+            self.cuerpos(self.ok(pose="saluda-2"))[0], origen)
+        self.MOVIMIENTO = False
+        self.assertNotIn("cuerpo", self.ok(["saluda", "saluda-2"]))
+
+    def test_escenas_sin_gesto_no_cambian(self):
+        self.config(escenas={"2": {"pose": "saluda"}})
+        self.assertEqual(self.armar()[0], 0)
+        sin = self.html()
+        fin = self.fin_escena_1()
+        self.config(escenas={"2": {"pose": "saluda"},
+                             "1": {"gesto": ["saluda", "saluda-2"]}})
+        self.assertEqual(self.armar()[0], 0)
+        con = self.html()
+
+        def resto(texto):
+            salida = []
+            for linea in texto.splitlines():
+                m = re.search(r'data-start="([\d.]+)"', linea)
+                if m and float(m.group(1)) < fin - 0.0005:
+                    continue
+                salida.append(re.sub(r' id="clip-\d+"', "", linea))
+            return salida
+
+        self.assertEqual(resto(con), resto(sin))
+
+    def test_hyperframes_check_gesto_imagen_y_movimiento(self):
+        self.MOVIMIENTO = True
+        for n in (3, 4, 5):
+            for sufijo in (".json", ".bocas.json", ".mp3"):
+                os.remove(f"videos/demo/voz/escena-{n}{sufijo}")
+        escribir("videos/demo/guion.md", "".join(
+            f"## Escena {n}\nTexto {n}\n\n" for n in (1, 2)))
+        escribir_bytes("videos/demo/apoyo/bandeja.png", png(780, 1688))
+        self.config(escenas={"1": {"gesto": ["saluda", "saluda-2"],
+                                   "cada": 0.4,
+                                   "imagen": "apoyo/bandeja.png"}})
+        comprobar_hyperframes(self)
+
+
 class ImagenPorEscena(Base):
     # support image of unreadable size: 972x1056 box at left 54, top 60
     EST = ("position:absolute;left:54px;top:60px;width:972px;height:1056px;"
