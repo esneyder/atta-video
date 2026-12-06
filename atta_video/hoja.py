@@ -10,7 +10,8 @@ from dataclasses import dataclass, field
 from html import escape
 
 from atta_video.personaje import (
-    BOCAS, FIX, ROTACION_MAXIMA, caja_valida, validar_personaje,
+    BOCAS, FIX, ROTACION_MAXIMA, cabe_en_float, caja_valida,
+    validar_personaje,
 )
 
 NOMBRE_ARCHIVO = "hoja.html"
@@ -150,7 +151,7 @@ def _img(src, alt="", extra=""):
     )
 
 
-def _giro(rotacion, escala_x):
+def _giro_css(rotacion, escala_x):
     """CSS functions turning and narrowing an image around its center."""
     piezas = []
     if rotacion != 0:
@@ -167,7 +168,7 @@ def _centrada(punto, escala, natural, rotacion=0, escala_x=1):
     narrow the image around its center; with the defaults nothing is added.
     """
     x, y = punto["x"], punto["y"]
-    giro = _giro(rotacion, escala_x)
+    giro = _giro_css(rotacion, escala_x)
     if natural:
         try:
             ancho, alto = natural
@@ -466,7 +467,11 @@ def _rotacion_valida(punto):
 def _giro_valido(boca, ojos):
     if "escala_x" in boca:
         escala_x = boca["escala_x"]
-        if not _numero_finito(escala_x) or escala_x <= 0:
+        if (
+            not _numero_finito(escala_x)
+            or not cabe_en_float(escala_x)
+            or escala_x <= 0
+        ):
             return False
     return _rotacion_valida(boca) and _rotacion_valida(ojos)
 

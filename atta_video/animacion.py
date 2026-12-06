@@ -2,7 +2,9 @@
 
 import math
 
-from atta_video.personaje import BOCAS, ROTACION_MAXIMA, SILENCIO
+from atta_video.personaje import (
+    BOCAS, ROTACION_MAXIMA, SILENCIO, cabe_en_float,
+)
 
 INICIO_PARPADEO = 2.0
 PERIODO_PARPADEO = 4.0
@@ -116,7 +118,7 @@ def _rotacion(encontrada, parte, sujeto):
 def _escala_x(encontrada):
     return _numero_de_pose(
         encontrada, "boca", "escala_x", 1, "La escala_x de la boca",
-        lambda v: v > 0, "debe ser un número mayor que 0",
+        lambda v: v > 0 and cabe_en_float(v), "debe ser un número mayor que 0",
     )
 
 

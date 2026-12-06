@@ -40,8 +40,22 @@ def _is_rotation(value):
     )
 
 
+def cabe_en_float(value):
+    """True if the number converts to a finite float (no huge ints)."""
+    try:
+        return math.isfinite(float(value))
+    except OverflowError:
+        return False
+
+
 def _is_positive(value):
-    return _is_number(value) and _is_finite(value) and value > 0
+    # escala_x multiplies a float scale, so it must fit in a float.
+    return (
+        _is_number(value)
+        and _is_finite(value)
+        and cabe_en_float(value)
+        and value > 0
+    )
 
 
 def _is_point(value):
