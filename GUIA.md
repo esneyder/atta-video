@@ -289,7 +289,13 @@ veces quieras.
 
 ## Lo que todavía no hace
 
-- Una sola pose por video: el personaje no cambia de postura entre escenas.
+- Una pose por escena, no por frase: el personaje no cambia de postura a mitad
+  de una escena. Para elegirla, añade `escenas` a `config.json`; las escenas
+  sin entrada usan la primera pose del personaje:
+
+  ```json
+  { "personaje": "luna", "escenas": { "3": { "pose": "saluda" } } }
+  ```
 - No muestra imágenes de apoyo (capturas, fotos) por escena.
 - Solo español y solo Mac.
 

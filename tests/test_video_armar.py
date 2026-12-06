@@ -571,7 +571,7 @@ class PosesPorEscena(Base):
             f"## Escena {n}\nTexto {n}\n\n" for n in range(1, cuantas + 1)))
 
     def poses_html(self):
-        return re.findall(r'<img class="pose" src="([^"]*)"', self.html())
+        return re.findall(r'<img id="[^"]*" class="clip pose" src="([^"]*)"', self.html())
 
     def test_pose_elegida_solo_en_su_escena(self):
         self.config(escenas={"3": {"pose": "saluda"}})
