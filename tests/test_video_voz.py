@@ -1044,6 +1044,185 @@ class CliVozTest(unittest.TestCase):
         )
 
 
+GUION6 = "# Guion\n\n" + "".join(
+    f"## Escena {i}\n\nTexto de la escena número {i}.\n\n" for i in range(1, 7)
+)
+
+
+def sellar(ruta, tiempo):
+    os.utime(ruta, (tiempo, tiempo))
+
+
+class EscenaSeleccionadaMixin:
+    def poblar(self):
+        code, _, _ = run(["video", "voz", "videos/demo"])
+        self.assertEqual(code, 0)
+        antes = {}
+        for nombre in self.voz():
+            ruta = os.path.join("videos/demo/voz", nombre)
+            sellar(ruta, 1000000000)
+            with open(ruta, "rb") as f:
+                antes[nombre] = (f.read(), os.stat(ruta).st_mtime)
+        self.fakes.requests.clear()
+        self.fakes.calls.clear()
+        self.fakes.dichos.clear()
+        return antes
+
+    def cambiar_guion(self):
+        escribir(
+            "videos/demo/guion.md",
+            GUION.replace("Desarrollo:", "Desarrollo nuevo:"),
+        )
+
+    def estado(self, nombre):
+        ruta = os.path.join("videos/demo/voz", nombre)
+        with open(ruta, "rb") as f:
+            return (f.read(), os.stat(ruta).st_mtime)
+
+    def test_una_escena_deja_intactas_las_demas(self):
+        antes = self.poblar()
+        self.cambiar_guion()
+        code, out, err = run(["video", "voz", "videos/demo", "--escena", "2"])
+        self.assertEqual((code, err), (0, ""))
+        self.assertIn("1 escena" if self.clave else "respaldo local", out)
+        self.assertNotIn("1 escenas", out)
+        for nombre in ("escena-1.mp3", "escena-1.json", "escena-3.mp3", "escena-3.json"):
+            self.assertEqual(self.estado(nombre), antes[nombre], nombre)
+        for nombre in ("escena-2.mp3", "escena-2.json"):
+            self.assertNotEqual(self.estado(nombre)[0], antes[nombre][0], nombre)
+        self.assertIn("Desarrollo nuevo", leer_json("videos/demo/voz/escena-2.json")["texto"])
+        self.assertEqual(self.voz(), sorted(antes))
+
+    def test_dos_escenas_repetidas_y_desordenadas(self):
+        escribir("videos/demo/guion.md", GUION6)
+        antes = self.poblar()
+        escribir("videos/demo/guion.md", GUION6.replace("número", "nuevo"))
+        code, out, err = run(
+            ["video", "voz", "videos/demo", "--escena", "5", "--escena", "2", "--escena", "2"]
+        )
+        self.assertEqual((code, err), (0, ""))
+        if self.clave:
+            self.assertEqual(out, "Voz: ElevenLabs (abc123) — 2 escenas\n")
+            textos = [json.loads(r.data)["text"] for r, _ in self.fakes.requests]
+            self.assertEqual(
+                textos,
+                ["Texto de la escena nuevo 2.", "Texto de la escena nuevo 5."],
+            )
+        else:
+            self.assertEqual(len(self.fakes.dichos), 2)
+            self.assertIn("nuevo 2", self.fakes.dichos[0])
+            self.assertIn("nuevo 5", self.fakes.dichos[1])
+        cambiadas = {
+            n for n in antes if self.estado(n) != antes[n]
+        }
+        self.assertEqual(
+            cambiadas,
+            {"escena-2.mp3", "escena-2.json", "escena-5.mp3", "escena-5.json"},
+        )
+
+    def test_escena_inexistente_no_genera_nada(self):
+        escribir("videos/demo/guion.md", GUION6)
+        code, out, err = run(["video", "voz", "videos/demo", "--escena", "9"])
+        self.assertEqual(
+            (code, out, err),
+            (1, "", "La escena 9 no existe en guion.md: usa un número entre 1 y 6\n"),
+        )
+        self.assert_nada_escrito()
+        self.assertEqual(self.fakes.calls, [])
+
+    def test_mezcla_valida_e_invalida(self):
+        code, out, err = run(
+            ["video", "voz", "videos/demo", "--escena", "2", "--escena", "9"]
+        )
+        self.assertEqual(
+            (code, out, err),
+            (1, "", "La escena 9 no existe en guion.md: usa un número entre 1 y 3\n"),
+        )
+        self.assert_nada_escrito()
+        self.assertEqual(self.fakes.calls, [])
+
+    def test_cero_y_negativo(self):
+        for valor, n in (("0", "0"), ("-1", "-1")):
+            with self.subTest(valor=valor):
+                code, out, err = run(
+                    ["video", "voz", "videos/demo", f"--escena={valor}"]
+                )
+                self.assertEqual(
+                    (code, out, err),
+                    (1, "", f"La escena {n} no existe en guion.md: usa un número entre 1 y 3\n"),
+                )
+                self.assert_nada_escrito()
+
+    def test_se_informa_el_menor_invalido(self):
+        code, _, err = run(
+            ["video", "voz", "videos/demo", "--escena", "9", "--escena", "7"]
+        )
+        self.assertEqual(code, 1)
+        self.assertEqual(
+            err, "La escena 7 no existe en guion.md: usa un número entre 1 y 3\n"
+        )
+
+    def test_guion_de_una_escena(self):
+        escribir("videos/demo/guion.md", "## Escena 1\n\nHola.\n")
+        code, _, err = run(["video", "voz", "videos/demo", "--escena", "2"])
+        self.assertEqual(
+            (code, err),
+            (1, "La escena 2 no existe en guion.md: usa un número entre 1 y 1\n"),
+        )
+
+    def test_guion_invalido_no_lo_enmascara_la_escena(self):
+        escribir("videos/demo/guion.md", "nada\n")
+        code, out, err = run(["video", "voz", "videos/demo", "--escena", "9"])
+        code2, out2, err2 = run(["video", "voz", "videos/demo"])
+        self.assertEqual((code, out, err), (code2, out2, err2))
+        self.assertNotIn("La escena 9", err)
+
+    def test_herramientas_faltantes_no_las_enmascara_la_escena(self):
+        self.fakes.faltan.add("ffmpeg")
+        code, _, err = run(["video", "voz", "videos/demo", "--escena", "2"])
+        code2, _, err2 = run(["video", "voz", "videos/demo"])
+        self.assertEqual((code, err), (code2, err2))
+        self.assertIn("Falta ffmpeg", err)
+
+    def test_sin_escena_regenera_todas(self):
+        code, out, err = run(["video", "voz", "videos/demo"])
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(len(self.voz()), 6)
+        self.assertEqual(
+            video_voz.video_voz("videos/demo", escenas=None), 0
+        )
+        self.assertEqual(video_voz.video_voz("videos/demo", []), 0)
+
+
+class EscenaElevenLabsTest(EscenaSeleccionadaMixin, VideoVozBase):
+    def test_fallo_de_red_en_escena_seleccionada(self):
+        antes = self.poblar()
+        self.fakes.http_error = URLError("caído")
+        code, _, err = run(["video", "voz", "videos/demo", "--escena", "2"])
+        self.assertEqual(code, 1)
+        self.assertTrue(err.startswith("Escena 2: No se pudo conectar"))
+        for nombre in antes:
+            self.assertEqual(self.estado(nombre), antes[nombre], nombre)
+
+    def test_salida_con_regresion_de_todas(self):
+        code, out, _ = run(["video", "voz", "videos/demo"])
+        self.assertEqual(out, "Voz: ElevenLabs (abc123) — 3 escenas\n")
+
+    def test_pronunciacion_y_velocidad_en_seleccionadas(self):
+        self.config(
+            {"personaje": "luna", "velocidad": 1.1, "pronunciacion": {"Cierre": "Cierrre"}}
+        )
+        run(["video", "voz", "videos/demo", "--escena", "3"])
+        self.assertEqual(len(self.fakes.requests), 1)
+        cuerpo = json.loads(self.fakes.requests[0][0].data)
+        self.assertTrue(cuerpo["text"].startswith("Cierrre:"))
+        self.assertEqual(cuerpo["voice_settings"], {"speed": 1.1})
+
+
+class EscenaLocalTest(EscenaSeleccionadaMixin, VideoVozBase):
+    clave = None
+
+
 if __name__ == "__main__":
     unittest.main()
 

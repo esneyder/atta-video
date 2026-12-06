@@ -318,6 +318,41 @@ class HojaInterceptTest(unittest.TestCase):
         self.assertNotIn("Comando desconocido", err)
         self.assertIn("No existe la carpeta de video", err)
 
+    def test_video_voz_escena_se_pasa_como_lista(self):
+        for argv, esperado in (
+            (["video", "voz", "videos/demo"], None),
+            (["video", "voz", "videos/demo", "--escena", "2"], [2]),
+            (["video", "voz", "videos/demo", "--escena", "2", "--escena", "5"], [2, 5]),
+        ):
+            with self.subTest(argv=argv):
+                with mock.patch("atta_video.cli.video_voz", return_value=0) as m:
+                    code, out, err = run(argv)
+                self.assertEqual(code, 0)
+                m.assert_called_once_with("videos/demo", esperado)
+
+    def test_video_voz_escena_no_entera(self):
+        code, out, err = run(["video", "voz", "videos/demo", "--escena", "abc"])
+        self.assertEqual((code, out), (2, ""))
+        self.assertIn("uso: ", err)
+        self.assertIn("error: ", err)
+
+    def test_video_voz_help_lista_escena(self):
+        for columns in ("40", "80"):
+            with self.subTest(columns=columns):
+                old = os.environ.get("COLUMNS")
+                os.environ["COLUMNS"] = columns
+                try:
+                    code, out, err = run(["video", "voz", "--help"])
+                finally:
+                    if old is None:
+                        del os.environ["COLUMNS"]
+                    else:
+                        os.environ["COLUMNS"] = old
+                self.assertEqual(code, 0)
+                self.assertIn("--escena N", out)
+                for linea in out.splitlines():
+                    self.assertLessEqual(len(linea), int(columns))
+
     def test_video_bocas_passes_interception(self):
         code, out, err = run(["video", "bocas", "/no/existe"])
         self.assertEqual((code, out), (1, ""))

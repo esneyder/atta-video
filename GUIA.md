@@ -286,6 +286,12 @@ ElevenLabs se usa la voz del Mac.
 - Si aparece `Escena 2: la voz dice 82% del guion`, escucha esa escena: la voz
   se saltó o cambió palabras.
 - Cada vez que cambies el guion o la voz, repite este paso y el siguiente.
+- Si solo cambiaste algunas escenas, regenera solo esas y no pagues la voz de
+  todas: `atta-video video voz videos/demo --escena 2` o
+  `atta-video video voz videos/demo --escena 2 --escena 5`. Debes ver
+  `Voz: ElevenLabs (…) — 1 escena` (o `2 escenas`). Si la escena no existe
+  (`La escena 9 no existe en guion.md: usa un número entre 1 y 6`), el comando
+  termina sin generar nada.
 
 ## Paso 4. Armar y exportar
 
